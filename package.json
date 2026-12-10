@@ -9,7 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.45.4",
+    "@supabase/supabase-js": "^2.120.0",
+    "barcode-detector": "^3.2.5",
     "jsbarcode": "^3.12.3",
     "lucide-react": "^0.441.0",
     "qrcode": "^1.5.4",
