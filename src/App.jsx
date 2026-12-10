@@ -42379,6 +42379,7 @@ const CustomerApp = (() => {
     Completed: ["Completed", "បានប្រគល់រួចរាល់"],
     Processing: ["Processing", "កំពុងរៀបចំ"],
     Refund: ["Refund", "សងប្រាក់វិញ"],
+    "Waiting Payment": ["Waiting Payment", "រង់ចាំបង់ប្រាក់"],
   };
   const WH_LBL = {
     "Receiver Name": ["Receiver Name", "ឈ្មោះអ្នកទទួល"],
@@ -42765,7 +42766,7 @@ const CustomerApp = (() => {
       const { data, error } = await supabase
         .from("air_orders")
         .select(
-          "id,order_id,customer_id,customer,shop_name,product_name,tk,status,created_at,updated_at",
+          "id,order_id,customer_id,customer,shop_name,product_name,variant,quantity,items,tk,status,unit_price,total_due_usd,amount_paid_usd,payment_status,created_at,updated_at",
         )
         .order("created_at", { ascending: false });
       if (!error) {
@@ -43790,6 +43791,7 @@ const CustomerApp = (() => {
       cnOrders,
       cnReady,
       loadCnOrders,
+      loadAirShips,
       notifs,
       promos,
       loadPromos,
@@ -43843,7 +43845,7 @@ const CustomerApp = (() => {
     const { lang } = useApp();
     return (
       <span
-        className={`text-[11px] font-semibold px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 ${airStatusTone(status)}`}
+        className={`inline-flex items-center rounded-md px-2.5 py-1 text-[13px] font-semibold leading-tight whitespace-nowrap shrink-0 ${airStatusTone(status)}`}
       >
         {airTx(lang, status)}
       </span>
@@ -44428,22 +44430,30 @@ const CustomerApp = (() => {
           {/* Orange hero card — same style as Home "Total Shipments" */}
           <div className="px-4 pt-4">
             <div
-              className="relative overflow-hidden rounded-2xl text-white p-4 flex items-center gap-4 shadow-[0_10px_24px_-10px_rgba(244,124,32,.65)]"
+              className="relative overflow-hidden rounded-2xl text-slate-900 p-4 flex items-center gap-4 shadow-[0_10px_24px_-10px_rgba(230,180,0,.75)]"
               style={{
                 background:
-                  "linear-gradient(135deg, #ff9a3d 0%, #f47c20 55%, #e8650f 100%)",
+                  "linear-gradient(135deg, #FFE45C 0%, #FFD43B 55%, #F7C500 100%)",
               }}
             >
-              <span className="pointer-events-none absolute -right-6 -top-8 w-28 h-28 rounded-full bg-white/10" />
-              <span className="pointer-events-none absolute right-10 -bottom-10 w-24 h-24 rounded-full bg-white/10" />
-              <span className="relative w-14 h-14 rounded-full bg-white/20 ring-1 ring-white/30 grid place-items-center shrink-0">
-                <Package size={28} />
-              </span>
+              <span className="pointer-events-none absolute -right-6 -top-8 w-28 h-28 rounded-full bg-white/25" />
+              <span className="pointer-events-none absolute right-10 -bottom-10 w-24 h-24 rounded-full bg-black/5" />
+              {brandLogo ? (
+                <img
+                  src={brandLogo}
+                  alt={`${brandName} logo`}
+                  className="relative w-16 h-16 rounded-2xl object-cover ring-2 ring-black/80 shrink-0"
+                />
+              ) : (
+                <span className="relative w-14 h-14 rounded-full bg-black/10 grid place-items-center shrink-0">
+                  <Package size={28} />
+                </span>
+              )}
               <div className="relative flex-1">
-                <p className="text-base font-bold leading-tight">
+                <p className="text-base font-extrabold leading-tight">
                   {tr("Customer Portal", "ផតថលអតិថិជន")}
                 </p>
-                <p className="mt-0.5 text-sm font-medium text-white/90">
+                <p className="mt-0.5 text-sm font-medium text-slate-800">
                   {tr(
                     "Track your shipments anytime, anywhere",
                     "តាមដានទំនិញរបស់អ្នក គ្រប់ពេល គ្រប់ទីកន្លែង",
@@ -45878,11 +45888,24 @@ const CustomerApp = (() => {
   function BrandLockup({ brandName, brandLogo }) {
     if (!/jen-?\s?z/i.test(brandName || "")) {
       return brandLogo ? (
-        <img
-          src={brandLogo}
-          alt={`${brandName} logo`}
-          className="h-10 w-auto max-w-[170px] object-contain"
-        />
+        <div
+          className="flex items-center gap-2.5 min-w-0"
+          aria-label={brandName}
+        >
+          <img
+            src={brandLogo}
+            alt={`${brandName} logo`}
+            className="h-12 w-12 shrink-0 rounded-xl object-cover ring-1 ring-black/10 shadow-[0_4px_12px_-6px_rgba(0,0,0,.45)]"
+          />
+          <div className="min-w-0 leading-tight">
+            <p className="truncate text-[17px] font-extrabold tracking-tight text-slate-900">
+              {brandName}
+            </p>
+            <p className="truncate text-[11px] font-semibold text-slate-500">
+              សេវាជួយទិញ &amp; ដឹកជញ្ជូនទំនិញក្រៅប្រទេស
+            </p>
+          </div>
+        </div>
       ) : (
         <span className="text-lg font-extrabold italic text-[color:var(--jz-c-text,#14284b)] truncate">
           {brandName}
@@ -46124,27 +46147,27 @@ const CustomerApp = (() => {
                     <div
                       key={l}
                       onClick={() => nav(P("/shipments"))}
-                      className="relative overflow-hidden cursor-pointer rounded-2xl text-white p-4 flex items-center gap-4 shadow-[0_10px_24px_-10px_rgba(244,124,32,.65)] active:scale-[0.99] transition-transform"
+                      className="relative overflow-hidden cursor-pointer rounded-2xl text-slate-900 p-4 flex items-center gap-4 shadow-[0_10px_24px_-10px_rgba(230,180,0,.75)] active:scale-[0.99] transition-transform"
                       style={{
                         background:
-                          "linear-gradient(135deg, #ff9a3d 0%, #f47c20 55%, #e8650f 100%)",
+                          "linear-gradient(135deg, #FFE45C 0%, #FFD43B 55%, #F7C500 100%)",
                       }}
                     >
                       {/* decorative circles */}
-                      <span className="pointer-events-none absolute -right-6 -top-8 w-28 h-28 rounded-full bg-white/10" />
-                      <span className="pointer-events-none absolute right-10 -bottom-10 w-24 h-24 rounded-full bg-white/10" />
-                      <span className="relative w-14 h-14 rounded-full bg-white/20 ring-1 ring-white/30 grid place-items-center shrink-0">
+                      <span className="pointer-events-none absolute -right-6 -top-8 w-28 h-28 rounded-full bg-white/25" />
+                      <span className="pointer-events-none absolute right-10 -bottom-10 w-24 h-24 rounded-full bg-black/5" />
+                      <span className="relative w-14 h-14 rounded-full bg-black/90 text-[#FFD43B] grid place-items-center shrink-0">
                         <Package size={28} />
                       </span>
                       <div className="relative flex-1">
-                        <p className="text-sm font-medium text-white/90">
+                        <p className="text-sm font-semibold text-slate-800">
                           {tr("Total Shipments", "ការដឹកជញ្ជូនសរុប")}
                         </p>
                         <p className="text-3xl font-extrabold leading-tight drop-shadow-sm">
                           {n}
                         </p>
                       </div>
-                      <span className="relative w-8 h-8 rounded-full bg-white/20 grid place-items-center shrink-0">
+                      <span className="relative w-8 h-8 rounded-full bg-black/10 grid place-items-center shrink-0">
                         <ChevronRight size={18} />
                       </span>
                     </div>
@@ -46501,79 +46524,191 @@ const CustomerApp = (() => {
 
   // ---------- AIR Shipments (customer: separate menu) ----------
   function CustomerAirShipments() {
-    const { airShips, loading, tr, lang } = useApp();
+    const { airShips, loading, tr, lang, loadAirShips, refreshMoney } =
+      useApp();
+    useQuietRefreshOnOpen(refreshMoney);
+    const nav = useNavigate();
     const [t, setT] = useState("All");
-    // Filter tabs → the AIR status each one shows (null = everything).
-    const tabs = {
-      All: null,
-      Processing: "Order Processing",
-      "In Transit": "In Transit",
-      "Received at Indonesia Warehouse": "Received at Indonesia Warehouse",
-      "Departed Indonesia Warehouse": "Departed Indonesia Warehouse",
-      "Received at Cambodia Warehouse": "Received at Cambodia Warehouse",
-      "Complete Order": "Complete Order",
-      Refund: AIR_ORDER_TERMINAL,
+    const tabBusy = useTabFetch("air", t, refreshMoney);
+    const [refreshing, setRefreshing] = useState(false);
+    // Same tabs idea as Parse Link: "All" = orders still in progress;
+    // finished / refunded ones only show under their own tab.
+    const tabs = [
+      ["All", null],
+      ["Waiting Payment", AIR_WAITING_PAYMENT],
+      ["Processing", "Order Processing"],
+      ["In Transit", "In Transit"],
+      ["Received at Indonesia Warehouse", "Received at Indonesia Warehouse"],
+      ["Departed Indonesia Warehouse", "Departed Indonesia Warehouse"],
+      ["Received at Cambodia Warehouse", "Received at Cambodia Warehouse"],
+      ["Complete Order", "Complete Order"],
+      ["Refund", AIR_ORDER_TERMINAL],
+    ];
+    const inTab = (r, st) => {
+      const shown = airDisplayStatus(r);
+      if (!st)
+        return shown !== "Complete Order" && shown !== AIR_ORDER_TERMINAL;
+      return shown === st;
     };
-    const list = airShips.filter(
-      (s) => !tabs[t] || canonicalAirStatus(s.status) === tabs[t],
-    );
-    if (loading)
-      return (
-        <>
-          <Top title={tr("AIR Shipments", "ដឹកជញ្ជូនផ្លូវអាកាស")} />
-          <CustomerAirSkeleton />
-        </>
-      );
+    const cur = tabs.find((x) => x[0] === t) || tabs[0];
+    const list = airShips.filter((r) => inTab(r, cur[1]));
+    const refresh = async () => {
+      if (refreshing) return;
+      setRefreshing(true);
+      await Promise.all([
+        loadAirShips ? loadAirShips() : refreshMoney(),
+        new Promise((r) => setTimeout(r, 700)),
+      ]);
+      setRefreshing(false);
+    };
+    const tabLabel = (k) => (TAB_TX[k] ? tr(...TAB_TX[k]) : airTx(lang, k));
     return (
       <>
         <Top title={tr("AIR Shipments", "ដឹកជញ្ជូនផ្លូវអាកាស")} />
         <div className="px-4 pt-4 space-y-3">
-          <div className="rounded-2xl bg-blue-50 border border-blue-100 p-4">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-xl bg-white text-blue-600 grid place-items-center shrink-0">
-                <Icons.Plane size={21} />
-              </div>
-              <div>
-                <h2 className="font-bold text-slate-900">
-                  {tr("AIR Shipments", "ដឹកជញ្ជូនផ្លូវអាកាស")}
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {tr(
-                    "Independent AIR tracking with a dedicated Indonesia → Cambodia workflow.",
-                    "ការតាមដានផ្លូវអាកាសដាច់ដោយឡែក ពីឥណ្ឌូនេស៊ីមកកម្ពុជា។",
-                  )}
-                </p>
-              </div>
-            </div>
-          </div>
           <div
             data-haptic-tabs
-            className="jz-chip-row flex gap-2 overflow-x-auto pb-1"
+            className="jz-chip-row flex gap-2 overflow-x-auto overflow-y-hidden pb-1 scroll-smooth"
           >
-            {Object.keys(tabs).map((k) => (
-              <button
-                key={k}
-                onClick={() => setT(k)}
-                aria-pressed={t === k}
-                className={`px-4 h-9 rounded-full text-[13px] font-semibold whitespace-nowrap shrink-0 ${t === k ? "bg-blue-600 text-white" : "bg-white text-slate-600"}`}
-              >
-                {TAB_TX[k] ? tr(...TAB_TX[k]) : airTx(lang, k)}
-              </button>
-            ))}
+            {tabs.map(([k, st]) => {
+              const n = airShips.filter((r) => inTab(r, st)).length;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setT(k)}
+                  aria-pressed={t === k}
+                  className={`shrink-0 px-4 h-9 rounded-full text-[13px] font-semibold whitespace-nowrap ${t === k ? "bg-blue-600 text-white" : "bg-white text-slate-600"}`}
+                >
+                  {tabLabel(k)}
+                  {k === "Waiting Payment"
+                    ? n > 0 && (
+                        <span className="ml-2 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[11px] font-bold leading-none align-middle">
+                          {n}
+                        </span>
+                      )
+                    : k !== "All" && n > 0
+                      ? ` (${n})`
+                      : ""}
+                </button>
+              );
+            })}
           </div>
-          {list.length ? (
-            list.map((s) => <AirRow key={s.id || s.order_id} s={s} />)
+
+          {loading || refreshing || tabBusy ? (
+            <div className="space-y-3">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <Card
+                  key={i}
+                  className="p-3.5 flex items-center gap-3 min-h-[76px]"
+                >
+                  <Skeleton className="w-14 h-14 rounded-xl" delay={i * 80} />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-4 w-1/2 rounded" delay={i * 80} />
+                    <Skeleton className="h-3 w-4/5 rounded" delay={i * 80} />
+                    <Skeleton className="h-3 w-2/5 rounded" delay={i * 80} />
+                  </div>
+                </Card>
+              ))}
+            </div>
+          ) : !list.length ? (
+            <Card className="p-6 text-center cb-fade-in">
+              <CnEmptyIllustration />
+              <p className="font-semibold mt-4 text-slate-900">
+                {tr("No Data Available", "មិនមានទិន្នន័យទេ")}
+              </p>
+              <p className="text-sm text-slate-400 mt-1">
+                {!airShips.length
+                  ? tr(
+                      "Your AIR Indonesia orders will appear here.",
+                      "ការបញ្ជាទិញ AIR ពីឥណ្ឌូណេស៊ីរបស់អ្នកនឹងបង្ហាញនៅទីនេះ",
+                    )
+                  : t === "All"
+                    ? tr(
+                        "No active orders. Completed and refunded orders are under their own tabs.",
+                        "គ្មានការបញ្ជាទិញកំពុងដំណើរការទេ។ ការបញ្ជាទិញដែលបានបញ្ចប់ ឬសងប្រាក់ នៅក្នុង Tab របស់វា។",
+                      )
+                    : tr(
+                        "No orders in this status.",
+                        "គ្មានការបញ្ជាទិញក្នុងស្ថានភាពនេះទេ។",
+                      )}
+              </p>
+              <button
+                type="button"
+                onClick={refresh}
+                disabled={refreshing}
+                aria-busy={refreshing}
+                className="mt-6 w-full h-12 rounded-xl text-white font-semibold flex items-center justify-center gap-2 bg-gradient-to-b from-blue-500 to-blue-700 shadow-[0_6px_16px_-6px_rgba(37,99,235,.7)] active:scale-[.98] transition-transform disabled:opacity-80"
+              >
+                <Icons.RefreshCw
+                  size={18}
+                  className={refreshing ? "animate-spin" : ""}
+                />
+                {refreshing
+                  ? tr("Refreshing…", "កំពុងផ្ទុក…")
+                  : tr("Refresh", "ផ្ទុកឡើងវិញ")}
+              </button>
+            </Card>
           ) : (
-            <div className="text-center py-16 text-sm text-slate-400">
-              {airShips.length
-                ? tr(
-                    "No AIR shipments in this status.",
-                    "គ្មានការដឹកជញ្ជូនផ្លូវអាកាសក្នុងស្ថានភាពនេះទេ។",
-                  )
-                : tr(
-                    "No AIR shipments yet.",
-                    "មិនទាន់មានការដឹកជញ្ជូនផ្លូវអាកាសទេ។",
-                  )}
+            <div className="space-y-3">
+              {list.map((r) => {
+                const lines = Array.isArray(r.items) ? r.items : [];
+                const first = lines[0]?.product_name || r.product_name;
+                const total =
+                  r.total_due_usd != null ? r.total_due_usd : r.unit_price;
+                return (
+                  <div key={r.id || r.order_id} className="cb-sk-in">
+                    <Card
+                      onClick={() =>
+                        nav(
+                          P("/air-shipments/" + encodeURIComponent(r.order_id)),
+                        )
+                      }
+                      className="p-4 cursor-pointer active:bg-slate-50"
+                    >
+                      <div className="flex items-start gap-3">
+                        <AirImg
+                          src={r.cover_url}
+                          alt={first || r.order_id}
+                          className="w-14 h-14 rounded-xl"
+                          fallbackSize={22}
+                          FallbackIcon={Icons.Plane}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="font-bold text-slate-900">
+                            {r.order_id}
+                          </p>
+                          <p className="text-sm text-slate-600 truncate mt-1">
+                            {first ||
+                              tr("AIR Indonesia Order", "ការបញ្ជាទិញ AIR")}
+                            {lines.length > 1
+                              ? ` + ${lines.length - 1} more item(s)`
+                              : ""}
+                          </p>
+                          <p className="text-xs text-slate-400 mt-1">
+                            {[r.shop_name, r.tk ? `TK ${r.tk}` : ""]
+                              .filter(Boolean)
+                              .join(" · ") || tr("AIR", "ផ្លូវអាកាស")}
+                            {r.quantity ? ` · Qty ${r.quantity}` : ""}
+                          </p>
+                        </div>
+                        <ChevronRight
+                          size={18}
+                          className="text-slate-300 shrink-0"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2 mt-3">
+                        <AirCustomerBadge status={airDisplayStatus(r)} />
+                        {total != null && (
+                          <span className="text-sm font-bold text-slate-900">
+                            {money(total)}
+                          </span>
+                        )}
+                      </div>
+                    </Card>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -47614,8 +47749,20 @@ const CustomerApp = (() => {
       if (!supabase || !me?.id) return;
       let alive = true;
       (async () => {
-        let code = "";
+        let code = row?.kh_branch_code || "";
         try {
+          if (!code && row?.customer_address_id) {
+            const { data: ad } = await supabase
+              .from("customer_addresses")
+              .select("kh_branch_code")
+              .eq("id", row.customer_address_id)
+              .maybeSingle();
+            code = ad?.kh_branch_code || "";
+          }
+          if (code) {
+            if (alive) setKhBranch(code);
+            return;
+          }
           const { data: addrs } = await supabase
             .from("customer_addresses")
             .select("kh_branch_code,is_default")
@@ -47641,7 +47788,7 @@ const CustomerApp = (() => {
       return () => {
         alive = false;
       };
-    }, [me?.id]);
+    }, [me?.id, row?.kh_branch_code, row?.customer_address_id]);
     if (loadingAir)
       return (
         <>
@@ -54702,7 +54849,7 @@ const CustomerApp = (() => {
               width: "38%",
               height: "100%",
               borderRadius: 3,
-              background: "#f47c20",
+              background: "#F7C500",
               animation: "jzSplashBar 1.1s ease-in-out infinite",
             }}
           />
@@ -62516,6 +62663,15 @@ function AirShipmentDetailPage() {
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
+  const [whOpen, setWhOpen] = useState(false);
+  const [addrOpen, setAddrOpen] = useState(false);
+  const { rows: airWarehouses } = useWarehouses();
+  const airLocation = useReceivingLocation({
+    customerId: row?.customer_id,
+    addressId: row?.customer_address_id,
+    branchCode: row?.kh_branch_code,
+    bump: row?.updated_at,
+  });
   const canPay = hasPermission(user, "air_order.pay");
   const [images, setImages] = useState([]);
   const [viewer, setViewer] = useState(-1);
@@ -62627,6 +62783,45 @@ function AirShipmentDetailPage() {
   const terminal = AIR_ORDER_TERMINAL_STATUSES.has(status);
   const next = needsPay ? null : airNextStatus(status);
   const airLines = airItemsOf(row);
+  const airBranch =
+    row.kh_branch_code || airLocation.address?.kh_branch_code || "";
+  const airBranchWarn =
+    !!airBranch &&
+    !airLocation.loading &&
+    airLocation.address?.kh_branch_code !== airBranch;
+  const canChangeReceiving =
+    !terminal &&
+    !!row.customer_id &&
+    (hasPermission(user, "order.change_branch") || canEdit);
+  // Internal Warehouse / Customer Address of an AIR order (same modal as
+  // Parse Link). Needs air_orders.kh_branch_code + customer_address_id.
+  async function saveAirReceiving(patch) {
+    const by = user?.name || "Admin";
+    const oldCode = airBranch;
+    const { data: saved, error: upErr } = await supabase
+      .from("air_orders")
+      .update({
+        kh_branch_code: patch.dest_branch_code,
+        customer_address_id: patch.customer_address_id,
+        updated_by: by,
+        updated_at: patch.updated_at,
+      })
+      .eq("id", row.id)
+      .select("*")
+      .single();
+    if (upErr) throw new Error(upErr.message);
+    if (patch.dest_branch_code !== oldCode)
+      await logWarehouseChange({
+        entity_type: "air_order",
+        ref: row.order_id,
+        field: "kh_branch",
+        old_code: oldCode,
+        new_code: patch.dest_branch_code,
+        changed_by: by,
+        reason: "Changed from AIR Order detail",
+      });
+    return saved;
+  }
   const customerMatch = String(row.customer || "")
     .trim()
     .match(/^((?:[A-Za-z]{1,8}-)?\d+)\s*·\s*(.+)$/);
@@ -62922,12 +63117,6 @@ function AirShipmentDetailPage() {
                       </div>
                     </>
                   )}
-                  <div>
-                    <dt>Shipping method</dt>
-                    <dd className="inline-flex items-center gap-1.5">
-                      <Icons.Plane size={15} className="text-blue-600" /> Air
-                    </dd>
-                  </div>
                   {status === AIR_ORDER_TERMINAL && row.refund_reason && (
                     <div>
                       <dt>Refund reason</dt>
@@ -62940,8 +63129,144 @@ function AirShipmentDetailPage() {
                     <dt>Note</dt>
                     <dd className="whitespace-pre-wrap">{row.note || "—"}</dd>
                   </div>
+                  <DetailShippingRows
+                    method="Air"
+                    iconMethod="Air"
+                    branchCode={airBranch}
+                    branchWarn={airBranchWarn}
+                    canChangeBranch={canChangeReceiving}
+                    onChangeBranch={() => setWhOpen(true)}
+                    addressBranchCode={row.kh_branch_code}
+                    address={airLocation.address}
+                    canChangeAddress={canChangeReceiving}
+                    onChangeAddress={() => setAddrOpen(true)}
+                  />
                 </dl>
               </DetailBlock>
+              <section className="cb-surface overflow-hidden">
+                <CnCardHead
+                  icon={Icons.Package}
+                  title="Order items"
+                  pill={`${airLines.length} product${airLines.length === 1 ? "" : "s"} · ${row.quantity ?? 0} unit${Number(row.quantity) === 1 ? "" : "s"}`}
+                  right={
+                    canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => setProductOpen(true)}
+                        className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
+                      >
+                        <Icons.Pencil size={15} /> Edit items / images
+                      </button>
+                    )
+                  }
+                />
+                <div className="overflow-x-auto border-t border-slate-100">
+                  <table className="w-full min-w-[640px] text-sm">
+                    <thead>
+                      <tr className="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
+                        <th className="px-5 py-3.5 text-left">
+                          Product / Variant
+                        </th>
+                        <th className="px-4 py-3.5 text-right">Qty</th>
+                        <th className="px-4 py-3.5 text-right">Unit price</th>
+                        <th className="px-5 py-3.5 text-right">Total</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {airLines.map((item, index) => {
+                        const photos = images.filter((im) =>
+                          im.item_no == null
+                            ? index === 0
+                            : Number(im.item_no) === index + 1,
+                        );
+                        return (
+                          <tr
+                            key={`air-item-${index}`}
+                            className="align-middle"
+                          >
+                            <td className="px-5 py-4">
+                              <div className="flex min-w-0 items-center gap-4">
+                                {photos[0] ? (
+                                  <div className="relative shrink-0">
+                                    <AirImg
+                                      src={photos[0].url}
+                                      onClick={() =>
+                                        setViewer(images.indexOf(photos[0]))
+                                      }
+                                      className="w-16 h-16 rounded-xl border border-slate-200 bg-white"
+                                      FallbackIcon={Icons.ShoppingCart}
+                                    />
+                                    {photos.length > 1 && (
+                                      <span className="absolute -bottom-1.5 -right-1.5 h-5 min-w-5 px-1.5 rounded-full bg-blue-600 text-white text-[10px] font-bold grid place-items-center ring-2 ring-white">
+                                        +{photos.length - 1}
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <div className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-slate-300">
+                                    <Icons.Image size={28} aria-hidden="true" />
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <b className="block text-base font-semibold leading-snug text-slate-900">
+                                    {item.product_name || `Item ${index + 1}`}
+                                  </b>
+                                  {item.variant && (
+                                    <span className="mt-1 block text-sm text-slate-500">
+                                      {item.variant}
+                                    </span>
+                                  )}
+                                  {item.product_url && (
+                                    <a
+                                      href={item.product_url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="block max-w-md truncate text-xs text-blue-600 hover:underline"
+                                    >
+                                      {item.product_url}
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
+                              {item.quantity ?? "—"}
+                            </td>
+                            <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
+                              {item.unit_price_usd != null
+                                ? money(item.unit_price_usd)
+                                : "—"}
+                            </td>
+                            <td className="px-5 py-4 text-right text-base font-semibold tabular-nums">
+                              {item.line_total_usd != null
+                                ? money(item.line_total_usd)
+                                : "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {!airLines.length && (
+                        <tr>
+                          <td
+                            colSpan={4}
+                            className="px-5 py-6 text-center text-sm text-slate-400"
+                          >
+                            No items yet.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="flex items-center justify-between bg-slate-50 px-5 py-4">
+                  <span className="text-base font-bold text-slate-900">
+                    Goods subtotal
+                  </span>
+                  <span className="text-lg font-bold tabular-nums text-slate-900">
+                    {row.unit_price != null ? money(row.unit_price) : "—"}
+                  </span>
+                </div>
+              </section>
             </div>
             <aside
               className="cn-detail-stack cn-detail-sidebar"
@@ -63030,125 +63355,6 @@ function AirShipmentDetailPage() {
               />
             </aside>
           </div>
-          <section className="cb-surface overflow-hidden">
-            <CnCardHead
-              icon={Icons.Package}
-              title="Order items"
-              pill={`${airLines.length} product${airLines.length === 1 ? "" : "s"} · ${row.quantity ?? 0} unit${Number(row.quantity) === 1 ? "" : "s"}`}
-              right={
-                canEdit && (
-                  <button
-                    type="button"
-                    onClick={() => setProductOpen(true)}
-                    className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
-                  >
-                    <Icons.Pencil size={15} /> Edit items / images
-                  </button>
-                )
-              }
-            />
-            <div className="overflow-x-auto border-t border-slate-100">
-              <table className="w-full min-w-[640px] text-sm">
-                <thead>
-                  <tr className="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
-                    <th className="px-5 py-3.5 text-left">Product / Variant</th>
-                    <th className="px-4 py-3.5 text-right">Qty</th>
-                    <th className="px-4 py-3.5 text-right">Unit price</th>
-                    <th className="px-5 py-3.5 text-right">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {airLines.map((item, index) => {
-                    const photos = images.filter((im) =>
-                      im.item_no == null
-                        ? index === 0
-                        : Number(im.item_no) === index + 1,
-                    );
-                    return (
-                      <tr key={`air-item-${index}`} className="align-middle">
-                        <td className="px-5 py-4">
-                          <div className="flex min-w-0 items-center gap-4">
-                            {photos[0] ? (
-                              <div className="relative shrink-0">
-                                <AirImg
-                                  src={photos[0].url}
-                                  onClick={() =>
-                                    setViewer(images.indexOf(photos[0]))
-                                  }
-                                  className="w-16 h-16 rounded-xl border border-slate-200 bg-white"
-                                  FallbackIcon={Icons.ShoppingCart}
-                                />
-                                {photos.length > 1 && (
-                                  <span className="absolute -bottom-1.5 -right-1.5 h-5 min-w-5 px-1.5 rounded-full bg-blue-600 text-white text-[10px] font-bold grid place-items-center ring-2 ring-white">
-                                    +{photos.length - 1}
-                                  </span>
-                                )}
-                              </div>
-                            ) : (
-                              <div className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-slate-300">
-                                <Icons.Image size={28} aria-hidden="true" />
-                              </div>
-                            )}
-                            <div className="min-w-0">
-                              <b className="block text-base font-semibold leading-snug text-slate-900">
-                                {item.product_name || `Item ${index + 1}`}
-                              </b>
-                              {item.variant && (
-                                <span className="mt-1 block text-sm text-slate-500">
-                                  {item.variant}
-                                </span>
-                              )}
-                              {item.product_url && (
-                                <a
-                                  href={item.product_url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="block max-w-md truncate text-xs text-blue-600 hover:underline"
-                                >
-                                  {item.product_url}
-                                </a>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
-                          {item.quantity ?? "—"}
-                        </td>
-                        <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
-                          {item.unit_price_usd != null
-                            ? money(item.unit_price_usd)
-                            : "—"}
-                        </td>
-                        <td className="px-5 py-4 text-right text-base font-semibold tabular-nums">
-                          {item.line_total_usd != null
-                            ? money(item.line_total_usd)
-                            : "—"}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {!airLines.length && (
-                    <tr>
-                      <td
-                        colSpan={4}
-                        className="px-5 py-6 text-center text-sm text-slate-400"
-                      >
-                        No items yet.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-            <div className="flex items-center justify-between bg-slate-50 px-5 py-4">
-              <span className="text-base font-bold text-slate-900">
-                Goods subtotal
-              </span>
-              <span className="text-lg font-bold tabular-nums text-slate-900">
-                {row.unit_price != null ? money(row.unit_price) : "—"}
-              </span>
-            </div>
-          </section>
         </div>
         <div
           id="air-panel-package"
@@ -63252,6 +63458,34 @@ function AirShipmentDetailPage() {
       {invoiceOpen && (
         <AirInvoiceModal row={row} onClose={() => setInvoiceOpen(false)} />
       )}
+      {row.customer_id &&
+        [
+          ["warehouse", whOpen, setWhOpen],
+          ["address", addrOpen, setAddrOpen],
+        ].map(([mode, isOpen, setOpen]) => (
+          <ReceivingEditModal
+            key={mode}
+            mode={mode}
+            open={isOpen}
+            onClose={() => setOpen(false)}
+            tk={row.order_id}
+            customerId={row.customer_id}
+            currentBranchCode={airBranch}
+            currentAddressId={
+              row.customer_address_id || airLocation.address?.id || null
+            }
+            warehouses={airWarehouses}
+            user={user}
+            savePackage={saveAirReceiving}
+            onSaved={(saved) =>
+              setRow((r) => ({
+                ...r,
+                kh_branch_code: saved.dest_branch_code,
+                customer_address_id: saved.customer_address_id,
+              }))
+            }
+          />
+        ))}
       {payOpen && (
         <AirPayModal
           row={row}
