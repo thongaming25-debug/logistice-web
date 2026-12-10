@@ -2302,6 +2302,8 @@ html.cb-admin-dark .cbx-act.is-on{ background:rgba(74,222,128,.14); border-color
 .cbx-fin-form :is(input,select,textarea).border-mist-200::placeholder{ color:#64748b; font-weight:400; }
 .cbx-fin-form :is(input,select,textarea).border-mist-200:focus,
 .cbx-fin-form .cbx-fin-wrap:focus-within{ border-color:#64748b; box-shadow:0 1px 2px rgba(15,23,42,.06); outline:none; }
+/* the input inside a wrapped field (e.g. Tracking Number) never draws its own focus box */
+.cbx-fin-form .cbx-fin-wrap input,.cbx-fin-form .cbx-fin-wrap input:focus,.cbx-fin-form .cbx-fin-wrap input:focus-visible{ outline:none!important; box-shadow:none!important; border:0!important; background:transparent!important; }
 /* Shop product form (New / Edit Product) — same field look as the Finance modals */
 .cbx-shop-form .shop-f-label{ font-size:15px; font-weight:600; color:#0f172a; margin-bottom:8px; }
 .cbx-shop-form .shop-f-hint{ font-size:13px; color:#64748b; margin-top:6px; }
@@ -45315,7 +45317,7 @@ const CustomerApp = (() => {
     // Profile menu (wallet, points, addresses, notifications, settings, help,
     // China warehouse, change password / PIN) are detail pages too: no dock.
     const hideNav =
-      /\/(shipments|cn-orders)\/[^/]+\/?$/.test(pathname) ||
+      /\/(shipments|cn-orders|air-shipments)\/[^/]+\/?$/.test(pathname) ||
       /\/(wallet(\/[^/]+)?|points|addresses|notifications(\/[^/]+){0,2}|warehouse|change-password|change-pin|search-tracking|profile\/(settings|help))\/?$/.test(
         pathname,
       );
@@ -59921,6 +59923,8 @@ function AirStatusTimeline({
   tr = (en) => en,
   lab = (x) => x,
   fmt = formatDbTimestamp,
+  // Admin only: show who made each step (" · staff email"), like Parse Link.
+  showBy = false,
 }) {
   const normalizedStatus = canonicalAirStatus(status);
   const refundEntry = [...history]
@@ -59963,7 +59967,15 @@ function AirStatusTimeline({
               ? null
               : label === "Order Processing" && payTracked
                 ? row?.paid_at
-                  ? { created_at: row.paid_at }
+                  ? {
+                      created_at: row.paid_at,
+                      created_by:
+                        row.payment_received_by ||
+                        [...sortedHistory]
+                          .reverse()
+                          .find((x) => canonicalAirStatus(x.status) === label)
+                          ?.created_by,
+                    }
                   : [...sortedHistory]
                       .reverse()
                       .find((x) => canonicalAirStatus(x.status) === label)
@@ -60000,7 +60012,7 @@ function AirStatusTimeline({
               </p>
               <p className="text-xs text-slate-500 mt-0.5">
                 {h?.created_at
-                  ? fmt(h.created_at)
+                  ? `${fmt(h.created_at)}${showBy && h.created_by ? ` · ${h.created_by}` : ""}`
                   : done
                     ? tr("Completed", "បានបញ្ចប់")
                     : active
@@ -60022,7 +60034,7 @@ function AirStatusTimeline({
             </p>
             <p className="text-xs text-slate-500 mt-0.5">
               {refundEntry?.created_at
-                ? fmt(refundEntry.created_at)
+                ? `${fmt(refundEntry.created_at)}${showBy && refundEntry.created_by ? ` · ${refundEntry.created_by}` : ""}`
                 : tr("Refunded", "បានសងប្រាក់វិញ")}
             </p>
             {refundNote && (
@@ -60250,7 +60262,7 @@ async function uploadAirImages(airOrderId, files, user, itemNo = null) {
     .order("sort_order", { ascending: false })
     .limit(1);
   let order = existing?.length ? Number(existing[0].sort_order) + 1 : 0;
-  const by = user?.name || user?.email || "Admin";
+  const by = user?.email || user?.name || "Admin";
   let ok = 0;
   const failed = [];
   for (const file of files) {
@@ -60910,7 +60922,7 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
       const patch = {
         ...built.summary,
         updated_at: new Date().toISOString(),
-        updated_by: user?.name || user?.email || "Admin",
+        updated_by: user?.email || user?.name || "Admin",
       };
       let saved;
       if (supabase && !String(row.id).startsWith("air-local-")) {
@@ -61322,7 +61334,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
     setError("");
     try {
       const now = new Date().toISOString(),
-        by = user?.name || user?.email || "Admin";
+        by = user?.email || user?.name || "Admin";
       // order_id is left out on purpose: the database gives every new
       // order the shared BRTKHYYMMDD### number (same counter as Shipment
       // and Parse Link orders).
@@ -61575,7 +61587,7 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
     setBusy(true);
     setError("");
     try {
-      const by = user?.name || user?.email || "Admin",
+      const by = user?.email || user?.name || "Admin",
         patch = {
           status: next,
           tk: tk.trim() || row.tk || null,
@@ -61695,7 +61707,7 @@ function AirRefundModal({ open, row, onClose, onSaved }) {
     setBusy(true);
     setError("");
     try {
-      const by = user?.name || user?.email || "Admin",
+      const by = user?.email || user?.name || "Admin",
         patch = {
           status: AIR_ORDER_TERMINAL,
           updated_at: new Date().toISOString(),
@@ -61788,7 +61800,7 @@ function AirTransferModal({ open, row, onClose, onSaved }) {
     setBusy(true);
     setError("");
     try {
-      const by = user?.name || user?.email || "Admin";
+      const by = user?.email || user?.name || "Admin";
       const patch = {
         customer: toLabel,
         updated_at: new Date().toISOString(),
@@ -63447,6 +63459,7 @@ function AirShipmentDetailPage() {
               history={history}
               refundReason={row.refund_reason}
               row={row}
+              showBy
             />
           }
         />
@@ -87895,10 +87908,51 @@ function CustomerDetailPage() {
       ),
     },
   ];
+  // AIR tab: same look as the Order tab (plain Order ID, hover copy,
+  // one Status dropdown, every row opens the AIR order detail).
+  const airCopyCell = (v) =>
+    v ? (
+      <div className="group/oid flex items-center gap-1.5">
+        <span className="font-medium text-slate-900">{v}</span>
+        <button
+          type="button"
+          title="Copy"
+          onClick={async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (await cnCopyText(v))
+              emitCBToast("ok", "Copied", `${v} copied.`);
+          }}
+          className="rounded p-1 text-slate-400 opacity-0 transition hover:bg-slate-100 hover:text-slate-700 group-hover/oid:opacity-100"
+        >
+          <Icons.Copy size={13} />
+        </button>
+      </div>
+    ) : (
+      <span className="text-slate-400">—</span>
+    );
+  const airStatusOf = (r) =>
+    airNeedsPayment(r) ? AIR_WAITING_PAYMENT : canonicalAirStatus(r.status);
+  const airStatusGroups = [
+    {
+      name: "Order & Payment",
+      items: [AIR_WAITING_PAYMENT, "Order Processing"],
+    },
+    {
+      name: "Indonesia & Transit",
+      items: [
+        "In Transit",
+        "Received at Indonesia Warehouse",
+        "Departed Indonesia Warehouse",
+      ],
+    },
+    { name: "Cambodia", items: ["Received at Cambodia Warehouse"] },
+    { name: "Final Status", items: ["Complete Order", AIR_ORDER_TERMINAL] },
+  ];
   const airCols = [
     {
       key: "updated",
-      label: "Last Update",
+      label: "Updated At",
       search: () => "",
       render: (r) => (
         <div>
@@ -87913,42 +87967,60 @@ function CustomerDetailPage() {
     },
     {
       key: "order_id",
-      label: "Shop Order ID",
-      render: (r) => (
-        <Link
-          to={`/air-shipments/${encodeURIComponent(r.order_id)}`}
-          className="font-semibold text-blue-700 hover:underline"
-        >
-          {r.order_id}
-        </Link>
-      ),
+      label: "Order ID",
+      search: (r) => `${r.order_id || ""} ${r.shop_order_id || ""}`,
+      render: (r) => airCopyCell(r.order_id),
     },
     {
       key: "tk",
       label: "Tracking Number",
-      render: (r) => r.tk || "—",
-    },
-    {
-      key: "shop_name",
-      label: "Shop",
-      render: (r) => r.shop_name || "—",
+      render: (r) => airCopyCell(r.tk),
     },
     {
       key: "product_name",
       label: "Product",
-      render: (r) => r.product_name || "—",
-    },
-    {
-      key: "origin",
-      label: "Origin",
-      search: () => "Indonesia",
-      render: () => <OriginBadge origin="Indonesia" />,
+      search: (r) => `${r.product_name || ""} ${r.shop_name || ""}`,
+      render: (r) => (
+        <div className="min-w-0 max-w-[220px]">
+          <div className="truncate font-medium text-slate-800">
+            {r.product_name || "—"}
+          </div>
+          {r.shop_name && (
+            <div className="truncate text-[11px] text-slate-400">
+              {r.shop_name}
+            </div>
+          )}
+        </div>
+      ),
     },
     {
       key: "status",
       label: "Status",
-      search: (r) => r.status,
-      render: (r) => <AirStatusBadge status={r.status} />,
+      search: (r) => airStatusOf(r),
+      render: (r) => <AirStatusBadge status={airStatusOf(r)} />,
+    },
+    {
+      key: "amount",
+      label: "Amount",
+      search: (r) => `${r.total_due_usd ?? ""}`,
+      render: (r) => {
+        if (!r.payment_status) return <span className="text-slate-400">—</span>;
+        const owed = airNeedsPayment(r);
+        return (
+          <div
+            className={
+              owed ? "font-bold text-red-600" : "font-bold text-slate-800"
+            }
+          >
+            <div>{moneyS(Number(r.total_due_usd) || 0)}</div>
+            <div
+              className={`text-xs font-semibold ${owed ? "text-red-600" : r.payment_status === "Paid" ? "text-emerald-600" : "text-slate-500"}`}
+            >
+              {owed ? "Unpaid" : r.payment_status}
+            </div>
+          </div>
+        );
+      },
     },
   ];
   // Only top-ups / reversals have a detail page (/wallet-top-up/:id).
@@ -88932,7 +89004,18 @@ function CustomerDetailPage() {
               <CdTable
                 cols={airCols}
                 rows={airList}
-                stages={[...AIR_ORDER_STATUS_FLOW, AIR_ORDER_TERMINAL]}
+                cacheKey={`cda|${cust.id}`}
+                searchFields={[
+                  { value: "order", label: "Order ID" },
+                  { value: "tk", label: "Tracking Number" },
+                ]}
+                statusGroups={airStatusGroups}
+                getStatus={airStatusOf}
+                getRowPath={(r) =>
+                  r.order_id
+                    ? `/air-shipments/${encodeURIComponent(r.order_id)}`
+                    : ""
+                }
                 empty="No AIR (Indonesia) orders yet."
               />
             )}
