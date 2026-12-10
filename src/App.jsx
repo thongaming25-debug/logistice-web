@@ -3538,6 +3538,7 @@ const PERMISSION_GROUPS = [
       ["air_order.delete", "Delete AIR Shipment"],
       ["air_order.process", "Advance AIR Shipment Status"],
       ["air_order.refund", "Refund AIR Order"],
+      ["air_order.pay", "Record AIR Payment (Wallet / Cash)"],
     ],
   },
   {
@@ -3922,6 +3923,7 @@ function seedRoles() {
         "air_order.edit",
         "air_order.process",
         "air_order.refund",
+        "air_order.pay",
         "cn_order.create",
         "cn_order.edit",
         "cn_order.pay_wallet",
@@ -4059,6 +4061,7 @@ function seedRoles() {
         "air_order.edit",
         "air_order.process",
         "air_order.refund",
+        "air_order.pay",
         "cn_order.view",
         "cn_order.create",
         "cn_order.pay_wallet",
@@ -42357,6 +42360,7 @@ const CustomerApp = (() => {
     "Received at Cambodia Warehouse": "ទទួលនៅឃ្លាំងកម្ពុជា",
     "Complete Order": "ការបញ្ជាទិញបានបញ្ចប់",
     "Refund Order": "សងប្រាក់វិញ",
+    "Waiting Order Payment": "រង់ចាំការបង់ប្រាក់",
   };
   const airTx = (lang, st) => {
     const c = canonicalAirStatus(st);
@@ -42992,6 +42996,33 @@ const CustomerApp = (() => {
                 : error.message || tr("Payment failed.", "ការបង់ប្រាក់បរាជ័យ។");
       await refreshMoney();
       return null;
+    };
+    // AIR Indonesia orders: same wallet + PIN flow as Parse Link orders.
+    const payAirOrder = async (airId, amount) => {
+      if (!supabase)
+        return tr(
+          "Payment service is unavailable.",
+          "សេវាបង់ប្រាក់មិនអាចប្រើបានទេ។",
+        );
+      if (!(await requestPin(amount))) return pinCancelledMsg();
+      const { error } = await supabase.rpc("pay_air_order_from_wallet", {
+        p_air_id: airId,
+      });
+      await refreshMoney();
+      if (!error) return null;
+      return /pin_required/i.test(error.message || "")
+        ? pinMissingMsg()
+        : /insufficient/i.test(error.message || "")
+          ? tr(
+              "Your wallet balance is not enough. Please contact staff to top up.",
+              "សមតុល្យកាបូបមិនគ្រប់គ្រាន់ទេ។ សូមទាក់ទងបុគ្គលិកដើម្បីបញ្ចូលប្រាក់។",
+            )
+          : /not awaiting payment/i.test(error.message || "")
+            ? tr(
+                "This order is no longer awaiting payment. Refresh the page and try again.",
+                "Order នេះមិនមែនកំពុងរង់ចាំបង់ប្រាក់ទៀតទេ។ សូម Refresh ហើយព្យាយាមម្ដងទៀត។",
+              )
+            : error.message || tr("Payment failed.", "ការបង់ប្រាក់បរាជ័យ។");
     };
     const loadAddrs = async () => {
       const { data } = await supabase
@@ -43775,6 +43806,7 @@ const CustomerApp = (() => {
       payShipping,
       payShippingMany,
       payCnOrder,
+      payAirOrder,
       pinStatus,
       setPinStatus,
       pinReq,
@@ -45711,7 +45743,7 @@ const CustomerApp = (() => {
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <b className="text-[15px] truncate">{s.order_id}</b>
-            <AirCustomerBadge status={s.status} />
+            <AirCustomerBadge status={airDisplayStatus(s)} />
           </div>
           <p className="text-[13px] text-slate-500 truncate">
             {tr("AIR", "ផ្លូវអាកាស")}
@@ -47516,7 +47548,12 @@ const CustomerApp = (() => {
   // ---------- AIR Shipment Detail ----------
   function AirDetail() {
     const { orderId } = useParams();
-    const { airShips, tr, lang } = useApp();
+    const { airShips, tr, lang, wallet, payAirOrder, me, branches } = useApp();
+    const nav = useNavigate();
+    const [khBranch, setKhBranch] = useState("");
+    const [payBusy, setPayBusy] = useState(false);
+    const [payError, setPayError] = useState("");
+    const [payNonce, setPayNonce] = useState(0);
     const [row, setRow] = useState(
       () => airShips.find((x) => x.order_id === orderId) || null,
     );
@@ -47570,7 +47607,41 @@ const CustomerApp = (() => {
       return () => {
         alive = false;
       };
-    }, [orderId]);
+    }, [orderId, payNonce]);
+    // Receiving branch: same fallback as Parse Link orders (customer's
+    // default / first saved address, then the customer's default branch).
+    useEffect(() => {
+      if (!supabase || !me?.id) return;
+      let alive = true;
+      (async () => {
+        let code = "";
+        try {
+          const { data: addrs } = await supabase
+            .from("customer_addresses")
+            .select("kh_branch_code,is_default")
+            .eq("customer_id", me.id)
+            .not("kh_branch_code", "is", null)
+            .order("is_default", { ascending: false })
+            .order("created_at", { ascending: true })
+            .limit(1);
+          code = addrs?.[0]?.kh_branch_code || "";
+          if (!code) {
+            const { data: cu } = await supabase
+              .from("customers")
+              .select("default_kh_branch")
+              .eq("id", me.id)
+              .maybeSingle();
+            code = cu?.default_kh_branch || "";
+          }
+        } catch (_e) {
+          code = "";
+        }
+        if (alive) setKhBranch(code);
+      })();
+      return () => {
+        alive = false;
+      };
+    }, [me?.id]);
     if (loadingAir)
       return (
         <>
@@ -47587,77 +47658,250 @@ const CustomerApp = (() => {
           </p>
         </>
       );
+    const waiting = airNeedsPayment(row);
+    const outstanding = airOutstanding(row);
+    const walletCanPay = Number(wallet?.balance || 0) + 0.005 >= outstanding;
+    const lines = airItemsOf(row);
+    const qtyTotal =
+      lines.reduce((n, it) => n + (Number(it.quantity) || 0), 0) ||
+      Number(row.quantity) ||
+      0;
+    const grand =
+      row.total_due_usd != null
+        ? Number(row.total_due_usd)
+        : Number(row.unit_price) || 0;
+    const paid = Number(row.amount_paid_usd || 0);
+    const refunded =
+      String(row.payment_status || "").toLowerCase() === "refunded" ||
+      canonicalAirStatus(row.status) === AIR_ORDER_TERMINAL;
+    // Same card as Parse Link: one product line per AIR item, USD prices.
+    const productRow = {
+      id: row.id,
+      order_id: row.order_id,
+      order_type: "assisted",
+      pricing_mode: "usd",
+      shop_name: row.shop_name,
+      platform: row.shop_order_id ? `#${row.shop_order_id}` : null,
+      cn_order_items: lines.map((it) => ({
+        product_name: it.product_name,
+        product_url: it.product_url,
+        variant: it.variant,
+        quantity: Number(it.quantity) || 1,
+        unit_price_usd: it.unit_price_usd,
+      })),
+    };
     return (
-      <>
-        <Top title={tr("AIR Shipment", "ការដឹកជញ្ជូនផ្លូវអាកាស")} back />
-        <div className="px-4 pt-4 space-y-4">
-          <Card className="p-4 flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 grid place-items-center">
-              <Icons.Plane size={20} />
-            </div>
-            <div className="flex-1 min-w-0">
-              <b>{row.order_id}</b>
-              <p className="text-[13px] text-slate-500">
-                {tr("AIR", "ផ្លូវអាកាស")} ·{" "}
-                {row.tk ? `TK ${row.tk}` : tr("TK pending", "TK មិនទាន់មាន")}
+      <div className="min-h-screen bg-slate-50 px-4 pt-5 pb-8">
+        <div className="max-w-md mx-auto space-y-4 cb-fade-in">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => nav(P("/air-shipments"))}
+              className="w-10 h-10 rounded-xl bg-white border border-slate-100 grid place-items-center"
+            >
+              <ChevronLeft size={20} />
+            </button>
+            <div className="min-w-0">
+              <h1 className="font-bold text-lg truncate">{row.order_id}</h1>
+              <p className="text-xs text-slate-500">
+                {tr("AIR Indonesia Order", "ការបញ្ជាទិញ AIR ឥណ្ឌូណេស៊ី")}
+                {row.tk ? ` · TK ${row.tk}` : ""}
               </p>
             </div>
-            <AirCustomerBadge status={row.status} />
-          </Card>
-          <Card className="p-5">
-            <h2 className="font-bold mb-5">
-              {tr("Shipment AIR Tracking", "ការតាមដានផ្លូវអាកាស")}
-            </h2>
-            <AirStatusTimeline
-              status={row.status}
-              history={history}
-              refundReason={row.refund_reason}
-              tr={tr}
-              lab={(x) => airTx(lang, x)}
-              fmt={fmtDateTime}
-            />
-          </Card>
-          <AirProductInfoCard
-            row={row}
+          </div>
+
+          <CustomerWarehouseCard
+            code={khBranch}
+            branches={branches}
+            tr={tr}
+            Card={Card}
+            showEmpty
+            shipMethod="Air"
+          />
+
+          <CnProductInfoCard
+            row={productRow}
             images={airImages}
             loading={airImagesLoading}
             tr={tr}
             Card={Card}
           />
+
           <Card className="p-5">
-            <h2 className="font-bold mb-4">
-              {tr("Order Information", "ព័ត៌មានការបញ្ជាទិញ")}
+            <h2 className="font-bold mb-3">
+              {tr("Order Price Information", "ព័ត៌មានតម្លៃ Order")}
             </h2>
             <div className="space-y-2 text-sm">
-              <div className="flex justify-between gap-3">
-                <span className="text-slate-500">
-                  {tr("Shop Order ID", "លេខបញ្ជាទិញហាង")}
-                </span>
-                <b>{row.order_id}</b>
-              </div>
-              <div className="flex justify-between gap-3">
-                <span className="text-slate-500">TK</span>
-                <b>{row.tk || tr("Pending", "កំពុងរង់ចាំ")}</b>
-              </div>
-              <div className="flex justify-between gap-3">
-                <span className="text-slate-500">{tr("Shop", "ហាង")}</span>
-                <b>{row.shop_name || "—"}</b>
-              </div>
-              <div className="flex justify-between gap-3">
-                <span className="text-slate-500">{tr("Product", "ទំនិញ")}</span>
-                <b className="text-right">{row.product_name || "—"}</b>
-              </div>
+              <CnPriceRow
+                label={tr("Quantity", "ចំនួន")}
+                value={`${qtyTotal} ${tr("Items", "មុខ")}`}
+              />
+              <CnPriceRow
+                label={tr("Product price", "តម្លៃទំនិញ")}
+                value={money(grand)}
+              />
             </div>
-          </Card>
-          <p className="flex gap-2 text-xs text-slate-500 bg-blue-50 rounded-xl p-3">
-            <Info size={16} className="shrink-0 text-blue-500" />
-            {tr(
-              "AIR tracking uses a separate status flow and does not expose staff/scanner information.",
-              "ការតាមដានផ្លូវអាកាសប្រើដំណើរការស្ថានភាពដាច់ដោយឡែក ហើយមិនបង្ហាញព័ត៌មានបុគ្គលិក ឬម៉ាស៊ីនស្កេនទេ។",
+            <div className="mt-4 pt-3 border-t border-slate-200 flex items-center justify-between gap-3">
+              <span className="font-bold text-slate-900">
+                {tr("Grand Total", "សរុបទាំងអស់")}
+              </span>
+              <span className="text-lg font-extrabold text-slate-900">
+                {money(grand)}
+              </span>
+            </div>
+            {paid > 0.005 && (
+              <div className="mt-2 space-y-1.5 text-sm">
+                <CnPriceRow label={tr("Paid", "បានបង់")} value={money(paid)} />
+                {outstanding > 0.005 && !refunded && (
+                  <CnPriceRow
+                    label={tr("Remaining", "នៅសល់")}
+                    value={<b className="text-red-600">{money(outstanding)}</b>}
+                  />
+                )}
+              </div>
             )}
-          </p>
+          </Card>
+
+          {/* Like Parse Link: the status timeline shows once the order is paid. */}
+          {!waiting && (
+            <Card className="p-5">
+              <h2 className="font-bold mb-4">
+                {tr("Order status", "ស្ថានភាពការបញ្ជាទិញ")}
+              </h2>
+              <div className="mb-4">
+                <AirCustomerBadge status={airDisplayStatus(row)} />
+              </div>
+              <AirStatusTimeline
+                status={row.status}
+                history={history}
+                refundReason={row.refund_reason}
+                tr={tr}
+                lab={(x) => airTx(lang, x)}
+                fmt={fmtDateTime}
+              />
+            </Card>
+          )}
+
+          {row.payment_status && (
+            <Card className="p-5">
+              <h2 className="font-bold mb-3 flex items-center gap-2">
+                <Icons.Wallet size={18} className="text-blue-600" />
+                {tr("Order Payment", "ការបង់ប្រាក់ Order")}
+              </h2>
+              {!waiting && (
+                <div className="mb-3">
+                  <CnPaymentBadge status={row.payment_status} />
+                </div>
+              )}
+              <div className="space-y-1.5 text-sm">
+                <div className="flex justify-between gap-3 py-1">
+                  <span className="text-slate-500">
+                    {tr("Order total", "ប្រាក់សរុប Order")}
+                  </span>
+                  <b>{money(grand)}</b>
+                </div>
+                <div className="flex justify-between gap-3 py-1">
+                  <span className="text-slate-500">{tr("Paid", "បានបង់")}</span>
+                  <b>{money(paid)}</b>
+                </div>
+                {waiting && (
+                  <>
+                    <div className="flex justify-between gap-3 py-1">
+                      <span className="text-slate-500">
+                        {tr("Amount due", "ទឹកប្រាក់ត្រូវបង់")}
+                      </span>
+                      <b className="text-red-600">{money(outstanding)}</b>
+                    </div>
+                    <div className="flex justify-between gap-3 py-1">
+                      <span className="text-slate-500">
+                        {tr("My wallet", "កាបូបរបស់ខ្ញុំ")}
+                      </span>
+                      <b
+                        className={
+                          walletCanPay ? "text-slate-900" : "text-red-600"
+                        }
+                      >
+                        {money(wallet?.balance || 0)}
+                      </b>
+                    </div>
+                  </>
+                )}
+                {!waiting && paid > 0 && row.paid_at && (
+                  <div className="flex justify-between gap-3 border-t border-slate-100 pt-2 mt-2">
+                    <span className="text-slate-500">
+                      {tr("Paid on", "បានបង់នៅ")}
+                    </span>
+                    <span>{formatDbTimestamp(row.paid_at)}</span>
+                  </div>
+                )}
+                {!waiting && row.payment_method && (
+                  <div className="flex justify-between gap-3 py-1">
+                    <span className="text-slate-500">
+                      {tr("Method", "វិធីបង់ប្រាក់")}
+                    </span>
+                    <span>{row.payment_method}</span>
+                  </div>
+                )}
+              </div>
+              {waiting && !walletCanPay && (
+                <p className="mt-3 rounded-xl bg-amber-50 text-amber-700 text-xs px-3 py-2.5">
+                  {tr(
+                    `Your wallet balance is not enough. You need ${money(outstanding - Number(wallet?.balance || 0))} more — please top up your wallet with our staff, then come back to pay.`,
+                    `សមតុល្យកាបូបរបស់អ្នកមិនគ្រប់គ្រាន់ទេ។ អ្នកត្រូវការបន្ថែម ${money(outstanding - Number(wallet?.balance || 0))} — សូមបញ្ចូលទឹកប្រាក់ក្នុងកាបូបជាមួយបុគ្គលិក រួចត្រឡប់មកបង់ម្តងទៀត។`,
+                  )}
+                </p>
+              )}
+              {payError && (
+                <p
+                  role="alert"
+                  className="mt-2 text-xs font-semibold text-red-600"
+                >
+                  {payError}
+                </p>
+              )}
+              {!waiting &&
+                !refunded &&
+                String(row.payment_status || "").toLowerCase() === "paid" && (
+                  <p className="mt-3 rounded-xl bg-green-50 text-green-700 text-sm font-semibold px-3 py-2.5 flex items-center gap-2">
+                    <Check size={16} />
+                    {tr("Paid — payment completed", "បានបង់ប្រាក់រួចរាល់")}
+                  </p>
+                )}
+              {refunded && (
+                <p className="mt-3 rounded-xl bg-red-50 text-red-700 text-sm font-semibold px-3 py-2.5">
+                  {tr(
+                    "This order has been refunded.",
+                    "Order នេះត្រូវបានសងប្រាក់វិញហើយ។",
+                  )}
+                </p>
+              )}
+            </Card>
+          )}
         </div>
-      </>
+        {waiting && (
+          <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30">
+            <Btn
+              data-haptic
+              loading={payBusy}
+              disabled={payBusy || !walletCanPay}
+              onClick={async () => {
+                setPayBusy(true);
+                setPayError("");
+                const err = await payAirOrder(row.id, outstanding);
+                setPayBusy(false);
+                if (err) return setPayError(err);
+                setPayNonce((n) => n + 1);
+              }}
+            >
+              <Icons.Wallet size={18} />
+              {tr(
+                `Pay ${money(outstanding)} from Wallet`,
+                `បង់ ${money(outstanding)} ពីកាបូប`,
+              )}
+            </Btn>
+          </div>
+        )}
+      </div>
     );
   }
 
@@ -47803,6 +48047,15 @@ const CustomerApp = (() => {
         "Parse Link order payment",
         "ការបង់ប្រាក់ Parse Link Order",
       ),
+      air_order_payment_wallet: tr(
+        "AIR order payment",
+        "បង់ប្រាក់ Order ផ្លូវអាកាស",
+      ),
+      air_order_payment_cash: tr(
+        "AIR order payment (cash)",
+        "បង់ប្រាក់ Order ផ្លូវអាកាស (សាច់ប្រាក់)",
+      ),
+      air_order_refund: tr("AIR order refund", "សងប្រាក់ Order ផ្លូវអាកាស"),
       cn_order_payment_wallet: tr(
         "Parse Link order payment from Wallet",
         "បានបង់ Parse Link Order ពី Wallet",
@@ -54485,6 +54738,22 @@ const CustomerApp = (() => {
               }
             />
             <Route
+              path="air-shipments"
+              element={
+                <Gate k="tab_air">
+                  <CustomerAirShipments />
+                </Gate>
+              }
+            />
+            <Route
+              path="air-shipments/:orderId"
+              element={
+                <Gate k="tab_air">
+                  <AirDetail />
+                </Gate>
+              }
+            />
+            <Route
               path="cn-orders"
               element={
                 <Gate k="tab_cn_orders">
@@ -59431,6 +59700,7 @@ function airStatusIndex(status) {
 }
 function airStatusTone(status) {
   status = canonicalAirStatus(status);
+  if (status === AIR_WAITING_PAYMENT) return "bg-red-50 text-red-700";
   if (status === "Order Processing") return "bg-slate-100 text-slate-700";
   if (status === "In Transit") return "bg-blue-50 text-blue-700";
   if (status === "Received at Indonesia Warehouse")
@@ -59455,6 +59725,29 @@ function airNextStatus(status) {
   const i = airStatusIndex(label);
   return i >= 0 ? AIR_ORDER_STATUS_FLOW[i + 1] || null : null;
 }
+// Payment (same idea as Parse Link): the stored status stays "Order
+// Processing"; while money is still owed the order shows "Waiting Order
+// Payment" and cannot move to In Transit (the database enforces it too).
+const AIR_WAITING_PAYMENT = "Waiting Order Payment";
+function airOutstanding(r) {
+  return Math.max(
+    0,
+    (Number(r?.total_due_usd) || 0) - (Number(r?.amount_paid_usd) || 0),
+  );
+}
+function airNeedsPayment(r) {
+  return (
+    !!r &&
+    ["Unpaid", "Partial"].includes(r.payment_status) &&
+    canonicalAirStatus(r.status) === "Order Processing" &&
+    airOutstanding(r) > 0.005
+  );
+}
+function airDisplayStatus(r) {
+  return airNeedsPayment(r)
+    ? AIR_WAITING_PAYMENT
+    : canonicalAirStatus(r?.status);
+}
 function airOrderLocalRows() {
   return lsRead(AIR_ORDER_LS_KEY, []);
 }
@@ -59478,6 +59771,9 @@ function AirStatusTimeline({
   status,
   history = [],
   refundReason = "",
+  // The order row: orders with payment tracking get a first
+  // "Waiting Order Payment" step, like Parse Link orders.
+  row = null,
   // Optional: the customer portal passes these to render one language.
   tr = (en) => en,
   lab = (x) => x,
@@ -59490,23 +59786,47 @@ function AirStatusTimeline({
   const refundNote = (refundEntry?.note || refundReason || "").trim();
   const isRefunded = normalizedStatus === AIR_ORDER_TERMINAL;
   const isComplete = normalizedStatus === "Complete Order";
+  const payTracked = !!row?.payment_status;
+  const waiting = payTracked && airNeedsPayment(row);
+  const flow = payTracked
+    ? [AIR_WAITING_PAYMENT, ...AIR_ORDER_STATUS_FLOW]
+    : AIR_ORDER_STATUS_FLOW;
+  const sortedHistory = [...history].sort(
+    (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0),
+  );
   const current = isRefunded
     ? -1
     : isComplete
-      ? AIR_ORDER_STATUS_FLOW.length
-      : airStatusIndex(normalizedStatus);
+      ? flow.length
+      : waiting
+        ? 0
+        : airStatusIndex(normalizedStatus) + (payTracked ? 1 : 0);
   return (
     <div
       className="space-y-1"
       role="list"
       aria-label={tr("AIR shipment tracking", "ការតាមដានផ្លូវអាកាស")}
     >
-      {AIR_ORDER_STATUS_FLOW.map((label, i) => {
+      {flow.map((label, i) => {
         const done = current > i;
         const active = current === i;
-        const h = [...history]
-          .reverse()
-          .find((x) => canonicalAirStatus(x.status) === label);
+        // Waiting step = when the order was created. Order Processing (for a
+        // paid order) = when it was paid. A step not reached yet shows no time.
+        const h =
+          label === AIR_WAITING_PAYMENT
+            ? sortedHistory[0] ||
+              (row?.created_at ? { created_at: row.created_at } : null)
+            : !done && !active
+              ? null
+              : label === "Order Processing" && payTracked
+                ? row?.paid_at
+                  ? { created_at: row.paid_at }
+                  : [...sortedHistory]
+                      .reverse()
+                      .find((x) => canonicalAirStatus(x.status) === label)
+                : [...sortedHistory]
+                    .reverse()
+                    .find((x) => canonicalAirStatus(x.status) === label);
         return (
           <div key={label} className="flex gap-3.5" role="listitem">
             <div className="flex flex-col items-center">
@@ -59515,13 +59835,15 @@ function AirStatusTimeline({
               >
                 {done ? (
                   <Icons.Check size={15} strokeWidth={3} />
+                ) : active && label === AIR_WAITING_PAYMENT ? (
+                  <Icons.Wallet size={15} strokeWidth={2.5} />
                 ) : active ? (
                   <Icons.Plane size={15} strokeWidth={2.5} />
                 ) : (
                   <span className="w-2 h-2 rounded-full bg-slate-300" />
                 )}
               </span>
-              {i < AIR_ORDER_STATUS_FLOW.length - 1 && (
+              {i < flow.length - 1 && (
                 <span
                   className={`w-0.5 flex-1 min-h-[42px] transition-colors duration-500 ${done ? "bg-emerald-400" : "bg-slate-200"}`}
                 />
@@ -59692,7 +60014,7 @@ async function loadAirImages(airOrderId) {
   try {
     const { data, error } = await supabase
       .from("air_order_images")
-      .select("id,air_order_id,storage_path,sort_order,created_at")
+      .select("id,air_order_id,storage_path,sort_order,created_at,item_no")
       .eq("air_order_id", airOrderId)
       .order("sort_order", { ascending: true })
       .order("created_at", { ascending: true });
@@ -59776,7 +60098,7 @@ async function attachAirCovers(rows) {
 }
 
 // Staff only (RLS enforces it too). Returns { ok, failed:[messages] }.
-async function uploadAirImages(airOrderId, files, user) {
+async function uploadAirImages(airOrderId, files, user, itemNo = null) {
   requirePermission(user, "air_order.edit");
   const { data: existing } = await supabase
     .from("air_order_images")
@@ -59808,6 +60130,7 @@ async function uploadAirImages(airOrderId, files, user) {
         storage_path: path,
         sort_order: order++,
         created_by: by,
+        ...(itemNo ? { item_no: itemNo } : {}),
       });
       if (error) {
         await supabase.storage.from(AIR_IMG_BUCKET).remove([path]);
@@ -60361,184 +60684,10 @@ function AirImageViewerFull({ images, start = 0, onClose }) {
   );
 }
 
-// Customer card: product image(s) + name / variant / qty / price. View only.
-function AirProductInfoCard({ row, images, loading, tr, Card }) {
-  const [idx, setIdx] = useState(0);
-  const [viewer, setViewer] = useState(false);
-  const touchX = useRef(null);
-  const n = images.length;
-  const cur = images[Math.min(idx, Math.max(n - 1, 0))];
-  const qty = Number(row.quantity);
-  const price = Number(row.unit_price);
-  const hasPrice = row.unit_price != null && Number.isFinite(price);
-  return (
-    <Card className="p-5">
-      <h2 className="font-bold mb-4">
-        {tr("Product Information", "ព័ត៌មានផលិតផល")}
-      </h2>
-      <div className="flex gap-4">
-        <div className="shrink-0">
-          {loading ? (
-            <div className="w-28 h-28 rounded-2xl bg-slate-200/70 animate-pulse" />
-          ) : (
-            <div
-              onTouchStart={(e) => (touchX.current = e.touches[0].clientX)}
-              onTouchEnd={(e) => {
-                if (touchX.current == null || n < 2) return;
-                const dx = e.changedTouches[0].clientX - touchX.current;
-                touchX.current = null;
-                if (Math.abs(dx) > 40)
-                  setIdx((v) => (v + (dx < 0 ? 1 : -1) + n) % n);
-              }}
-            >
-              <AirImg
-                src={cur?.url}
-                alt={row.product_name || "Product"}
-                onClick={n ? () => setViewer(true) : undefined}
-                className="w-28 h-28 rounded-2xl"
-                fallbackSize={30}
-              />
-            </div>
-          )}
-          {n > 1 && (
-            <div className="flex justify-center gap-1.5 mt-2">
-              {images.map((im, k) => (
-                <button
-                  key={im.id}
-                  type="button"
-                  aria-label={`Image ${k + 1}`}
-                  onClick={() => setIdx(k)}
-                  className={`h-1.5 rounded-full transition-all ${k === idx ? "w-4 bg-blue-600" : "w-1.5 bg-slate-300"}`}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="flex-1 min-w-0 flex flex-col">
-          <p className="font-bold text-[15px] leading-snug break-words">
-            {row.product_name || "—"}
-          </p>
-          {(row.variant || qty > 0) && (
-            <p className="text-[13px] text-slate-500 mt-1 break-words">
-              {[row.variant, qty > 0 ? `${qty}pcs` : ""]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
-          )}
-          {hasPrice && (
-            <p className="font-bold text-[15px] mt-2">{money(price)}</p>
-          )}
-          {n > 0 && (
-            <button
-              type="button"
-              onClick={() => setViewer(true)}
-              className="mt-auto self-start h-8 px-3 rounded-full bg-blue-600 text-white text-xs font-bold inline-flex items-center gap-1"
-            >
-              {tr("View All", "មើលទាំងអស់")} ({n})
-              <Icons.ArrowRight size={13} />
-            </button>
-          )}
-        </div>
-      </div>
-      {viewer && (
-        <AirImageViewerFull
-          images={images}
-          start={idx}
-          onClose={() => setViewer(false)}
-        />
-      )}
-    </Card>
-  );
-}
-
-// Staff: pick several images before the shipment exists (Create modal).
-function AirImagePicker({ files, setFiles }) {
-  const [previews, setPreviews] = useState([]);
-  const inputRef = useRef(null);
-  useEffect(() => {
-    const urls = files.map((f) => URL.createObjectURL(f));
-    setPreviews(urls);
-    return () => urls.forEach((u) => URL.revokeObjectURL(u));
-  }, [files]);
-  function add(list) {
-    const next = [...files];
-    for (const f of Array.from(list || [])) {
-      const bad = validateAirImage(f);
-      if (bad) {
-        emitCBToast("err", "Invalid image", `${f.name}: ${bad}`);
-        continue;
-      }
-      if (next.length >= AIR_IMG_MAX_COUNT) {
-        emitCBToast("err", "Too many images", `Maximum ${AIR_IMG_MAX_COUNT}.`);
-        break;
-      }
-      next.push(f);
-    }
-    setFiles(next);
-    if (inputRef.current) inputRef.current.value = "";
-  }
-  return (
-    <div>
-      <label className={LABEL_CLS}>Product / Package Image</label>
-      <div className="flex flex-wrap gap-2">
-        {previews.map((u, k) => (
-          <div key={u} className="relative w-20 h-20">
-            <img
-              src={u}
-              alt=""
-              className="w-full h-full object-cover rounded-xl border border-slate-200"
-            />
-            {k === 0 && (
-              <span className="absolute left-1 bottom-1 text-[9px] font-bold bg-blue-600 text-white rounded px-1">
-                Primary
-              </span>
-            )}
-            <button
-              type="button"
-              aria-label="Remove image"
-              onClick={() => setFiles(files.filter((_, j) => j !== k))}
-              className="absolute -right-1.5 -top-1.5 w-5 h-5 rounded-full bg-slate-900 text-white grid place-items-center"
-            >
-              <Icons.X size={11} />
-            </button>
-          </div>
-        ))}
-        {files.length < AIR_IMG_MAX_COUNT && (
-          <button
-            type="button"
-            onClick={() => inputRef.current?.click()}
-            className="w-20 h-20 rounded-xl border-2 border-dashed border-slate-300 text-slate-400 grid place-items-center hover:border-blue-400 hover:text-blue-500"
-          >
-            <span className="text-center text-[11px] font-semibold">
-              <Icons.Plus size={18} className="mx-auto" />
-              Upload
-            </span>
-          </button>
-        )}
-      </div>
-      <input
-        ref={inputRef}
-        type="file"
-        multiple
-        accept="image/jpeg,image/png,image/webp"
-        className="hidden"
-        onChange={(e) => add(e.target.files)}
-      />
-      <p className="text-[11px] text-slate-400 mt-1.5">
-        JPG, PNG, WEBP · max 8 MB each · up to {AIR_IMG_MAX_COUNT} images. The
-        first one is the primary image.
-      </p>
-    </div>
-  );
-}
-
-// Staff: edit product info + manage images of an existing shipment.
+// Staff: edit the order's product lines + manage images.
 function AirProductEditModal({ open, row, onClose, onSaved }) {
   const { user } = useAuth();
-  const [product, setProduct] = useState("");
-  const [variant, setVariant] = useState("");
-  const [qty, setQty] = useState("");
-  const [price, setPrice] = useState("");
+  const [items, setItems] = useState(() => [airEmptyItem()]);
   const [images, setImages] = useState([]);
   const [imgBusy, setImgBusy] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -60549,10 +60698,7 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
   }, [row?.id]);
   useEffect(() => {
     if (open && row) {
-      setProduct(row.product_name || "");
-      setVariant(row.variant || "");
-      setQty(row.quantity ?? "");
-      setPrice(row.unit_price ?? "");
+      setItems(airItemsToForm(row));
       setError("");
       refresh();
     }
@@ -60613,20 +60759,13 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
   async function save(e) {
     e.preventDefault();
     setError("");
-    const q = qty === "" ? null : Number(qty);
-    const p = price === "" ? null : Number(price);
-    if (q != null && (!Number.isInteger(q) || q < 0))
-      return setError("Quantity must be a whole number.");
-    if (p != null && (!Number.isFinite(p) || p < 0))
-      return setError("Price must be a positive number.");
+    const built = airBuildItems(items);
+    if (built.error) return setError(built.error);
     setBusy(true);
     try {
       requirePermission(user, "air_order.edit");
       const patch = {
-        product_name: product.trim() || null,
-        variant: variant.trim() || null,
-        quantity: q,
-        unit_price: p,
+        ...built.summary,
         updated_at: new Date().toISOString(),
         updated_by: user?.name || user?.email || "Admin",
       };
@@ -60663,10 +60802,10 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
       <form
         onSubmit={save}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl rounded-2xl bg-white shadow-2xl overflow-hidden"
+        className="w-full max-w-2xl rounded-2xl bg-white shadow-2xl overflow-hidden"
       >
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="font-bold text-lg">Product & Images</h3>
+          <h3 className="font-bold text-lg">Edit Order Items</h3>
           <button type="button" onClick={onClose}>
             <Icons.X size={18} />
           </button>
@@ -60677,48 +60816,7 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
               {error}
             </div>
           )}
-          <div>
-            <label className={LABEL_CLS}>Product</label>
-            <input
-              className={INPUT_CLS}
-              value={product}
-              onChange={(e) => setProduct(e.target.value)}
-              placeholder="e.g. iPhone 14 Pro Max Case"
-            />
-          </div>
-          <div>
-            <label className={LABEL_CLS}>Variant / Color</label>
-            <input
-              className={INPUT_CLS}
-              value={variant}
-              onChange={(e) => setVariant(e.target.value)}
-              placeholder="e.g. Orange / Black"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className={LABEL_CLS}>Quantity</label>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                className={INPUT_CLS}
-                value={qty}
-                onChange={(e) => setQty(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className={LABEL_CLS}>Total Price (USD)</label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                className={INPUT_CLS}
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-              />
-            </div>
-          </div>
+          <AirItemsEditor items={items} setItems={setItems} />
           <div>
             <label className={LABEL_CLS}>Product / Package Image</label>
             {canUseImages ? (
@@ -60806,11 +60904,238 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
             disabled={busy}
             className="h-10 px-5 rounded-xl bg-blue-600 text-white text-sm font-bold disabled:opacity-50"
           >
-            {busy ? "Saving…" : "Save Product Info"}
+            {busy ? "Saving…" : "Save Items"}
           </button>
         </div>
       </form>
     </div>
+  );
+}
+
+// ---- AIR order product lines (same idea as Parse Link "Product Items") ----
+// air_orders.items holds the lines; product_name / variant / quantity /
+// unit_price (= order total) stay filled as a summary for lists, invoices
+// and the payment total.
+const airEmptyItem = () => ({
+  product_name: "",
+  product_url: "",
+  variant: "",
+  quantity: "1",
+  unit_price_usd: "",
+  files: [],
+});
+function airItemsOf(row) {
+  if (!row) return [];
+  if (Array.isArray(row.items) && row.items.length) return row.items;
+  const qty = Number(row.quantity) || 0;
+  const total = row.unit_price != null ? Number(row.unit_price) : null;
+  if (!row.product_name && !row.variant && total == null && !qty) return [];
+  return [
+    {
+      product_name: row.product_name || "",
+      variant: row.variant || "",
+      quantity: qty || 1,
+      unit_price_usd:
+        total == null
+          ? null
+          : qty > 0
+            ? Math.round((total / qty) * 100) / 100
+            : total,
+      line_total_usd: total,
+    },
+  ];
+}
+function airItemsToForm(row) {
+  const list = airItemsOf(row);
+  return list.length
+    ? list.map((it) => ({
+        product_name: it.product_name || "",
+        product_url: it.product_url || "",
+        variant: it.variant || "",
+        quantity: String(it.quantity ?? 1),
+        unit_price_usd:
+          it.unit_price_usd == null ? "" : String(it.unit_price_usd),
+        files: [],
+      }))
+    : [airEmptyItem()];
+}
+// Validates the form lines and builds { items, summary } for the database.
+function airBuildItems(formItems) {
+  const items = [];
+  for (let i = 0; i < formItems.length; i++) {
+    const f = formItems[i];
+    const name = String(f.product_name || "").trim();
+    const q = Number(f.quantity);
+    const p = Number(f.unit_price_usd);
+    if (!name)
+      return { error: `Item ${i + 1}: Product / Description is required.` };
+    if (!Number.isInteger(q) || q < 1)
+      return {
+        error: `Item ${i + 1}: Quantity must be a whole number of 1 or more.`,
+      };
+    if (f.unit_price_usd === "" || !Number.isFinite(p) || p < 0)
+      return { error: `Item ${i + 1}: Unit Price (USD) is required.` };
+    const unit = Math.round(p * 100) / 100;
+    items.push({
+      product_name: name,
+      product_url: String(f.product_url || "").trim() || null,
+      variant: String(f.variant || "").trim() || null,
+      quantity: q,
+      unit_price_usd: unit,
+      line_total_usd: Math.round(q * unit * 100) / 100,
+    });
+  }
+  if (!items.length) return { error: "Add at least one item." };
+  const total =
+    Math.round(items.reduce((n, x) => n + x.line_total_usd, 0) * 100) / 100;
+  return {
+    items,
+    summary: {
+      product_name:
+        items[0].product_name +
+        (items.length > 1 ? ` +${items.length - 1} more` : ""),
+      variant: items.length === 1 ? items[0].variant : null,
+      quantity: items.reduce((n, x) => n + x.quantity, 0),
+      unit_price: total,
+      items,
+    },
+  };
+}
+function AirItemsEditor({ items, setItems, withFiles = false }) {
+  const setField = (index, field, value) =>
+    setItems((list) =>
+      list.map((x, i) => (i === index ? { ...x, [field]: value } : x)),
+    );
+  const totalQty = items.reduce((n, x) => n + (Number(x.quantity) || 0), 0);
+  const total = items.reduce(
+    (n, x) => n + (Number(x.quantity) || 0) * (Number(x.unit_price_usd) || 0),
+    0,
+  );
+  return (
+    <section className="rounded-xl border border-slate-200 p-3 space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h4 className="text-sm font-bold text-slate-800">Product Items</h4>
+          <p className="text-xs text-slate-500">
+            Different items can have different quantities and unit prices.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setItems((list) => [...list, airEmptyItem()])}
+          className="shrink-0 rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700"
+        >
+          + Add Item
+        </button>
+      </div>
+      {items.map((item, index) => {
+        const sub =
+          (Number(item.quantity) || 0) * (Number(item.unit_price_usd) || 0);
+        return (
+          <div
+            key={index}
+            className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <b className="text-sm text-slate-800">Item {index + 1}</b>
+              {items.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setItems((list) => list.filter((_, i) => i !== index))
+                  }
+                  className="rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Product / Description *</label>
+              <input
+                className={INPUT_CLS}
+                value={item.product_name}
+                onChange={(e) =>
+                  setField(index, "product_name", e.target.value)
+                }
+                placeholder="Product name / description"
+              />
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Product Link</label>
+              <input
+                className={INPUT_CLS}
+                value={item.product_url}
+                onChange={(e) => setField(index, "product_url", e.target.value)}
+                placeholder="https://…"
+              />
+            </div>
+            <div>
+              <label className={LABEL_CLS}>Variant / Color / Size</label>
+              <input
+                className={INPUT_CLS}
+                value={item.variant}
+                onChange={(e) => setField(index, "variant", e.target.value)}
+                placeholder="Optional variant"
+              />
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+              <div>
+                <label className={LABEL_CLS}>Quantity *</label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  className={INPUT_CLS}
+                  value={item.quantity}
+                  onChange={(e) => setField(index, "quantity", e.target.value)}
+                />
+              </div>
+              <div>
+                <label className={LABEL_CLS}>Unit Price (USD) *</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className={INPUT_CLS}
+                  value={item.unit_price_usd}
+                  onChange={(e) =>
+                    setField(index, "unit_price_usd", e.target.value)
+                  }
+                  placeholder="0.00"
+                />
+              </div>
+              <div className="flex flex-col justify-end">
+                <span className={LABEL_CLS}>Line Subtotal</span>
+                <b className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800">
+                  {money(sub)}
+                </b>
+              </div>
+            </div>
+            {withFiles && (
+              <CnImagePicker
+                label={`Item ${index + 1} Photo`}
+                compact
+                files={item.files || []}
+                setFiles={(f) => setField(index, "files", f)}
+              />
+            )}
+          </div>
+        );
+      })}
+      <div className="space-y-1.5 border-t border-slate-200 pt-3 text-sm">
+        <div className="flex justify-between">
+          <span className="font-semibold text-slate-600">Total quantity</span>
+          <b className="text-slate-900">{totalQty || 0}</b>
+        </div>
+        <div className="flex justify-between">
+          <span className="font-semibold text-slate-600">
+            Order total (USD)
+          </span>
+          <b className="text-base text-blue-700">{money(total)}</b>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -60820,11 +61145,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
   const [customer, setCustomer] = useState(null);
   const [shopOrderId, setShopOrderId] = useState("");
   const [shop, setShop] = useState("");
-  const [product, setProduct] = useState("");
-  const [variant, setVariant] = useState("");
-  const [qty, setQty] = useState("1");
-  const [price, setPrice] = useState("");
-  const [imgFiles, setImgFiles] = useState([]);
+  const [items, setItems] = useState(() => [airEmptyItem()]);
   const [note, setNote] = useState("");
   const [nextNo, setNextNo] = useState("");
   const [busy, setBusy] = useState(false);
@@ -60838,11 +61159,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
     setCustomer(null);
     setShopOrderId("");
     setShop("");
-    setProduct("");
-    setVariant("");
-    setQty("1");
-    setPrice("");
-    setImgFiles([]);
+    setItems([airEmptyItem()]);
     setNote("");
     setBusy(false);
     setError("");
@@ -60856,12 +61173,8 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
   async function submit(e) {
     e?.preventDefault?.();
     if (!customer) return setError("Please select a Customer.");
-    const qn = qty === "" ? null : Number(qty),
-      pn = price === "" ? null : Number(price);
-    if (qn != null && (!Number.isInteger(qn) || qn < 0))
-      return setError("Quantity must be a whole number.");
-    if (pn != null && (!Number.isFinite(pn) || pn < 0))
-      return setError("Price must be a positive number.");
+    const built = airBuildItems(items);
+    if (built.error) return setError(built.error);
     setBusy(true);
     setError("");
     try {
@@ -60875,7 +61188,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
         customer: airOrderCustomerLabel(customer),
         shop_order_id: shopOrderId.trim() || null,
         shop_name: shop.trim() || null,
-        product_name: product.trim() || null,
+        ...built.summary,
         tk: null,
         status: "Order Processing",
         note: note.trim() || null,
@@ -60884,9 +61197,6 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
         created_at: now,
         updated_at: now,
       };
-      if (variant.trim()) row.variant = variant.trim();
-      if (qn != null) row.quantity = qn;
-      if (pn != null) row.unit_price = pn;
       let saved;
       if (supabase) {
         const { data, error } = await supabase
@@ -60902,14 +61212,22 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
           created_by: by,
           note: "AIR Order created",
         });
-        if (imgFiles.length) {
+        if (items.some((it) => it.files?.length)) {
           // The order is already saved; an image problem never undoes it.
           try {
-            const { ok, failed } = await uploadAirImages(
-              data.id,
-              imgFiles,
-              user,
-            );
+            let ok = 0;
+            const failed = [];
+            for (let i = 0; i < items.length; i++) {
+              if (!items[i].files?.length) continue;
+              const res = await uploadAirImages(
+                data.id,
+                items[i].files,
+                user,
+                i + 1,
+              );
+              ok += res.ok;
+              failed.push(...res.failed);
+            }
             if (ok)
               emitCBToast("ok", "Image uploaded", `${ok} image(s) saved.`);
             if (failed.length)
@@ -60947,7 +61265,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
   return (
     <CnModalShell
       title="New AIR Indonesia Order"
-      subtitle="Shipped by air from Indonesia. Starts at Order Processing."
+      subtitle="Shipped by air from Indonesia. Starts at Waiting Order Payment; once paid it moves to Order Processing."
       className="cbx-modal-fin cbx-modal-fin-lg"
       onClose={onClose}
       onSubmit={submit}
@@ -61070,62 +61388,11 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
           Cambodia
         </div>
       </div>
-      <section className="rounded-xl border border-slate-200 p-3 space-y-3">
-        <div>
-          <h4 className="text-sm font-bold text-slate-800">Product Item</h4>
-          <p className="text-xs text-slate-500">
-            Product, variant, quantity and total price of this order.
-          </p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-3">
-          <div>
-            <label className={LABEL_CLS}>Product / Description</label>
-            <input
-              className={INPUT_CLS}
-              value={product}
-              onChange={(e) => setProduct(e.target.value)}
-              placeholder="Product name / description"
-            />
-          </div>
-          <div>
-            <label className={LABEL_CLS}>Variant / Color / Size</label>
-            <input
-              className={INPUT_CLS}
-              value={variant}
-              onChange={(e) => setVariant(e.target.value)}
-              placeholder="Optional variant"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className={LABEL_CLS}>Quantity</label>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                className={INPUT_CLS}
-                value={qty}
-                onChange={(e) => setQty(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className={LABEL_CLS}>Total Price (USD)</label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                className={INPUT_CLS}
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                placeholder="0.00"
-              />
-            </div>
-          </div>
-          {supabase && (
-            <AirImagePicker files={imgFiles} setFiles={setImgFiles} />
-          )}
-        </div>
-      </section>
+      <AirItemsEditor
+        items={items}
+        setItems={setItems}
+        withFiles={!!supabase}
+      />
       <div>
         <label className={LABEL_CLS}>Note</label>
         <textarea
@@ -61292,20 +61559,13 @@ function AirRefundModal({ open, row, onClose, onSaved }) {
           updated_by: by,
         };
       if (supabase && !String(row.id).startsWith("air-local-")) {
-        const { data, error } = await supabase
-          .from("air_orders")
-          .update(patch)
-          .eq("id", row.id)
-          .eq("status", "Order Processing")
-          .select("*")
-          .single();
-        if (error) throw error;
-        await supabase.from("air_order_history").insert({
-          air_order_id: row.id,
-          status: AIR_ORDER_TERMINAL,
-          created_by: by,
-          note: reason.trim(),
+        // One server call: status, refund reason and (if the customer
+        // already paid) the money back to the customer wallet.
+        const { data, error } = await supabase.rpc("refund_air_order", {
+          p_air_id: row.id,
+          p_reason: reason.trim(),
         });
+        if (error) throw error;
         onSaved(data);
       } else {
         const nextRow = { ...row, ...patch, refund_reason: reason.trim() };
@@ -61331,7 +61591,7 @@ function AirRefundModal({ open, row, onClose, onSaved }) {
     <CnModalShell
       title="Refund Order"
       titleCls="text-red-700"
-      subtitle={`${row.order_id} · only while Order Processing`}
+      subtitle={`${row.order_id} · only while Order Processing${Number(row.amount_paid_usd) > 0 ? ` · ${money(row.amount_paid_usd)} goes back to the customer wallet` : ""}`}
       onClose={onClose}
       onSubmit={submit}
       error={error}
@@ -61486,14 +61746,174 @@ function AirTransferModal({ open, row, onClose, onSaved }) {
     </AppModal>
   );
 }
+function AirPayModal({ row, onClose, onSaved }) {
+  const { user } = useAuth();
+  const due = airOutstanding(row);
+  const [useWallet, setUseWallet] = useState(true);
+  const [amount, setAmount] = useState(due ? due.toFixed(2) : "");
+  const [method, setMethod] = useState("ABA");
+  const [ref, setRef] = useState("");
+  const [balance, setBalance] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    if (supabase && row?.customer_id)
+      supabase
+        .from("customers")
+        .select("balance")
+        .eq("id", row.customer_id)
+        .maybeSingle()
+        .then(({ data }) => alive && setBalance(Number(data?.balance || 0)));
+    return () => {
+      alive = false;
+    };
+  }, [row?.customer_id]);
+  async function submit(e) {
+    e?.preventDefault?.();
+    const amt = Math.round(Number(amount) * 100) / 100;
+    if (!(amt > 0)) return setError("Enter an amount above 0.");
+    if (amt > due + 0.005)
+      return setError(`Amount is more than the balance ${money(due)}.`);
+    if (useWallet && balance != null && balance + 0.005 < amt)
+      return setError(
+        "Wallet balance is not enough. Top up first, or record a cash payment.",
+      );
+    if (!supabase) return setError("Supabase is not connected.");
+    setBusy(true);
+    setError("");
+    try {
+      requirePermission(user, "air_order.pay");
+      const { data, error } = await supabase.rpc("pay_air_order", {
+        p_air_id: row.id,
+        p_amount: amt,
+        p_use_wallet: useWallet,
+        p_method: useWallet ? null : method,
+        p_ref: useWallet ? null : ref.trim() || null,
+        p_expected_paid: Number(row.amount_paid_usd) || 0,
+      });
+      if (error) throw error;
+      emitCBToast("ok", "Payment recorded", `${row.order_id} · ${money(amt)}`);
+      onSaved(data);
+      onClose();
+    } catch (err) {
+      setError(err.message || "Payment failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <CnModalShell
+      title="Record Payment"
+      subtitle={row.order_id}
+      onClose={onClose}
+      onSubmit={submit}
+      error={error}
+      busy={busy}
+      submitLabel={useWallet ? "Pay from Wallet" : "Mark as Paid"}
+      busyLabel="Saving…"
+      submitCls="bg-emerald-600"
+    >
+      <div className="rounded-xl bg-slate-50 px-3.5 py-3 text-sm space-y-1.5">
+        <div className="flex justify-between">
+          <span className="text-slate-500">Order total</span>
+          <b>{money(row.total_due_usd)}</b>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-slate-500">Paid</span>
+          <b>{money(row.amount_paid_usd || 0)}</b>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-slate-500">Balance</span>
+          <b className="text-red-600">{money(due)}</b>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2.5">
+        {[
+          [true, "Customer Wallet", Icons.Wallet],
+          [false, "Cash / Transfer", Icons.Banknote || Icons.DollarSign],
+        ].map(([v, label, Ico]) => (
+          <button
+            key={label}
+            type="button"
+            aria-pressed={useWallet === v}
+            onClick={() => setUseWallet(v)}
+            className={`flex items-center gap-2 rounded-xl border-2 px-3 py-3 text-sm font-bold ${useWallet === v ? "border-blue-600 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600 hover:border-blue-300"}`}
+          >
+            <Ico size={18} /> {label}
+          </button>
+        ))}
+      </div>
+      {useWallet && (
+        <p className="text-xs text-slate-500">
+          Wallet balance:{" "}
+          <b
+            className={
+              balance != null && balance + 0.005 < Number(amount)
+                ? "text-red-600"
+                : "text-slate-800"
+            }
+          >
+            {balance == null ? "…" : money(balance)}
+          </b>
+        </p>
+      )}
+      <div>
+        <label className={LABEL_CLS}>Amount (USD) *</label>
+        <input
+          type="number"
+          min="0.01"
+          step="0.01"
+          className={INPUT_CLS}
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+      </div>
+      {!useWallet && (
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className={LABEL_CLS}>Method</label>
+            <select
+              className={INPUT_CLS}
+              value={method}
+              onChange={(e) => setMethod(e.target.value)}
+            >
+              {CN_PAYMENT_METHODS.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className={LABEL_CLS}>Reference</label>
+            <input
+              className={INPUT_CLS}
+              value={ref}
+              onChange={(e) => setRef(e.target.value)}
+              placeholder="Txn / receipt no."
+            />
+          </div>
+        </div>
+      )}
+    </CnModalShell>
+  );
+}
+
 // Order-row quick filters shared by the stat cards, the status tabs and the
 // table filter (same pattern as Parse Link Orders).
 const AIR_QUICK_DEFS = [
   {
+    key: "need_payment",
+    label: "Need Payment",
+    color: "text-red-700",
+    test: (r) => airNeedsPayment(r),
+  },
+  {
     key: "processing",
     label: "Order Processing",
-    color: "text-red-700",
-    test: (r) => canonicalAirStatus(r.status) === "Order Processing",
+    color: "text-amber-700",
+    test: (r) =>
+      canonicalAirStatus(r.status) === "Order Processing" &&
+      !airNeedsPayment(r),
   },
   {
     key: "transit",
@@ -61521,6 +61941,7 @@ const AIR_QUICK_DEFS = [
 ];
 const AIR_STAT_ICONS = {
   "Total Orders": "Plane",
+  "Need Payment": "Wallet",
   "Order Processing": "Clock",
   "In Transit": "Truck",
   "In Indonesia": "Globe",
@@ -61620,7 +62041,7 @@ function AirShipmentsPage() {
   const filtered = rows.filter(
     (r) =>
       matchQ(r) &&
-      (!status || canonicalAirStatus(r.status) === status) &&
+      (!status || airDisplayStatus(r) === status) &&
       (!quickTest || quickTest(r)) &&
       dateInRange(r.created_at, dateRange),
   );
@@ -61661,8 +62082,10 @@ function AirShipmentsPage() {
           { label: "Product", key: "product_name" },
           { label: "Variant", key: "variant" },
           { label: "Quantity", key: "quantity" },
-          { label: "Total (USD)", key: "unit_price" },
-          { label: "Status", csv: (x) => canonicalAirStatus(x.status) },
+          { label: "Total (USD)", key: "total_due_usd" },
+          { label: "Paid (USD)", key: "amount_paid_usd" },
+          { label: "Payment", key: "payment_status" },
+          { label: "Status", csv: (x) => airDisplayStatus(x) },
           { label: "Created", csv: (x) => formatIso(x.created_at) },
           { label: "Updated", csv: (x) => formatIso(x.updated_at) },
         ],
@@ -61758,7 +62181,12 @@ function AirShipmentsPage() {
               {r.product_name || "—"}
             </span>
             <span className="text-xs text-ink-600/40">
-              {[r.variant, r.quantity != null ? `Qty ${r.quantity}` : ""]
+              {[
+                Array.isArray(r.items) && r.items.length > 1
+                  ? `${r.items.length} items`
+                  : r.variant,
+                r.quantity != null ? `Qty ${r.quantity}` : "",
+              ]
                 .filter(Boolean)
                 .join(" · ")}
             </span>
@@ -61784,16 +62212,41 @@ function AirShipmentsPage() {
       key: "total",
       label: "Total (USD)",
       align: "right",
-      render: (r) => (
-        <b className="block text-ink-900">
-          {r.unit_price != null ? money(r.unit_price) : "—"}
-        </b>
-      ),
+      render: (r) => {
+        const bal = r.payment_status === "Refunded" ? 0 : airOutstanding(r);
+        return (
+          <div>
+            <b className="block text-ink-900">
+              {r.total_due_usd != null ? money(r.total_due_usd) : "—"}
+            </b>
+            {r.payment_status && (
+              <span className="text-xs text-ink-600/60">
+                Paid {money(r.amount_paid_usd || 0)}
+              </span>
+            )}
+            {r.payment_status && bal > 0 && (
+              <span className="block text-xs font-semibold text-red-600">
+                Balance {money(bal)}
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: "payment",
+      label: "Payment",
+      render: (r) =>
+        r.payment_status ? (
+          <CnPaymentBadge status={r.payment_status} />
+        ) : (
+          <span className="text-ink-600/40">—</span>
+        ),
     },
     {
       key: "status",
       label: "Status",
-      render: (r) => <AirStatusBadge status={r.status} />,
+      render: (r) => <AirStatusBadge status={airDisplayStatus(r)} />,
     },
     {
       key: "created",
@@ -61849,6 +62302,7 @@ function AirShipmentsPage() {
             (/sky/.test(color) && "#0284c7") ||
             (/violet|purple/.test(color) && "#7c3aed") ||
             (/emerald|green|teal/.test(color) && "#059669") ||
+            (/amber|orange/.test(color) && "#d97706") ||
             "#2563eb";
           const isOn = quickKey !== "" && quick === quickKey;
           return (
@@ -61949,7 +62403,11 @@ function AirShipmentsPage() {
             value={status}
             onChange={setStatus}
             allLabel="All Status"
-            options={[...AIR_ORDER_STATUS_FLOW, AIR_ORDER_TERMINAL]}
+            options={[
+              AIR_WAITING_PAYMENT,
+              ...AIR_ORDER_STATUS_FLOW,
+              AIR_ORDER_TERMINAL,
+            ]}
           />
           <CNDateRangeFilter value={dateRange} onChange={setDateRange} />
           {(hasFilters || qDraft) && (
@@ -62057,6 +62515,8 @@ function AirShipmentDetailPage() {
   const [productOpen, setProductOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [payOpen, setPayOpen] = useState(false);
+  const canPay = hasPermission(user, "air_order.pay");
   const [images, setImages] = useState([]);
   const [viewer, setViewer] = useState(-1);
   const loadHistory = React.useCallback(async (airId) => {
@@ -62162,8 +62622,11 @@ function AirShipmentDetailPage() {
       </div>
     );
   const status = canonicalAirStatus(row.status);
+  const shownStatus = airDisplayStatus(row);
+  const needsPay = airNeedsPayment(row);
   const terminal = AIR_ORDER_TERMINAL_STATUSES.has(status);
-  const next = airNextStatus(status);
+  const next = needsPay ? null : airNextStatus(status);
+  const airLines = airItemsOf(row);
   const customerMatch = String(row.customer || "")
     .trim()
     .match(/^((?:[A-Za-z]{1,8}-)?\d+)\s*·\s*(.+)$/);
@@ -62187,7 +62650,7 @@ function AirShipmentDetailPage() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <DetailTypeBadge type="AIR Indonesia" />
-              <AirStatusBadge status={status} />
+              <AirStatusBadge status={shownStatus} />
               <DetailIdChip
                 label="Shop order"
                 value={row.shop_order_id}
@@ -62226,6 +62689,16 @@ function AirShipmentDetailPage() {
             />
           </div>
           <div className="cn-detail-actions">
+            {needsPay && canPay && (
+              <button
+                type="button"
+                onClick={() => setPayOpen(true)}
+                className="h-10 px-3.5 rounded-xl bg-emerald-600 text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 hover:bg-emerald-700"
+              >
+                <Icons.CreditCard size={16} />
+                Pay Now
+              </button>
+            )}
             {canProcess && next && airStatusCanAdvance(status) && (
               <button
                 type="button"
@@ -62413,9 +62886,42 @@ function AirShipmentDetailPage() {
                   <div>
                     <dt>Status</dt>
                     <dd>
-                      <AirStatusBadge status={status} />
+                      <AirStatusBadge status={shownStatus} />
                     </dd>
                   </div>
+                  {row.payment_status && (
+                    <>
+                      <div>
+                        <dt>Payment</dt>
+                        <dd className="flex flex-wrap items-center gap-2">
+                          <CnPaymentBadge status={row.payment_status} />
+                          {row.payment_method && (
+                            <span className="text-slate-500">
+                              {row.payment_method}
+                              {row.payment_ref ? ` · ${row.payment_ref}` : ""}
+                            </span>
+                          )}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Paid · Balance</dt>
+                        <dd>
+                          {money(row.amount_paid_usd || 0)} ·{" "}
+                          <span
+                            className={
+                              needsPay ? "font-semibold text-red-600" : ""
+                            }
+                          >
+                            {money(
+                              row.payment_status === "Refunded"
+                                ? 0
+                                : airOutstanding(row),
+                            )}
+                          </span>
+                        </dd>
+                      </div>
+                    </>
+                  )}
                   <div>
                     <dt>Shipping method</dt>
                     <dd className="inline-flex items-center gap-1.5">
@@ -62436,16 +62942,6 @@ function AirShipmentDetailPage() {
                   </div>
                 </dl>
               </DetailBlock>
-              <section className="cb-surface overflow-hidden">
-                <CnCardHead icon={Icons.Plane} title="AIR progress" />
-                <div className="px-5 pb-5">
-                  <AirStatusTimeline
-                    status={status}
-                    history={history}
-                    refundReason={row.refund_reason}
-                  />
-                </div>
-              </section>
             </div>
             <aside
               className="cn-detail-stack cn-detail-sidebar"
@@ -62500,8 +62996,21 @@ function AirShipmentDetailPage() {
                   },
                   {
                     label: "Total",
-                    value: row.unit_price != null ? money(row.unit_price) : "—",
+                    value:
+                      row.total_due_usd != null
+                        ? money(row.total_due_usd)
+                        : row.unit_price != null
+                          ? money(row.unit_price)
+                          : "—",
                   },
+                  ...(row.payment_status
+                    ? [
+                        {
+                          label: "Paid",
+                          value: money(row.amount_paid_usd || 0),
+                        },
+                      ]
+                    : []),
                   {
                     label: "Created",
                     value: row.created_at
@@ -62525,7 +63034,7 @@ function AirShipmentDetailPage() {
             <CnCardHead
               icon={Icons.Package}
               title="Order items"
-              pill={`1 product · ${row.quantity ?? 0} unit${Number(row.quantity) === 1 ? "" : "s"}`}
+              pill={`${airLines.length} product${airLines.length === 1 ? "" : "s"} · ${row.quantity ?? 0} unit${Number(row.quantity) === 1 ? "" : "s"}`}
               right={
                 canEdit && (
                   <button
@@ -62533,7 +63042,7 @@ function AirShipmentDetailPage() {
                     onClick={() => setProductOpen(true)}
                     className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
                   >
-                    <Icons.Image size={15} /> Manage images
+                    <Icons.Pencil size={15} /> Edit items / images
                   </button>
                 )
               }
@@ -62544,51 +63053,90 @@ function AirShipmentDetailPage() {
                   <tr className="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
                     <th className="px-5 py-3.5 text-left">Product / Variant</th>
                     <th className="px-4 py-3.5 text-right">Qty</th>
+                    <th className="px-4 py-3.5 text-right">Unit price</th>
                     <th className="px-5 py-3.5 text-right">Total</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  <tr className="align-middle">
-                    <td className="px-5 py-4">
-                      <div className="flex min-w-0 items-center gap-4">
-                        {images[0] ? (
-                          <div className="relative shrink-0">
-                            <AirImg
-                              src={images[0].url}
-                              onClick={() => setViewer(0)}
-                              className="w-16 h-16 rounded-xl border border-slate-200 bg-white"
-                              FallbackIcon={Icons.ShoppingCart}
-                            />
-                            {images.length > 1 && (
-                              <span className="absolute -bottom-1.5 -right-1.5 h-5 min-w-5 px-1.5 rounded-full bg-blue-600 text-white text-[10px] font-bold grid place-items-center ring-2 ring-white">
-                                +{images.length - 1}
-                              </span>
+                  {airLines.map((item, index) => {
+                    const photos = images.filter((im) =>
+                      im.item_no == null
+                        ? index === 0
+                        : Number(im.item_no) === index + 1,
+                    );
+                    return (
+                      <tr key={`air-item-${index}`} className="align-middle">
+                        <td className="px-5 py-4">
+                          <div className="flex min-w-0 items-center gap-4">
+                            {photos[0] ? (
+                              <div className="relative shrink-0">
+                                <AirImg
+                                  src={photos[0].url}
+                                  onClick={() =>
+                                    setViewer(images.indexOf(photos[0]))
+                                  }
+                                  className="w-16 h-16 rounded-xl border border-slate-200 bg-white"
+                                  FallbackIcon={Icons.ShoppingCart}
+                                />
+                                {photos.length > 1 && (
+                                  <span className="absolute -bottom-1.5 -right-1.5 h-5 min-w-5 px-1.5 rounded-full bg-blue-600 text-white text-[10px] font-bold grid place-items-center ring-2 ring-white">
+                                    +{photos.length - 1}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-slate-300">
+                                <Icons.Image size={28} aria-hidden="true" />
+                              </div>
                             )}
+                            <div className="min-w-0">
+                              <b className="block text-base font-semibold leading-snug text-slate-900">
+                                {item.product_name || `Item ${index + 1}`}
+                              </b>
+                              {item.variant && (
+                                <span className="mt-1 block text-sm text-slate-500">
+                                  {item.variant}
+                                </span>
+                              )}
+                              {item.product_url && (
+                                <a
+                                  href={item.product_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="block max-w-md truncate text-xs text-blue-600 hover:underline"
+                                >
+                                  {item.product_url}
+                                </a>
+                              )}
+                            </div>
                           </div>
-                        ) : (
-                          <div className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-slate-300">
-                            <Icons.Image size={28} aria-hidden="true" />
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <b className="block text-base font-semibold leading-snug text-slate-900">
-                            {row.product_name || "Item 1"}
-                          </b>
-                          {row.variant && (
-                            <span className="mt-1 block text-sm text-slate-500">
-                              {row.variant}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
-                      {row.quantity ?? "—"}
-                    </td>
-                    <td className="px-5 py-4 text-right text-base font-semibold tabular-nums">
-                      {row.unit_price != null ? money(row.unit_price) : "—"}
-                    </td>
-                  </tr>
+                        </td>
+                        <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
+                          {item.quantity ?? "—"}
+                        </td>
+                        <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
+                          {item.unit_price_usd != null
+                            ? money(item.unit_price_usd)
+                            : "—"}
+                        </td>
+                        <td className="px-5 py-4 text-right text-base font-semibold tabular-nums">
+                          {item.line_total_usd != null
+                            ? money(item.line_total_usd)
+                            : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {!airLines.length && (
+                    <tr>
+                      <td
+                        colSpan={4}
+                        className="px-5 py-6 text-center text-sm text-slate-400"
+                      >
+                        No items yet.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -62689,19 +63237,27 @@ function AirShipmentDetailPage() {
       {historyOpen && (
         <CnHistoryModal
           history={history}
-          status={status}
+          status={shownStatus}
           onClose={() => setHistoryOpen(false)}
           timeline={
             <AirStatusTimeline
               status={status}
               history={history}
               refundReason={row.refund_reason}
+              row={row}
             />
           }
         />
       )}
       {invoiceOpen && (
         <AirInvoiceModal row={row} onClose={() => setInvoiceOpen(false)} />
+      )}
+      {payOpen && (
+        <AirPayModal
+          row={row}
+          onClose={() => setPayOpen(false)}
+          onSaved={(r) => afterChange(r)}
+        />
       )}
       {productOpen && (
         <AirProductEditModal
@@ -77491,6 +78047,9 @@ const BO_TYPE_LABELS = {
   top_up_reversal: "Top Up Reversal",
   cn_order_payment: "Parse Link Payment",
   cn_order_payment_wallet: "Parse Link (Wallet)",
+  air_order_payment_wallet: "AIR (Wallet)",
+  air_order_payment_cash: "AIR (Cash)",
+  air_order_refund: "AIR Refund",
   cn_order_payment_cash: "Parse Link (Cash)",
   cn_order_refund: "Parse Link Refund",
   service_charge: "Service Charge",
@@ -87231,6 +87790,9 @@ function CustomerDetailPage() {
             shipping_payment_refund: "Shipping fee refunded (rollback)",
             cn_order_payment_cash: "Parse Link order paid by admin",
             cn_order_payment_wallet: "Parse Link order payment (wallet)",
+            air_order_payment_wallet: "AIR order payment (wallet)",
+            air_order_payment_cash: "AIR order payment (cash)",
+            air_order_refund: "AIR order refund",
             shop_order_payment_wallet: "Shop order payment (wallet)",
             shop_order_refund_wallet: "Shop order refund (wallet)",
             withdraw: "Withdraw",
@@ -90181,6 +90743,9 @@ const PAY_KIND = {
   shipping_payment_refund: ["Shipping Fee", "Wallet", "refund"],
   cn_order_payment: ["Parse Link Order", "Wallet", "pay"],
   cn_order_payment_wallet: ["Parse Link Order", "Wallet", "pay"],
+  air_order_payment_wallet: ["AIR Order", "Wallet", "pay"],
+  air_order_payment_cash: ["AIR Order", "Cash", "pay"],
+  air_order_refund: ["AIR Order", "Wallet", "refund"],
   cn_order_payment_cash: ["Parse Link Order", "Cash", "pay"],
   shop_order_payment_wallet: ["Product Order", "Wallet", "pay"],
   cn_order_refund: ["Parse Link Order", "Wallet", "refund"],
