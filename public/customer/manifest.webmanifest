@@ -1,0 +1,17 @@
+{
+  "name": "Brathna Logistics",
+  "short_name": "Brathna",
+  "description": "សេវាជួយទិញ & ដឹកជញ្ជូនទំនិញក្រៅប្រទេស",
+  "id": "/customer/",
+  "start_url": "/customer/",
+  "scope": "/customer/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFE248",
+  "theme_color": "#FFE248",
+  "icons": [
+    { "src": "/customer/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/customer/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/customer/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
