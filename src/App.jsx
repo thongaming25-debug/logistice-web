@@ -47358,6 +47358,7 @@ const CustomerApp = (() => {
     const [step, setStep] = useState("idle"); // idle | pin | ready | busy
     const [regOpts, setRegOpts] = useState(null);
     const [err, setErr] = useState("");
+    const autoEnrollRef = useRef(null);
     useEffect(() => {
       bioPlatformAvailable().then(setAvail);
       // Server is the truth: a removed credential turns the switch off here.
@@ -47386,12 +47387,19 @@ const CustomerApp = (() => {
       setStep("idle");
       say(tr("Biometric turned off", "បានបិទ Biometric"));
     };
-    const enroll = async () => {
-      if (!regOpts) return;
+    useEffect(() => {
+      const o = autoEnrollRef.current;
+      if (step !== "ready" || !o) return;
+      autoEnrollRef.current = null;
+      enroll(o, true);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [step]);
+    const enroll = async (opts = regOpts, auto = false) => {
+      if (!opts) return;
       setStep("busy");
       setErr("");
       try {
-        await bioCreate(uid, regOpts);
+        await bioCreate(uid, opts);
         setOn(true);
         setStep("idle");
         setRegOpts(null);
@@ -47402,6 +47410,11 @@ const CustomerApp = (() => {
           ),
         );
       } catch (e) {
+        // Auto try blocked by the browser (no fresh tap) → show "Scan now".
+        if (auto && e?.name === "NotAllowedError") {
+          setStep("ready");
+          return;
+        }
         setStep("idle");
         setRegOpts(null);
         setErr(
@@ -47440,6 +47453,10 @@ const CustomerApp = (() => {
               if (!r?.ok) return pinErrText(r?.pin, tr);
               setRegOpts(r.options);
               setStep("ready");
+              // Try the device prompt straight away (still inside the tap on
+              // the last PIN digit). If the browser wants a fresh tap, the
+              // "Scan now" button stays as the fallback.
+              autoEnrollRef.current = r.options;
               return null;
             } catch (e) {
               return e?.message || pinErrText(null, tr);
@@ -47514,7 +47531,7 @@ const CustomerApp = (() => {
                 </p>
                 <button
                   type="button"
-                  onClick={enroll}
+                  onClick={() => enroll()}
                   className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 py-3.5 font-bold text-[#FFD43B] active:scale-[0.98]"
                 >
                   <Icons.ScanFace size={20} />
