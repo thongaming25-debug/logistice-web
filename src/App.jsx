@@ -44098,9 +44098,9 @@ const CustomerApp = (() => {
                 />
                 <span>
                   {tr(
-                    "I understand and allow Jen-Z Express to message me on Telegram",
-                    "ខ្ញុំយល់ និងអនុញ្ញាតឱ្យ Jen-Z Express ផ្ញើសារមកខ្ញុំតាម Telegram",
-                    "我了解并允许 Jen-Z Express 通过 Telegram 向我发送消息",
+                    "I understand and allow Brathna Logistics to message me on Telegram",
+                    "ខ្ញុំយល់ និងអនុញ្ញាតឱ្យ Brathna Logistics ផ្ញើសារមកខ្ញុំតាម Telegram",
+                    "我了解并允许 Brathna Logistics 通过 Telegram 向我发送消息",
                   )}
                 </span>
               </label>
@@ -45600,7 +45600,7 @@ const CustomerApp = (() => {
       [
         P("/cn-orders"),
         Icons.ShoppingCart,
-        tr("Parse Link Orders", "Parse Link Orders"),
+        tr("Parse Link", "Parse Link"),
         feat("tab_cn_orders"),
       ],
       [
@@ -45716,7 +45716,7 @@ const CustomerApp = (() => {
                         behavior: reduce ? "auto" : "smooth",
                       });
                     }}
-                    className={`min-h-[52px] py-2 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${active ? "text-blue-500" : "text-slate-500"}`}
+                    className={`min-h-[52px] py-2 flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${active ? "brt-nav-on" : "text-slate-500"}`}
                   >
                     <I size={22} />
                     {l}
@@ -46144,49 +46144,51 @@ const CustomerApp = (() => {
           ) : (
             <>
               {feat("home_stats") && (
-                <div className="space-y-3">
+                <div
+                  className="brt-dash relative overflow-hidden rounded-[26px] text-slate-900 p-4 pb-3 shadow-[0_14px_30px_-14px_rgba(200,150,0,.8)]"
+                  style={{
+                    background:
+                      "linear-gradient(145deg, #FFE45C 0%, #FFD43B 55%, #F7C500 100%)",
+                  }}
+                >
+                  <span className="pointer-events-none absolute -right-10 -top-12 w-40 h-40 rounded-full bg-white/25" />
                   {stats.slice(0, 1).map(([l, k, n]) => (
-                    <div
+                    <button
+                      type="button"
                       key={l}
                       onClick={() => nav(P("/shipments"))}
-                      className="relative overflow-hidden cursor-pointer rounded-2xl text-slate-900 p-4 flex items-center gap-4 shadow-[0_10px_24px_-10px_rgba(230,180,0,.75)] active:scale-[0.99] transition-transform"
-                      style={{
-                        background:
-                          "linear-gradient(135deg, #FFE45C 0%, #FFD43B 55%, #F7C500 100%)",
-                      }}
+                      className="relative w-full flex items-end justify-between gap-3 text-left"
                     >
-                      {/* decorative circles */}
-                      <span className="pointer-events-none absolute -right-6 -top-8 w-28 h-28 rounded-full bg-white/25" />
-                      <span className="pointer-events-none absolute right-10 -bottom-10 w-24 h-24 rounded-full bg-black/5" />
-                      <span className="relative w-14 h-14 rounded-full bg-black/90 text-[#FFD43B] grid place-items-center shrink-0">
-                        <Package size={28} />
-                      </span>
-                      <div className="relative flex-1">
-                        <p className="text-sm font-semibold text-slate-800">
+                      <div>
+                        <p className="text-[13px] font-bold uppercase tracking-wide text-black/60">
                           {tr("Total Shipments", "ការដឹកជញ្ជូនសរុប")}
                         </p>
-                        <p className="text-3xl font-extrabold leading-tight drop-shadow-sm">
+                        <p className="text-[44px] font-black leading-none mt-1">
                           {n}
                         </p>
                       </div>
-                      <span className="relative w-8 h-8 rounded-full bg-black/10 grid place-items-center shrink-0">
-                        <ChevronRight size={18} />
+                      <span className="mb-1 inline-flex items-center gap-1 rounded-full bg-black px-3 py-1.5 text-[12px] font-bold text-[#FFD43B]">
+                        {tr("View all", "មើលទាំងអស់")}
+                        <ChevronRight size={14} strokeWidth={2.6} />
                       </span>
-                    </div>
+                    </button>
                   ))}
-                  <div className="grid grid-cols-2 gap-3">
-                    {stats.slice(1).map(([l, k, n, c, I]) => (
-                      <Card key={l} className="p-3.5 flex items-center gap-3">
-                        <Icon i={I} c={c} />
-                        <div className="flex-1 min-w-0">
-                          <p className="text-[13px] text-slate-500 leading-tight">
-                            {tr(l, k)}
-                          </p>
-                          <p className="text-2xl font-extrabold leading-tight text-[color:var(--jz-c-text,#14284b)]">
-                            {n}
-                          </p>
-                        </div>
-                      </Card>
+                  <div className="relative mt-4 grid grid-cols-4 gap-1 rounded-2xl bg-[#111] p-2.5">
+                    {stats.slice(1).map(([l, k, n, , I]) => (
+                      <div
+                        key={l}
+                        className="flex flex-col items-center gap-1 px-0.5 py-1 text-center"
+                      >
+                        <span className="w-9 h-9 rounded-full bg-[#FFD43B] text-black grid place-items-center">
+                          <I size={18} strokeWidth={2.3} />
+                        </span>
+                        <b className="text-[18px] leading-tight text-white">
+                          {n}
+                        </b>
+                        <span className="text-[10.5px] leading-tight text-white/60 line-clamp-2">
+                          {tr(l, k)}
+                        </span>
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -46196,20 +46198,24 @@ const CustomerApp = (() => {
                   {feat("wallet") && (
                     <div
                       onClick={() => nav(P("/wallet"))}
-                      className="p-4 flex items-center gap-3 cursor-pointer"
+                      className="brt-wallet p-4 flex items-center gap-3 cursor-pointer bg-[#111] text-white"
                     >
-                      <Icon i={Wallet} c="bg-emerald-50 text-emerald-600" />
+                      <span className="w-11 h-11 rounded-full bg-[#FFD43B] text-black grid place-items-center shrink-0">
+                        <Wallet size={21} strokeWidth={2.3} />
+                      </span>
                       <div className="flex-1">
-                        <p className="text-sm text-slate-500">
+                        <p className="text-[13px] font-semibold text-white/60">
                           {tr("My Wallet", "កាបូបរបស់ខ្ញុំ")}
                         </p>
                         <b
-                          className={`text-xl text-[color:var(--jz-c-text,#14284b)] ${wallet.balance < 0 ? "!text-red-600" : ""}`}
+                          className={`text-[22px] font-black text-[#FFD43B] ${wallet.balance < 0 ? "!text-red-400" : ""}`}
                         >
                           {moneyS(wallet.balance)}
                         </b>
                       </div>
-                      <ChevronRight size={18} className="text-slate-300" />
+                      <span className="w-8 h-8 rounded-full bg-white/10 grid place-items-center">
+                        <ChevronRight size={18} className="text-[#FFD43B]" />
+                      </span>
                     </div>
                   )}
                   {loyalty.on && loyalty.data && (
@@ -51882,24 +51888,14 @@ const CustomerApp = (() => {
     teal: ["#22d3ee", "#0a8aa0", "10,138,160"],
     slate: ["#8794ab", "#475569", "71,85,105"],
   };
-  const IconTile = ({ i: I, tone = "blue" }) => {
-    const [c1, c2, glow] = TILE_TONES[tone] || TILE_TONES.blue;
-    return (
-      <span
-        className="w-11 h-11 rounded-[14px] grid place-items-center shrink-0 text-white"
-        style={{
-          background: `linear-gradient(150deg, ${c1} 0%, ${c2} 100%)`,
-          boxShadow: `inset 0 1px 0 rgba(255,255,255,.5), inset 0 -2px 5px rgba(0,0,0,.2), 0 0 0 1px rgba(${glow},.35), 0 7px 14px -6px rgba(${glow},.6)`,
-        }}
-      >
-        <I
-          size={22}
-          strokeWidth={2.4}
-          style={{ filter: "drop-shadow(0 1px 1px rgba(0,0,0,.28))" }}
-        />
-      </span>
-    );
-  };
+  // Brathna: every menu icon uses the brand tile (yellow, black icon),
+  // not the rainbow tiles of the old app. `tone` is kept for callers.
+  // eslint-disable-next-line no-unused-vars
+  const IconTile = ({ i: I, tone = "blue" }) => (
+    <span className="brt-tile w-10 h-10 rounded-full grid place-items-center shrink-0 bg-[#FFD43B] text-black">
+      <I size={19} strokeWidth={2.3} />
+    </span>
+  );
 
   // One tappable row: [tile] label ........ value  >
   const MenuRow = ({ icon, tone, label, value, onClick }) => (
@@ -51998,7 +51994,7 @@ const CustomerApp = (() => {
       });
       add("meta", {
         name: "apple-mobile-web-app-title",
-        content: "Jen-Z Express",
+        content: "Brathna Logistics",
       });
       add("meta", { name: "theme-color", content: "#f3f6fb" });
       // notch / home-indicator safe areas when opened as an app
@@ -52107,7 +52103,7 @@ const CustomerApp = (() => {
         >
           <div className="flex items-center justify-between">
             <h2 className="font-bold text-lg">
-              {tr("Install Jen-Z Express", "ដំឡើង Jen-Z Express")}
+              {tr("Install Brathna Logistics", "ដំឡើង Brathna Logistics")}
             </h2>
             <button
               type="button"
@@ -53083,13 +53079,9 @@ const CustomerApp = (() => {
             <button
               type="button"
               onClick={() => setSignOutOpen(true)}
-              className="w-full h-14 rounded-3xl flex items-center justify-center gap-3 text-white text-base font-bold shadow-[0_10px_24px_-10px_rgba(232,48,15,.7)] active:scale-[0.98] transition-transform"
-              style={{
-                background:
-                  "linear-gradient(135deg, #ff4d4d 0%, #f23b26 55%, #e8300f 100%)",
-              }}
+              className="w-full py-3.5 rounded-2xl flex items-center justify-center gap-2.5 bg-[color:var(--jz-c-card,#fff)] text-red-600 text-base font-bold border-2 border-red-200 active:scale-[0.98] transition-transform"
             >
-              <LogOut size={22} strokeWidth={2.4} />
+              <LogOut size={20} strokeWidth={2.4} />
               {tr("Log out", "ចាកចេញ")}
             </button>
           </div>
@@ -54733,7 +54725,7 @@ const CustomerApp = (() => {
   // company logo is cached in localStorage so it appears instantly next time.
   function AppSplash() {
     const brand = useSystemSettings()?.company;
-    const brandName = brand?.name || "Jen-Z Express";
+    const brandName = brand?.name || "Brathna Logistics";
     const fresh = brand?.logoUrl || brand?.logoDataUrl || "";
     const [cachedLogo] = useState(() => {
       try {
@@ -56318,7 +56310,7 @@ function AnnouncePhonePreview({ os, title, body, thumb }) {
     >
       <div className="flex items-start gap-2.5 p-3">
         <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white text-[9px] font-black tracking-tight text-indigo-700 shadow-sm ring-1 ring-slate-200">
-          JEN-Z
+          BRTKH
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
@@ -107259,6 +107251,27 @@ html:has(.jz-customer.cb-cust-dark),body:has(.jz-customer.cb-cust-dark){backgrou
 .jz-customer .jz-pf-stat-k{font-size:12px;font-weight:600;color:var(--jz-c-muted,#64748b);}
 .jz-customer .jz-pf-stat-v{font-size:20px;line-height:1.2;font-weight:800;color:var(--jz-c-text,#14284b);}
 .jz-customer .jz-pf-stat-v.is-neg{color:#dc2626;}
+/* ===== Brathna Logistics skin (customer app): yellow #FFD43B + black ===== */
+html body .jz-customer .jz-bottom-nav .jz-nav-pill{background:#111!important;box-shadow:0 8px 18px -10px rgba(0,0,0,.6)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}
+html body .jz-customer .jz-bottom-nav a[aria-current="page"],html body .jz-customer .jz-bottom-nav a.brt-nav-on{color:#FFD43B!important;font-weight:800;}
+html body .jz-customer .jz-bottom-nav{border-radius:26px;}
+html body .jz-customer .jz-pf-hero{display:grid;grid-template-columns:88px minmax(0,1fr);column-gap:16px;align-items:center;text-align:left;border-radius:0 0 30px 30px;padding-bottom:22px;background:linear-gradient(160deg,#FFE45C 0%,#FFD43B 55%,#F7C500 100%)!important;}
+html body .jz-customer .jz-pf-ring{grid-column:1;grid-row:1 / span 3;width:88px!important;height:88px!important;margin:0!important;padding:3px;background:#111;box-shadow:0 12px 24px -12px rgba(0,0,0,.55);}
+html body .jz-customer .jz-pf-av{background:#111!important;color:#FFD43B!important;border:3px solid #FFD43B;}
+html body .jz-customer .jz-pf-ring>span{color:#111;border-color:#111;background:#FFD43B;}
+html body .jz-customer .jz-pf-name,html body .jz-customer .jz-pf-chips,html body .jz-customer .jz-pf-edit{grid-column:2;}
+html body .jz-customer .jz-pf-name{margin:0;align-self:end;color:#111;font-size:22px;}
+html body .jz-customer .jz-pf-chips{justify-content:flex-start;margin-top:8px;}
+html body .jz-customer .jz-pf-chip{background:rgba(255,255,255,.7);color:#111;box-shadow:none;}
+html body .jz-customer .jz-pf-chip-k{color:#111;}
+html body .jz-customer .jz-pf-role{background:#111;color:#FFD43B;box-shadow:none;}
+html body .jz-customer .jz-pf-edit{justify-self:start;height:34px;margin-top:10px;padding:0 14px;font-size:13px;color:#FFD43B;background:#111;box-shadow:none;}
+html body .jz-customer .jz-pf-stat{background:#111;box-shadow:0 10px 24px -14px rgba(0,0,0,.6);}
+html body .jz-customer .jz-pf-stat-k{color:rgba(255,255,255,.6);}
+html body .jz-customer .jz-pf-stat-v{color:#FFD43B;}
+html body .jz-customer .jz-pf-stat-ic.is-green,html body .jz-customer .jz-pf-stat-ic.is-amber{background:#FFD43B;color:#111;box-shadow:none;border-radius:999px;}
+html body .jz-customer .jz-pf-sec{color:#111;}
+html body .jz-customer.cb-cust-dark .jz-pf-sec{color:#FFD43B;}
 .jz-customer .jz-pf-sec{margin:6px 4px -4px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--jz-c-muted,#64748b);}
 .jz-customer .jz-pf-info{border-radius:20px!important;overflow:hidden;}
 .jz-customer .jz-pf-row{display:flex;align-items:center;gap:12px;padding:13px 16px;font-size:14px;}
