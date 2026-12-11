@@ -35060,83 +35060,83 @@ function labelWeight(w) {
 
 const LABEL_LOGO = `<svg viewBox="0 0 48 48" width="100%" height="100%"><path d="M24 4 42 14v20L24 44 6 34V14z" fill="#1d5fe0"/><path d="M24 4 42 14 24 24 6 14z" fill="#4c8dff"/><path d="M24 24v20L6 34V14z" fill="#0b3aa8"/><path d="M6 14 24 24 42 14" stroke="#fff" stroke-width="1.2" fill="none" opacity=".6"/></svg>`;
 
+// Brathna Logistics label: black header band, big customer ID, full-width
+// barcode, ruled info grid. Mostly black on white so thermal printers print
+// it cleanly; the yellow is only an accent.
 const LABEL_CSS = `
   @page{size:${LABEL_W_MM}mm ${LABEL_H_MM}mm;margin:0}
   *{box-sizing:border-box}
-  html,body{margin:0;padding:0;background:#fff}
-  body{font-family:'Noto Sans Khmer','Khmer OS Battambang','Inter',Arial,sans-serif;color:#0b1f4d;-webkit-print-color-adjust:exact;print-color-adjust:exact;line-height:1.2}
-  .page{width:${LABEL_W_MM}mm;height:${LABEL_H_MM}mm;padding:3mm 4mm;display:flex;flex-direction:column;page-break-after:always;overflow:hidden}
+  html,body{margin:0;padding:0;background:#fff;overflow:hidden}
+  body{font-family:'Inter','Noto Sans Khmer','Khmer OS Battambang',Arial,sans-serif;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact;line-height:1.15}
+  .page{width:${LABEL_W_MM}mm;height:${LABEL_H_MM}mm;padding:3mm;display:flex;flex-direction:column;gap:1.8mm;page-break-after:always;overflow:hidden}
   .page:last-child{page-break-after:auto}
-  .cap{font-size:2.3mm;font-weight:700;letter-spacing:.2mm;color:#5b6b8f;text-transform:uppercase}
-  .hd{display:flex;align-items:center;justify-content:space-between;padding-bottom:1.6mm;border-bottom:.3mm solid #c9d6f0}
-  .brand{display:flex;align-items:center;gap:2mm}
-  .logo{width:8mm;height:8mm}
-  .bn{font-weight:800;font-size:4.6mm;letter-spacing:.4mm;line-height:1}
-  .bs{font-size:2mm;letter-spacing:.35mm;color:#5b6b8f;margin-top:.5mm}
-  .pill{background:#dfeafd;color:#1d5fe0;font-weight:700;font-size:2.6mm;padding:1.2mm 3mm;border-radius:5mm}
-  .top{display:flex;flex:1;min-height:0;padding:1.6mm 0;border-bottom:.3mm solid #c9d6f0}
-  .lf{width:56%;padding-right:3mm;border-right:.3mm solid #c9d6f0;display:flex;flex-direction:column;justify-content:space-between}
-  .uid{font-weight:800;font-size:9.5mm;line-height:1;letter-spacing:-.2mm}
-  .idrow{display:flex;align-items:flex-start;justify-content:space-between;gap:2mm}
-  .shelf{border:.35mm solid #0b1f4d;border-radius:1.5mm;padding:.6mm 2.2mm;text-align:center;min-width:11mm}
-  .shelf .cap{font-size:1.8mm}
-  .shelf .sv{font-weight:800;font-size:6.5mm;line-height:1.05}
-  .oid{background:#eef3fd;border-radius:1.5mm;padding:1mm 2mm;margin-top:1.2mm}
-  .oid .ov{font-weight:800;font-size:4.4mm;line-height:1.15;color:#1d5fe0;letter-spacing:.1mm}
-  .bar svg{display:block;width:100%;height:11mm}
-  .tk{text-align:center;font-weight:800;font-size:4mm;line-height:1.1;margin-top:.8mm;letter-spacing:.2mm;position:relative;z-index:1}
-  .lf>div:last-child{flex:none}
-  .top{position:relative;z-index:1}
-  .rt{flex:1;padding-left:3mm;display:flex;flex-direction:column;justify-content:space-between}
-  .v{font-weight:700;font-size:3.3mm;line-height:1.15;word-break:break-word}
-  .sub{font-size:2.5mm;color:#5b6b8f}
-  .stats{display:flex;align-items:stretch;background:#f3f7ff;border:.3mm solid #dbe5f7;border-radius:1.5mm;margin-top:1.6mm}
-  .st{flex:1;padding:1.2mm 2mm;border-right:.3mm solid #dbe5f7}
-  .st .big{font-weight:800;font-size:4.4mm;line-height:1.1}
-  .qr{width:19mm;padding:1.2mm;text-align:center}
-  .qr svg{width:12.5mm;height:12.5mm;display:block;margin:0 auto}
-  .qr .cap{font-size:1.7mm;margin-top:.6mm;text-transform:none;color:#1d5fe0}
-  .bt{display:flex;margin-top:1.6mm}
-  .bt>div{flex:1;padding:0 2mm;border-right:.3mm solid #dbe5f7;min-width:0}
-  .bt>.rtc{flex:1.5}
-  .bt>div:first-child{padding-left:0}
-  .bt>div:last-child{border-right:0}
-  .ft{margin-top:1.4mm;padding-top:1mm;border-top:.3mm solid #c9d6f0;text-align:center;font-size:2.1mm;letter-spacing:.6mm;color:#5b6b8f;font-weight:700}
+  .cap{font-size:2mm;font-weight:700;letter-spacing:.25mm;color:#555;text-transform:uppercase}
+  .hd{display:flex;align-items:center;justify-content:space-between;gap:2mm;background:#111;color:#fff;border-radius:1.6mm;padding:1.4mm 1.6mm 1.4mm 1.4mm}
+  .brand{display:flex;align-items:center;gap:2mm;min-width:0}
+  .logo{width:8.5mm;height:8.5mm;border-radius:1.2mm;background:#FFE248;overflow:hidden;flex:none}
+  .bn{font-weight:900;font-size:4mm;letter-spacing:.35mm;line-height:1;text-transform:uppercase}
+  .bs{font-size:2mm;letter-spacing:.3mm;color:#FFE248;margin-top:.6mm}
+  .hd .sub{font-size:1.9mm;color:#ddd}
+  .tag{background:#FFE248;color:#111;font-weight:900;font-size:2.6mm;letter-spacing:.3mm;padding:1.1mm 2.4mm;border-radius:1mm;white-space:nowrap}
+  .hero{display:flex;align-items:stretch;gap:2mm}
+  .who{flex:1;min-width:0;border-left:1.4mm solid #FFE248;padding-left:2mm;display:flex;flex-direction:column;justify-content:center}
+  .uid{font-weight:900;font-size:12mm;line-height:.95;letter-spacing:-.3mm}
+  .nm{font-weight:700;font-size:3.2mm;margin-top:.8mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dest{width:40mm;border:.45mm solid #111;border-radius:1.6mm;padding:1.2mm 2mm;display:flex;flex-direction:column;justify-content:center}
+  .dest .dv{font-weight:800;font-size:3.8mm;line-height:1.15;word-break:break-word}
+  .dest .dc{font-size:2.3mm;color:#555;font-weight:600}
+  .shelf{width:15mm;background:#111;color:#FFE248;border-radius:1.6mm;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .shelf .cap{color:#fff;font-size:1.8mm}
+  .shelf .sv{font-weight:900;font-size:6.5mm;line-height:1}
+  .barbox{border-top:.3mm dashed #111;border-bottom:.3mm dashed #111;padding:1.3mm 0 1mm}
+  .bar{padding:0 4mm}
+  .bar svg{display:block;width:100%;height:11.5mm}
+  .tk{text-align:center;font-family:'SFMono-Regular',Menlo,Consolas,monospace;font-weight:800;font-size:4mm;letter-spacing:.8mm;margin-top:.8mm;background:none}
+  .grid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr 1.25fr 20mm;grid-template-rows:1fr 1fr 1fr;gap:.25mm;background:#111;border:.25mm solid #111;border-radius:1.2mm;overflow:hidden}
+  .grid>div{background:#fff;padding:.9mm 1.6mm;min-width:0;display:flex;flex-direction:column;justify-content:center}
+  .v{font-weight:800;font-size:3.2mm;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .v.sm{font-size:2.8mm;white-space:normal}
+  .sub{font-size:2mm;color:#666;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .span2{grid-column:span 2}
+  .qr{grid-column:4;grid-row:1 / span 2;align-items:center}
+  .qr svg{width:14mm;height:14mm;display:block}
+  .qr .cap{font-size:1.6mm;margin-top:.5mm;text-align:center}
+  .ft{display:flex;justify-content:space-between;font-size:1.9mm;letter-spacing:.4mm;color:#444;font-weight:700;text-transform:uppercase}
 `;
 
 function labelPageHtml(d, codes, brand = {}) {
   const e = htmlEsc;
+  const cell = (cap, val, sub, cls = "", vcls = "") =>
+    `<div class="${cls}"><div class="cap">${cap}</div><div class="v ${vcls}">${e(val)}</div>${sub ? `<div class="sub">${e(sub)}</div>` : ""}</div>`;
+  const blank = `<div></div>`;
+  const method = d.shipMethod
+    ? { Land: "By Land", Sea: "By Sea", Air: "By Air" }[d.shipMethod] || ""
+    : "";
   return `<div class="page">
   <div class="hd">
     <div class="brand">${brand.showLogo !== false ? `<div class="logo">${brand.logoHtml || LABEL_LOGO}</div>` : ""}
-      ${brand.showCompanyName !== false ? `<div><div class="bn">${e(brand.name || "Cargo Bridge")}</div><div class="bs">${e(brand.subtitle || "CN → KH Logistics")}</div>${brand.showPhone && brand.phone ? `<div class="sub">${e(brand.phone)}</div>` : ""}${brand.showEmail && brand.email ? `<div class="sub">${e(brand.email)}</div>` : ""}${brand.showAddress && brand.address ? `<div class="sub">${e(brand.address)}</div>` : ""}</div>` : ""}</div>
-    <div class="pill">PACKAGE LABEL</div>
+      ${brand.showCompanyName !== false ? `<div style="min-width:0"><div class="bn">${e(brand.name || "Brathna Logistics")}</div><div class="bs">${e(brand.subtitle || "CN → KH Logistics")}</div>${[brand.showPhone && brand.phone, brand.showEmail && brand.email, brand.showAddress && brand.address].filter(Boolean).length ? `<div class="sub">${[brand.showPhone && brand.phone, brand.showEmail && brand.email, brand.showAddress && brand.address].filter(Boolean).map(e).join(" · ")}</div>` : ""}</div>` : ""}</div>
+    <div class="tag">PARCEL ${e(d.pkgCount)}</div>
   </div>
-  <div class="top">
-    <div class="lf">
-      <div><div class="idrow"><div><div class="cap">ID:</div><div class="uid">${e(fmtCustomerId(d.customerId))}</div></div>${d.shelf ? `<div class="shelf"><div class="cap">Shelf</div><div class="sv">${e(d.shelf)}</div></div>` : ""}</div>
-        <div class="oid"><div class="cap">Order ID</div><div class="ov">${e(d.orderNo)}</div></div></div>
-      <div>${brand.showBarcode !== false ? `<div class="bar">${codes.barcode}</div>` : ""}<div class="tk">${e(d.tk)}</div></div>
-    </div>
-    <div class="rt">
-      <div><div class="cap">Order Date</div><div class="v">${e(d.orderDate)}</div></div>
-      <div><div class="cap">Customer</div><div class="v">${e(d.name)}</div><div class="v">${e(d.phone)}</div></div>
-      <div><div class="cap">Destination</div><div class="v">${e(d.branchName)}</div><div class="sub">${e(d.branchCode)}</div></div>
-    </div>
+  <div class="hero">
+    <div class="who"><div class="cap">Customer ID</div><div class="uid">${e(fmtCustomerId(d.customerId))}</div><div class="nm">${e(d.name)}${d.phone && d.phone !== "—" ? ` · ${e(d.phone)}` : ""}</div></div>
+    <div class="dest"><div class="cap">Deliver to</div><div class="dv">${e(d.branchName)}</div><div class="dc">${e(d.branchCode)}</div></div>
+    ${d.shelf ? `<div class="shelf"><div class="cap">Shelf</div><div class="sv">${e(d.shelf)}</div></div>` : ""}
   </div>
-  <div class="stats">
-    <div class="st"><div class="cap">Package</div><div class="big">${e(d.pkgCount)}</div><div class="sub">Total Package</div></div>
-    ${brand.showWeight !== false ? `<div class="st"><div class="cap">Weight</div><div class="big">${e(d.weight)}</div><div class="sub">Gross Weight</div></div>` : ""}
-    <div class="st"><div class="cap">${e(d.measureCap)}</div><div class="big">${e(d.measureVal)}</div><div class="sub">${e(d.measureSub)}</div></div>
-    ${brand.showQr !== false ? `<div class="qr">${codes.qr}<div class="cap">Scan for Tracking</div></div>` : ""}
+  <div class="barbox">${brand.showBarcode !== false ? `<div class="bar">${codes.barcode}</div>` : ""}<div class="tk">${e(d.tk)}</div></div>
+  <div class="grid">
+    ${cell("Order ID", d.orderNo, "", "span2")}
+    ${cell("Order Date", d.orderDate, "", "", "sm")}
+    ${brand.showQr !== false ? `<div class="qr">${codes.qr}<div class="cap">Scan to track</div></div>` : `<div class="qr"></div>`}
+    ${cell("Package", d.pkgCount, "Total Package")}
+    ${brand.showWeight !== false ? cell("Weight", d.weight, "Gross Weight") : blank}
+    ${cell(e(d.measureCap), d.measureVal, d.measureSub)}
+    ${brand.showFreight !== false ? cell("Freight", d.price, d.priceSub || "Total Freight") : blank}
+    ${brand.showMethod !== false && d.shipMethod ? cell("Shipping", d.shipMethod.toUpperCase(), method) : blank}
+    ${cell("Route", `${d.origin} → ${d.branchCode}`, "China → Cambodia")}
+    ${brand.showContainer !== false ? cell("Container", d.containerNo, d.containerSub) : blank}
   </div>
-  <div class="bt">
-    ${brand.showFreight !== false ? `<div><div class="cap">Freight</div><div class="big v" style="font-size:4mm">${e(d.price)}</div><div class="sub">${e(d.priceSub || "Total Freight")}</div></div>` : ""}
-    ${brand.showMethod !== false && d.shipMethod ? `<div><div class="cap">Shipping</div><div class="big v" style="font-size:4mm">${e(d.shipMethod.toUpperCase())}</div><div class="sub">${e({ Land: "By Land", Sea: "By Sea", Air: "By Air" }[d.shipMethod] || "")}</div></div>` : ""}
-    <div class="rtc"><div class="cap">Route</div><div class="v" style="white-space:nowrap;font-size:2.9mm">${e(d.origin)} → ${e(d.branchCode)}</div><div class="sub">China → Cambodia</div></div>
-    ${brand.showContainer !== false ? `<div><div class="cap">Container</div><div class="v">${e(d.containerNo)}</div><div class="sub">${e(d.containerSub)}</div></div>` : ""}
-  </div>
-  <div class="ft">TRACK &nbsp;•&nbsp; SHIP &nbsp;•&nbsp; DELIVER</div>
+  <div class="ft"><span>${e(brand.name || "Brathna Logistics")}</span><span>Handle with care</span></div>
 </div>`;
 }
 
@@ -53243,6 +53243,7 @@ const CustomerApp = (() => {
               onClick={() => setLangOpen(true)}
             />
             <PushMenuRow />
+            <TelegramMenuRow />
             <InstallMenuRow />
             <MenuRow
               icon={Icons.Snowflake || Icons.Sparkles}
@@ -55306,7 +55307,8 @@ create policy customer_roles_manage_current on public.customer_roles
 // supabase_telegram_register_bot.sql. The token is write-only: it is saved in
 // the database and never sent back to the browser.
 // ============================================================
-// Customer notification bot (shipment / shop order updates sent to each customer).
+// Customer notification bot (Shipment / Parse Link / AIR updates sent to each customer).
+// Server side: Edge Function telegram-customer-bot + sql/part20.
 // Token is write-only; "Save & Connect" registers the webhook and reads the bot's name.
 function CustomerBotCard({ canManage }) {
   const [loading, setLoading] = useState(true);
@@ -55346,11 +55348,6 @@ function CustomerBotCard({ canManage }) {
       load();
     }
   };
-  const SHOP_LABEL = {
-    "Accepted / Preparing Order": "Accepted / Preparing Order",
-    Delivery: "Out for Delivery",
-    "Complete Order": "Completed",
-  };
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -55381,7 +55378,7 @@ function CustomerBotCard({ canManage }) {
       if (b?.ok)
         setMsg({
           ok: true,
-          text: `Connected to @${b.bot}. Customers can now link from the app (Settings → Telegram).`,
+          text: `Connected to @${b.bot}. Customers can now link from the app (Profile → Telegram notifications).`,
         });
       else
         setMsg({
@@ -55443,9 +55440,10 @@ function CustomerBotCard({ canManage }) {
       </div>
 
       <p className="pt-4 text-sm text-slate-500">
-        Sends Shipment / Parse Link / Shop order updates to each customer who
-        links Telegram in the app — in the customer's own language (Khmer,
-        English or Chinese).
+        Sends Shipment / Parse Link / AIR Indonesia order updates to each
+        customer who links Telegram in the app (Profile → Telegram
+        notifications) — in the customer's own language (Khmer, English or
+        Chinese).
       </p>
 
       <div className="space-y-4 pt-4">
@@ -55505,8 +55503,9 @@ function CustomerBotCard({ canManage }) {
           </p>
           <div className="grid gap-4 sm:grid-cols-2">
             {[
-              ["package", "Shipment / Parse Link"],
-              ["shop", "Shop Order (starts when we accept the order)"],
+              ["package", "Shipment / Parse Link (Tracking Number)"],
+              ["cn", "Parse Link order"],
+              ["air", "AIR Indonesia order"],
             ].map(([kind, title]) => (
               <div
                 key={kind}
@@ -55524,9 +55523,7 @@ function CustomerBotCard({ canManage }) {
                         className="flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2 py-1.5 hover:bg-slate-50"
                       >
                         <span className="text-sm font-medium text-slate-800">
-                          {kind === "shop"
-                            ? SHOP_LABEL[r.status] || r.status
-                            : r.status}
+                          {r.status === "Paid" ? "Payment received" : r.status}
                         </span>
                         <button
                           type="button"
@@ -61785,7 +61782,9 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
       const by = user?.email || user?.name || "Admin",
         patch = {
           status: next,
-          tk: tk.trim() || row.tk || null,
+          // The TK is entered on the In Transit step only. Later steps keep it;
+          // fixing a wrong TK is Actions → Change Tracking Number.
+          tk: needsTk ? tk.trim() || row.tk || null : row.tk || null,
           updated_at: new Date().toISOString(),
           updated_by: by,
         };
@@ -61841,34 +61840,45 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
       busyLabel="Updating…"
       submitCls={next === "Complete Order" ? "bg-emerald-600" : "bg-blue-600"}
     >
-      <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3.5 py-3">
-        <div>
-          <div className="text-xs text-slate-500">Current</div>
-          <div className="mt-1">
-            <AirStatusBadge status={row.status} />
-          </div>
+      <div className="space-y-2 rounded-xl bg-slate-50 px-3.5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-slate-500">Current</span>
+          <AirStatusBadge status={row.status} />
         </div>
-        <Icons.ArrowRight size={16} className="text-slate-400" />
-        <div className="text-right">
-          <div className="text-xs text-slate-500">Next</div>
-          <div className="mt-1">
-            <AirStatusBadge status={next} />
-          </div>
+        <div className="flex justify-end pr-2">
+          <Icons.ArrowDown size={16} className="text-slate-400" />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-slate-500">Next</span>
+          <AirStatusBadge status={next} />
         </div>
       </div>
       <div>
         <label className={LABEL_CLS}>
           {needsTk ? "Shop Tracking Number *" : "Tracking Number"}
         </label>
-        <input
-          autoFocus={needsTk}
-          className={INPUT_CLS}
-          value={tk}
-          onChange={(e) => setTk(e.target.value)}
-          placeholder={
-            needsTk ? "Tracking number from shop" : "Tracking number"
-          }
-        />
+        {needsTk ? (
+          <input
+            autoFocus
+            className={INPUT_CLS}
+            value={tk}
+            onChange={(e) => setTk(e.target.value)}
+            placeholder="Tracking number from shop"
+          />
+        ) : (
+          <>
+            <div
+              className={`${INPUT_CLS} flex items-center justify-between gap-2 bg-slate-50 text-slate-700`}
+              aria-readonly="true"
+            >
+              <span className="font-mono">{row.tk || "—"}</span>
+              <Icons.Lock size={14} className="shrink-0 text-slate-400" />
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Wrong number? Use Actions → Change Tracking Number.
+            </p>
+          </>
+        )}
       </div>
       <div>
         <label className={LABEL_CLS}>Remark</label>
@@ -61877,6 +61887,196 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder="Optional note"
+        />
+      </div>
+    </CnModalShell>
+  );
+}
+
+// Fix a wrongly entered AIR tracking number (separate action, with reason).
+// History gets a "Tracking Number Changed" entry (not a status step).
+function AirChangeTkModal({ row, onClose, onSaved }) {
+  const { user } = useAuth();
+  const [tk, setTk] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(e) {
+    e?.preventDefault?.();
+    const v = tk.trim();
+    if (!v) return setError("Enter the new Tracking Number.");
+    if (v === String(row.tk || "").trim())
+      return setError(
+        "The new Tracking Number is the same as the current one.",
+      );
+    if (!reason.trim()) return setError("Reason is required.");
+    setBusy(true);
+    setError("");
+    try {
+      const by = user?.email || user?.name || "Admin";
+      const { data: dup } = await supabase
+        .from("air_orders")
+        .select("order_id")
+        .eq("tk", v)
+        .neq("id", row.id)
+        .limit(1);
+      if (dup?.length)
+        throw new Error(
+          `Tracking Number ${v} is already used by ${dup[0].order_id}.`,
+        );
+      const { data, error: err } = await supabase
+        .from("air_orders")
+        .update({ tk: v, updated_at: new Date().toISOString(), updated_by: by })
+        .eq("id", row.id)
+        .select("*")
+        .single();
+      if (err) throw err;
+      await supabase.from("air_order_history").insert({
+        air_order_id: row.id,
+        status: "Tracking Number Changed",
+        tk: v,
+        created_by: by,
+        note: `${row.tk || "—"} → ${v}. Reason: ${reason.trim()}`,
+      });
+      emitCBToast("ok", "Tracking Number changed", `${row.order_id}: ${v}`);
+      onSaved(normalizeAirRow(data));
+      onClose();
+    } catch (err) {
+      setError(err.message || "Unable to change the Tracking Number.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <CnModalShell
+      title="Change Tracking Number"
+      subtitle={row.order_id}
+      onClose={onClose}
+      onSubmit={submit}
+      error={error}
+      busy={busy}
+      submitLabel="Change Tracking Number"
+      busyLabel="Saving…"
+    >
+      <div>
+        <label className={LABEL_CLS}>Current Tracking Number</label>
+        <div
+          className={`${INPUT_CLS} flex items-center bg-slate-50 font-mono text-slate-600`}
+        >
+          {row.tk || "—"}
+        </div>
+      </div>
+      <div>
+        <label className={LABEL_CLS}>New Tracking Number *</label>
+        <input
+          autoFocus
+          className={INPUT_CLS}
+          value={tk}
+          onChange={(e) => setTk(e.target.value)}
+          placeholder="Correct tracking number"
+        />
+      </div>
+      <div>
+        <label className={LABEL_CLS}>Reason *</label>
+        <textarea
+          className={`${INPUT_CLS} min-h-20 py-2`}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="e.g. Typed wrong number"
+        />
+      </div>
+    </CnModalShell>
+  );
+}
+
+// Complete Order → Received at Cambodia Warehouse (AIR's Inbound Warehouse).
+// Same permission as the Support "Rollback Completed" tool.
+async function rollbackAirComplete({ row, user, note }) {
+  requirePermission(user, "support.rollback");
+  const by = user?.email || user?.name || "Admin";
+  const { data, error } = await supabase
+    .from("air_orders")
+    .update({
+      status: "Received at Cambodia Warehouse",
+      updated_at: new Date().toISOString(),
+      updated_by: by,
+    })
+    .eq("id", row.id)
+    .eq("status", "Complete Order")
+    .select("*");
+  if (error) throw error;
+  if (!data?.length)
+    throw new Error(
+      "Nothing was changed. The order is no longer Complete — refresh and try again.",
+    );
+  await supabase.from("air_order_history").insert({
+    air_order_id: row.id,
+    status: "Received at Cambodia Warehouse",
+    tk: row.tk || null,
+    created_by: by,
+    note: `Rollback from Complete Order${note?.trim() ? `: ${note.trim()}` : ""}`,
+  });
+  return normalizeAirRow(data[0]);
+}
+
+function AirRollbackModal({ row, onClose, onSaved }) {
+  const { user } = useAuth();
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(e) {
+    e?.preventDefault?.();
+    if (!note.trim()) return setError("Reason is required.");
+    setBusy(true);
+    setError("");
+    try {
+      const r = await rollbackAirComplete({ row, user, note });
+      emitCBToast(
+        "ok",
+        "Rolled back",
+        `${row.order_id} → Received at Cambodia Warehouse`,
+      );
+      onSaved(r);
+      onClose();
+    } catch (err) {
+      setError(err.message || "Rollback failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <CnModalShell
+      title="Rollback Complete Order"
+      subtitle={row.order_id}
+      onClose={onClose}
+      onSubmit={submit}
+      error={error}
+      busy={busy}
+      submitLabel="Rollback"
+      busyLabel="Rolling back…"
+      submitCls="bg-red-600"
+    >
+      <div className="space-y-2 rounded-xl bg-slate-50 px-3.5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-slate-500">Current</span>
+          <AirStatusBadge status="Complete Order" />
+        </div>
+        <div className="flex justify-end pr-2">
+          <Icons.ArrowDown size={16} className="text-slate-400" />
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-slate-500">Back to</span>
+          <AirStatusBadge status="Received at Cambodia Warehouse" />
+        </div>
+      </div>
+      <div>
+        <label className={LABEL_CLS}>Reason *</label>
+        <textarea
+          autoFocus
+          className={`${INPUT_CLS} min-h-20 py-2`}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="e.g. Completed by mistake — customer has not received the goods"
         />
       </div>
     </CnModalShell>
@@ -62862,6 +63062,9 @@ function AirShipmentDetailPage() {
   const [refundOpen, setRefundOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
+  const [changeTkOpen, setChangeTkOpen] = useState(false);
+  const [rollbackOpen, setRollbackOpen] = useState(false);
+  const canRollback = hasPermission(user, "support.rollback");
   const [productOpen, setProductOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -63168,6 +63371,27 @@ function AirShipmentDetailPage() {
                         className={menuItemCls}
                       >
                         <Icons.ArrowLeftRight size={18} /> Transfer Order
+                      </button>
+                    )}
+                    {canEdit && row.tk && !terminal && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={pick(() => setChangeTkOpen(true))}
+                        className={menuItemCls}
+                      >
+                        <Icons.ScanLine size={18} /> Change Tracking Number
+                      </button>
+                    )}
+                    {canRollback && status === "Complete Order" && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={pick(() => setRollbackOpen(true))}
+                        className={menuItemCls}
+                      >
+                        <Icons.Undo2 size={18} /> Rollback to Received at
+                        Cambodia Warehouse
                       </button>
                     )}
                     {((canRefund && status === "Order Processing") ||
@@ -63717,6 +63941,20 @@ function AirShipmentDetailPage() {
             afterChange(r);
             setTransferOpen(false);
           }}
+        />
+      )}
+      {changeTkOpen && (
+        <AirChangeTkModal
+          row={row}
+          onClose={() => setChangeTkOpen(false)}
+          onSaved={(r) => afterChange(r)}
+        />
+      )}
+      {rollbackOpen && (
+        <AirRollbackModal
+          row={row}
+          onClose={() => setRollbackOpen(false)}
+          onSaved={(r) => afterChange(r)}
         />
       )}
       {refundOpen && (
@@ -73646,6 +73884,31 @@ async function findOrdersByTracking(raw) {
   );
   if (loose.length)
     groups.push({ kind: "shipment", order: null, packages: loose });
+  // AIR Indonesia orders with this tracking number (or Order ID)
+  if (AIR_ENABLED) {
+    const { data: airs } = await supabase
+      .from("air_orders")
+      .select("*")
+      .or(`tk.ilike.${like},order_id.ilike.${like}`)
+      .limit(20);
+    (airs || []).forEach((a) =>
+      groups.push({
+        kind: "air",
+        order: a,
+        packages: [
+          {
+            id: a.id,
+            tk: a.tk || a.order_id,
+            status:
+              canonicalAirStatus(a.status) === "Complete Order"
+                ? "Completed"
+                : canonicalAirStatus(a.status),
+            customer: a.customer,
+          },
+        ],
+      }),
+    );
+  }
   return groups;
 }
 
@@ -73660,6 +73923,10 @@ async function rollbackCompletedToInboundWarehouse({ group, ids, user, note }) {
   );
   if (!targets.length)
     throw new Error("Select at least one Completed package.");
+  if (group.kind === "air") {
+    await rollbackAirComplete({ row: group.order, user, note });
+    return { count: 1, tks: [group.order.order_id], air: true };
+  }
 
   const { data: updated, error } = await supabase
     .from("packages")
@@ -73769,7 +74036,7 @@ function RollbackGroupCard({ group, user, onDone }) {
       emitCBToast(
         "ok",
         "Rolled back",
-        `${res.tks.join(", ")} → Inbound Warehouse`,
+        `${res.tks.join(", ")} → ${res.air ? "Received at Cambodia Warehouse" : "Inbound Warehouse"}`,
       );
       onDone(res);
     } catch (e) {
@@ -73786,10 +74053,12 @@ function RollbackGroupCard({ group, user, onDone }) {
           <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">
             {isCn
               ? "Parse Link · Parse Link Order"
-              : "Shipment · Tracking Number"}
+              : group.kind === "air"
+                ? "AIR Indonesia · Order (back to Received at Cambodia Warehouse)"
+                : "Shipment · Tracking Number"}
           </div>
           <div className="mt-0.5 text-lg font-bold text-slate-900">
-            {isCn ? group.order.order_id : first?.tk}
+            {isCn || group.kind === "air" ? group.order.order_id : first?.tk}
           </div>
           {cust && cust.id !== "—" && (
             <div className="text-sm text-slate-500">
@@ -73935,7 +74204,9 @@ function RollbackCompletedPage() {
 
   async function onDone(res) {
     setSuccess(
-      `Rolled back ${res.count} package${res.count > 1 ? "s" : ""} to Inbound Warehouse: ${res.tks.join(", ")}`,
+      res.air
+        ? `Rolled back AIR order ${res.tks.join(", ")} to Received at Cambodia Warehouse`
+        : `Rolled back ${res.count} package${res.count > 1 ? "s" : ""} to Inbound Warehouse: ${res.tks.join(", ")}`,
     );
     try {
       await refetch?.();
@@ -73962,8 +74233,9 @@ function RollbackCompletedPage() {
             </h1>
             <p className="text-sm text-slate-500">
               Marked Completed by mistake? Enter the tracking number to move the
-              package back to Inbound Warehouse. Works for Shipments and Parse
-              Link orders.
+              package back to Inbound Warehouse. Works for Shipments, Parse Link
+              and AIR Indonesia orders (AIR goes back to Received at Cambodia
+              Warehouse).
             </p>
           </div>
         </div>
@@ -99401,16 +99673,43 @@ function RequestDeliveryDrawer({ open, onClose, activeTks, onSubmit }) {
     );
   }, [found, packages]);
 
+  // AIR (Indonesia) orders sitting in Received at Cambodia Warehouse.
+  const [airReady, setAirReady] = useState([]);
+  useEffect(() => {
+    setAirReady([]);
+    if (!found) return undefined;
+    let alive = true;
+    fetchAirReadyForDelivery(
+      found.customer.uuid,
+      found.customer.customer_code,
+    ).then((list) => alive && setAirReady(list));
+    return () => {
+      alive = false;
+    };
+  }, [found]);
+
   // China TKs sitting in Inbound Warehouse.
   const chinaItems = customerTks.map((p) => ({
     ...p,
     _kind: "CHINA",
     _key: tkKey(p.tk),
   }));
-  const allItems = chinaItems;
+  const airItems = airReady.map((r) => ({
+    ...r,
+    _kind: "AIR",
+    _key: tkKey(airDeliveryKey(r.order_id)),
+  }));
+  // AIR orders are paid up front (goods + AIR shipping), so nothing is due
+  // at the door unless the order still owes money.
+  const feeOf = (i) => {
+    if (i._kind !== "AIR") return shippingFeeOf(i);
+    const due = i.payment_status ? airOutstanding(i) : 0;
+    return due > 0.005 ? { state: "due", due } : { state: "paid", due: 0 };
+  };
+  const allItems = [...chinaItems, ...airItems];
   const selectable = allItems.filter((i) => !activeTks.has(i._key));
   const chosen = selectable.filter((i) => picked[i._key]);
-  const unpaid = chosen.reduce((s, i) => s + shippingFeeOf(i).due, 0);
+  const unpaid = chosen.reduce((s, i) => s + feeOf(i).due, 0);
   const deliveryFee = Number(fee) || 0;
   const cashToCollect = unpaid + (payType === "cod" ? deliveryFee : 0);
   const addr = (found?.addresses || []).find((a) => a.id === addrId);
@@ -99484,8 +99783,8 @@ function RequestDeliveryDrawer({ open, onClose, activeTks, onSubmit }) {
           note: note.trim(),
         },
         chosen.map((i) => ({
-          tk: i.tk,
-          fee_due: Math.round(shippingFeeOf(i).due * 100) / 100,
+          tk: i._kind === "AIR" ? airDeliveryKey(i.order_id) : i.tk,
+          fee_due: Math.round(feeOf(i).due * 100) / 100,
         })),
       );
       onClose();
@@ -99659,7 +99958,8 @@ function RequestDeliveryDrawer({ open, onClose, activeTks, onSubmit }) {
                 </div>
                 {allItems.length === 0 ? (
                   <p className="text-[15px] font-medium text-slate-600 border-2 border-dashed border-slate-200 rounded-xl py-8 text-center px-4 bg-white">
-                    No packages in Inbound Warehouse for this customer
+                    No packages ready for delivery for this customer (Inbound
+                    Warehouse / AIR Received at Cambodia Warehouse)
                   </p>
                 ) : (
                   <div className="space-y-3">
@@ -99669,12 +99969,19 @@ function RequestDeliveryDrawer({ open, onClose, activeTks, onSubmit }) {
                         "China · Land / Sea — Inbound Warehouse",
                         chinaItems,
                       ],
+                      [
+                        "AIR",
+                        "Indonesia · AIR — Received at Cambodia Warehouse",
+                        airItems,
+                      ],
                     ]
                       .filter(([, , list]) => list.length > 0)
                       .map(([kind, title, list]) => (
                         <div key={kind}>
                           <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-slate-600">
-                            <OriginBadge origin="China" />
+                            <OriginBadge
+                              origin={kind === "AIR" ? "Indonesia" : "China"}
+                            />
                             <span>
                               {title} ({list.length})
                             </span>
@@ -99682,7 +99989,7 @@ function RequestDeliveryDrawer({ open, onClose, activeTks, onSubmit }) {
                           <div className="overflow-hidden border border-slate-200 rounded-xl bg-white divide-y divide-slate-100">
                             {list.map((i) => {
                               const locked = activeTks.has(i._key);
-                              const f = shippingFeeOf(i);
+                              const f = feeOf(i);
                               return (
                                 <label
                                   key={i._key}
@@ -99701,14 +100008,18 @@ function RequestDeliveryDrawer({ open, onClose, activeTks, onSubmit }) {
                                   />
                                   <div className="flex-1 min-w-0">
                                     <div className="text-base font-bold text-slate-900">
-                                      {i.tk}
+                                      {i._kind === "AIR" ? i.order_id : i.tk}
                                     </div>
                                     <div className="text-sm font-medium text-slate-600 truncate">
-                                      {i.weight_kg ?? i.weight ?? "—"} KG ·{" "}
-                                      {i.cbm ?? "—"} CBM
-                                      {i.product_name
-                                        ? ` · ${i.product_name}`
-                                        : ""}
+                                      {i._kind === "AIR"
+                                        ? [
+                                            i.tk ? `TK ${i.tk}` : "",
+                                            i.product_name,
+                                            i.shop_name,
+                                          ]
+                                            .filter(Boolean)
+                                            .join(" · ") || "AIR order"
+                                        : `${i.weight_kg ?? i.weight ?? "—"} KG · ${i.cbm ?? "—"} CBM${i.product_name ? ` · ${i.product_name}` : ""}`}
                                     </div>
                                   </div>
                                   <div className="text-right text-[15px]">
