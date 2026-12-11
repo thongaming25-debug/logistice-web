@@ -9254,8 +9254,12 @@ function PackageTrackingProvider({ children }) {
       return { label, time: null, state: "pending", proceedBy: null };
     });
     setTimelines((prev) => ({ ...prev, [tk]: next }));
-    upsertPackage({ tk, status });
-    logStatus(tk, status, proceedBy, remark);
+    // Return the save so scan pages can await it and show a real error
+    // (a DB/trigger failure used to still show "successful").
+    return upsertPackage({ tk, status }).then((saved) => {
+      logStatus(tk, status, proceedBy, remark);
+      return saved;
+    });
   }
 
   // Moves a TK's Inbound Status (Pending → Received → Measuring → Checked
@@ -14600,7 +14604,8 @@ function ScanConfirmPage({
           await syncTimelineToStatus(
             pkg.tk,
             toStatus,
-            switchAuto ? "System" : user?.name || "Admin",
+            // Always the staff member who scanned (never "System").
+            user?.email || user?.name || "Admin",
           );
           scan.succeed(`${pkg.tk} — ${toStatus}`);
           emitCBToast(
@@ -22693,15 +22698,27 @@ function Topbar({ title, onMenuClick }) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file || !supabase) return;
-    if (!file.type.startsWith("image/")) return alert("Please select an image");
-    if (file.size > 2 * 1024 * 1024) return alert("Image is larger than 2MB");
+    if (
+      !file.type.startsWith("image/") &&
+      !/\.(heic|heif)$/i.test(file.name || "")
+    )
+      return alert("Please select an image");
+    if (file.size > 15 * 1024 * 1024) return alert("Image is larger than 15MB");
 
     setAvatarBusy(true);
     try {
+      let jpg;
+      try {
+        jpg = await toAvatarJpeg(file);
+      } catch {
+        throw new Error(
+          "This image format is not supported. Please choose a JPG or PNG.",
+        );
+      }
       const path = `${user.id}/avatar`;
       const { error: upErr } = await supabase.storage
         .from("avatars")
-        .upload(path, file, { upsert: true, contentType: file.type });
+        .upload(path, jpg, { upsert: true, contentType: "image/jpeg" });
       if (upErr) throw upErr;
 
       const { data } = supabase.storage.from("avatars").getPublicUrl(path);
@@ -41161,34 +41178,23 @@ function CompleteOrderModal({
   return (
     <CnModalShell
       title="Complete Order"
-      subtitle="Do this when the customer has received the goods."
+      maxW="max-w-2xl"
       onClose={onClose}
       onSubmit={submit}
       error={err}
       busy={busy}
-      submitLabel="Complete Order"
-      busyLabel="Completing…"
+      footer={wideCompleteFooter({ busy, onClose })}
     >
       <div>
-        <label className={LABEL_CLS}>{orderLabel}</label>
-        <div className="font-mono font-semibold text-slate-900">{orderNo}</div>
-      </div>
-      <div>
-        <label className={LABEL_CLS}>Completed by</label>
-        <div className="font-semibold text-slate-900">{by || "—"}</div>
-        <p className="mt-1 text-xs text-slate-500">
-          Your name will be recorded as the person who completed it.
-        </p>
-      </div>
-      <div>
-        <label className={LABEL_CLS}>Note (optional)</label>
-        <input
-          autoFocus
-          className={INPUT_CLS}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder="e.g. picked up by the customer"
-        />
+        <label className={WIDE_LABEL_CLS}>
+          {/^tracking number$/i.test(orderLabel)
+            ? "Tracking Numbers"
+            : orderLabel}
+        </label>
+        <div className="w-full h-12 border border-slate-300 rounded-lg px-3.5 text-base flex items-center justify-between gap-2 bg-slate-50 text-slate-700">
+          <span>{orderNo || "—"}</span>
+          <Icons.Lock size={15} className="shrink-0 text-slate-400" />
+        </div>
       </div>
     </CnModalShell>
   );
@@ -41825,6 +41831,39 @@ async function saveCustomerRoles(roles, removedNames = []) {
 // wallet payment RPC (assert_pin_verified) accepts it. Tables: sql/part23.
 // Per device: this browser remembers its own credential id in localStorage.
 // ---------------------------------------------------------------------------
+// Avatars: always store a small JPEG so every browser can show it
+// (iPhone uploads HEIC, which only Safari can display).
+async function toAvatarJpeg(file, max = 512) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error("decode"));
+      i.src = url;
+    });
+    const w0 = img.naturalWidth || img.width;
+    const h0 = img.naturalHeight || img.height;
+    if (!w0 || !h0) throw new Error("decode");
+    const k = Math.min(1, max / Math.max(w0, h0));
+    const w = Math.max(1, Math.round(w0 * k));
+    const h = Math.max(1, Math.round(h0 * k));
+    const cv = document.createElement("canvas");
+    cv.width = w;
+    cv.height = h;
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const blob = await new Promise((res) =>
+      cv.toBlob((b) => res(b), "image/jpeg", 0.86),
+    );
+    if (!blob) throw new Error("decode");
+    return blob;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 const BIO_LS_KEY = "cb_bio_cred_v1";
 const bioB64uEnc = (buf) => {
   const b = new Uint8Array(buf);
@@ -43795,14 +43834,26 @@ const CustomerApp = (() => {
           "The service is not connected yet.",
           "សេវាមិនទាន់តភ្ជាប់នៅឡើយទេ។",
         );
-      if (!file?.type?.startsWith("image/"))
+      if (
+        !file?.type?.startsWith("image/") &&
+        !/\.(heic|heif)$/i.test(file?.name || "")
+      )
         return tr("Please choose an image", "សូមជ្រើសរើសរូបភាព");
-      if (file.size > 2 * 1024 * 1024)
-        return tr("Image is larger than 2MB", "រូបភាពធំជាង 2MB");
+      if (file.size > 15 * 1024 * 1024)
+        return tr("Image is larger than 15MB", "រូបភាពធំជាង 15MB");
+      let jpg;
+      try {
+        jpg = await toAvatarJpeg(file);
+      } catch {
+        return tr(
+          "This image format is not supported. Please choose a JPG or PNG.",
+          "ទម្រង់រូបភាពនេះមិនគាំទ្រទេ។ សូមជ្រើសរូប JPG ឬ PNG។",
+        );
+      }
       const path = `${me.auth_user_id}/avatar`;
       const { error: upErr } = await supabase.storage
         .from("avatars")
-        .upload(path, file, { upsert: true, contentType: file.type });
+        .upload(path, jpg, { upsert: true, contentType: "image/jpeg" });
       if (upErr) return upErr.message;
       const { data } = supabase.storage.from("avatars").getPublicUrl(path);
       const url = `${data.publicUrl}?t=${Date.now()}`;
@@ -62677,68 +62728,71 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
       title={
         next === "Complete Order" ? "Complete Order" : `Update (${next || "—"})`
       }
-      subtitle={row.order_id}
+      maxW="max-w-2xl"
       onClose={onClose}
       onSubmit={submit}
       error={error}
       busy={busy}
-      submitLabel={
-        next === "Complete Order" ? "Complete Order" : `Set ${next || "Status"}`
-      }
-      busyLabel="Updating…"
-      submitCls={next === "Complete Order" ? "bg-emerald-600" : "bg-blue-600"}
-    >
-      <div className="space-y-2 rounded-xl bg-slate-50 px-3.5 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs text-slate-500">Current</span>
-          <AirStatusBadge status={row.status} />
-        </div>
-        <div className="flex justify-end pr-2">
-          <Icons.ArrowDown size={16} className="text-slate-400" />
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs text-slate-500">Next</span>
-          <AirStatusBadge status={next} />
-        </div>
-      </div>
-      <div>
-        <label className={LABEL_CLS}>
-          {needsTk ? "Shop Tracking Number *" : "Tracking Number"}
-        </label>
-        {needsTk ? (
-          <input
-            autoFocus
-            className={INPUT_CLS}
-            value={tk}
-            onChange={(e) => setTk(e.target.value)}
-            placeholder="Tracking number from shop"
-          />
+      submitLabel="Update"
+      busyLabel="Saving…"
+      footer={
+        next === "Complete Order" ? (
+          wideCompleteFooter({ busy, onClose, disabled: !next })
         ) : (
           <>
-            <div
-              className={`${INPUT_CLS} flex items-center justify-between gap-2 bg-slate-50 text-slate-700`}
-              aria-readonly="true"
+            <button
+              type="submit"
+              disabled={busy || !next}
+              className="cbx-btn cbx-btn-primary"
             >
-              <span className="font-mono">{row.tk || "—"}</span>
-              <Icons.Lock size={14} className="shrink-0 text-slate-400" />
+              {busy ? (
+                <Icons.Loader2 size={15} className="animate-spin" />
+              ) : (
+                <Icons.Save size={15} />
+              )}
+              {busy ? "Saving…" : "Update"}
+            </button>
+            <button
+              type="button"
+              className="cbx-btn"
+              onClick={onClose}
+              disabled={busy}
+            >
+              <Icons.X size={15} /> Cancel
+            </button>
+          </>
+        )
+      }
+    >
+      <div>
+        {needsTk ? (
+          <>
+            <label className="block text-base text-slate-900 mb-2">
+              Tracking Numbers<span className="text-red-500">*</span>
+            </label>
+            <input
+              autoFocus
+              className="w-full h-12 bg-white border border-slate-300 rounded-lg px-3.5 text-base outline-none transition-colors focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              value={tk}
+              onChange={(e) => setTk(e.target.value)}
+            />
+          </>
+        ) : (
+          <>
+            <label className="block text-base text-slate-900 mb-2">
+              Tracking Numbers
+            </label>
+            <div
+              className="w-full h-12 border border-slate-300 rounded-lg px-3.5 text-base flex items-center justify-between gap-2 bg-slate-50 text-slate-700"
+              aria-readonly="true"
+              title="Wrong number? Use Actions → Change Tracking Number."
+            >
+              <span>{row.tk || "—"}</span>
+              <Icons.Lock size={15} className="shrink-0 text-slate-400" />
             </div>
-            <p className="mt-1 text-xs text-slate-500">
-              Wrong number? Use Actions → Change Tracking Number.
-            </p>
           </>
         )}
       </div>
-      {!needsTk && (
-        <div>
-          <label className={LABEL_CLS}>Remark</label>
-          <textarea
-            className={`${INPUT_CLS} min-h-20 py-2`}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Optional note"
-          />
-        </div>
-      )}
     </CnModalShell>
   );
 }
@@ -63009,33 +63063,36 @@ function AirRefundModal({ open, row, onClose, onSaved, cancel = false }) {
   }
   return (
     <CnModalShell
-      title={cancel ? "Cancel AIR Order" : "Refund Order"}
+      title={cancel ? "Cancel AIR Order" : "Refund AIR Order"}
       titleCls="text-red-700"
-      subtitle={
-        cancel
-          ? `${row.order_id} · not paid yet, so nothing is refunded.`
-          : `${row.order_id} · only while Order Processing${Number(row.amount_paid_usd) > 0 ? ` · ${money(row.amount_paid_usd)} goes back to the customer wallet` : ""}`
-      }
+      maxW="max-w-2xl"
       onClose={onClose}
       onSubmit={submit}
       error={error}
       busy={busy}
-      submitLabel={cancel ? "Confirm Cancel" : "Confirm Refund"}
-      busyLabel={cancel ? "Cancelling…" : "Refunding…"}
       submitCls="bg-red-600"
+      footer={wideDangerFooter({
+        busy,
+        onClose,
+        label: cancel ? "Cancel Order" : "Refund Order",
+        busyLabel: cancel ? "Cancelling…" : "Refunding…",
+        icon: cancel ? Icons.XCircle : Icons.RotateCcw,
+      })}
     >
+      {!cancel && Number(row.amount_paid_usd) > 0 && (
+        <p className="text-sm text-slate-600">
+          {money(row.amount_paid_usd)} goes back to the customer wallet.
+        </p>
+      )}
       <div>
-        <label className={LABEL_CLS}>Reason *</label>
-        <textarea
+        <label className={WIDE_LABEL_CLS}>
+          Reason<span className="text-red-500">*</span>
+        </label>
+        <input
           autoFocus
-          className={`${INPUT_CLS} min-h-28 py-2`}
+          className={WIDE_FIELD_CLS}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          placeholder={
-            cancel
-              ? "Why is this order cancelled?"
-              : "Why is the shop order being refunded?"
-          }
         />
       </div>
     </CnModalShell>
@@ -64183,7 +64240,7 @@ function AirShipmentDetailPage() {
               <button
                 type="button"
                 onClick={() => setUpdateOpen(true)}
-                className={`h-10 px-3.5 rounded-xl text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all duration-200 active:scale-[.98] ${next === "Complete Order" ? "bg-emerald-600 hover:bg-emerald-700" : "bg-blue-600 hover:bg-blue-500"}`}
+                className={`h-10 px-3.5 rounded-xl text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all duration-200 active:scale-[.98] bg-blue-600 hover:bg-blue-500`}
               >
                 {next === "Complete Order" ? (
                   <CircleCheck size={16} />
@@ -64274,7 +64331,7 @@ function AirShipmentDetailPage() {
                       </button>
                     )}
                     {(((canRefund || canEdit) &&
-                      status === "Order Processing") ||
+                      ["Order Processing", "In Transit"].includes(status)) ||
                       canDelete) && (
                       <div className="border-t border-slate-100" />
                     )}
@@ -64292,8 +64349,9 @@ function AirShipmentDetailPage() {
                         </button>
                       )}
                     {canRefund &&
-                      status === "Order Processing" &&
-                      Number(row.amount_paid_usd) > 0 && (
+                      ((status === "Order Processing" &&
+                        Number(row.amount_paid_usd) > 0) ||
+                        status === "In Transit") && (
                         <button
                           type="button"
                           role="menuitem"
@@ -65305,6 +65363,66 @@ function CnPaymentBadge({ status }) {
 }
 
 // Shared modal frame so the four modals stay identical in look & behaviour.
+// Shared look of the big action modals (Update In Transit, Cancel, Refund):
+// wide, no subtitle, one-line fields (Enter submits), red action + Close.
+const WIDE_FIELD_CLS =
+  "w-full h-12 bg-white border border-slate-300 rounded-lg px-3.5 text-base outline-none transition-colors focus:border-blue-500 focus:ring-2 focus:ring-blue-100";
+const WIDE_LABEL_CLS = "block text-base text-slate-900 mb-2";
+function wideDangerFooter({ busy, label, busyLabel, onClose, icon }) {
+  const I = icon || Icons.XCircle;
+  return (
+    <>
+      <button
+        type="submit"
+        disabled={busy}
+        className="cbx-btn cbx-btn-primary !bg-red-600 !border-red-600"
+      >
+        {busy ? (
+          <Icons.Loader2 size={15} className="animate-spin" />
+        ) : (
+          <I size={15} />
+        )}
+        {busy ? busyLabel : label}
+      </button>
+      <button
+        type="button"
+        className="cbx-btn"
+        onClick={onClose}
+        disabled={busy}
+      >
+        <Icons.X size={15} /> Close
+      </button>
+    </>
+  );
+}
+
+function wideCompleteFooter({ busy, onClose, disabled = false }) {
+  return (
+    <>
+      <button
+        type="submit"
+        disabled={busy || disabled}
+        className="cbx-btn cbx-btn-primary"
+      >
+        {busy ? (
+          <Icons.Loader2 size={15} className="animate-spin" />
+        ) : (
+          <Icons.CheckCircle2 size={16} />
+        )}
+        {busy ? "Completing…" : "Complete Order"}
+      </button>
+      <button
+        type="button"
+        className="cbx-btn"
+        onClick={onClose}
+        disabled={busy}
+      >
+        <Icons.X size={15} /> Cancel
+      </button>
+    </>
+  );
+}
+
 function CnModalShell({
   title,
   subtitle,
@@ -67918,7 +68036,7 @@ function CnStatusUpdateModal({ open, row, parcels = [], onClose, onSaved }) {
           ? undefined
           : `${row.order_id} · ${cnStageLabel(row.status)} → ${next ? cnStageLabel(next) : "—"}`
       }
-      maxW={isTransitStep ? "max-w-2xl" : "max-w-md"}
+      maxW={isTransitStep || isCompleteStep ? "max-w-2xl" : "max-w-md"}
       onClose={onClose}
       onSubmit={submit}
       error={error}
@@ -67928,24 +68046,7 @@ function CnStatusUpdateModal({ open, row, parcels = [], onClose, onSaved }) {
       submitDisabled={!next || (!!blocker && !trackingOnlyBlocker)}
       footer={
         isCompleteStep ? (
-          <>
-            <button
-              type="button"
-              className="cbx-btn"
-              onClick={onClose}
-              disabled={busy}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={busy || !next || !!blocker}
-              className="cbx-btn cbx-btn-primary"
-            >
-              {busy && <Icons.Loader2 size={15} className="animate-spin" />}
-              {busy ? "Processing..." : "Complete Order"}
-            </button>
-          </>
+          wideCompleteFooter({ busy, onClose, disabled: !next || !!blocker })
         ) : (
           <>
             <button
@@ -67973,9 +68074,13 @@ function CnStatusUpdateModal({ open, row, parcels = [], onClose, onSaved }) {
       }
     >
       {isCompleteStep && (
-        <p className="cbx-modal-text">
-          {`Mark ${row.order_id} as completed? Do this when the customer has received the goods. Your name will be recorded as the person who completed it.`}
-        </p>
+        <div>
+          <label className={WIDE_LABEL_CLS}>Order ID</label>
+          <div className="w-full h-12 border border-slate-300 rounded-lg px-3.5 text-base flex items-center justify-between gap-2 bg-slate-50 text-slate-700">
+            <span>{row.order_id}</span>
+            <Icons.Lock size={15} className="shrink-0 text-slate-400" />
+          </div>
+        </div>
       )}
       {blocker && !error && !trackingOnlyBlocker && (
         <div className="rounded-xl bg-amber-50 text-amber-800 px-3 py-2 text-sm">
@@ -68881,21 +68986,30 @@ function CnCancelModal({ open, row, onClose, onSaved }) {
     <CnModalShell
       title="Cancel Parse Link Order"
       titleCls="text-red-700"
-      subtitle={`${row.order_id} · not paid yet, so nothing is refunded.`}
+      maxW="max-w-2xl"
       onClose={onClose}
       onSubmit={submit}
       error={error}
       busy={busy}
-      submitLabel="Confirm Cancel"
-      busyLabel="Cancelling…"
       submitCls="bg-red-600"
+      footer={wideDangerFooter({
+        busy,
+        onClose,
+        label: "Cancel Order",
+        busyLabel: "Cancelling…",
+      })}
     >
-      <textarea
-        className={`${INPUT_CLS} min-h-24 py-2`}
-        value={reason}
-        onChange={(e) => setReason(e.target.value)}
-        placeholder="Why is this order cancelled?"
-      />
+      <div>
+        <label className={WIDE_LABEL_CLS}>
+          Reason<span className="text-red-500">*</span>
+        </label>
+        <input
+          autoFocus
+          className={WIDE_FIELD_CLS}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </div>
     </CnModalShell>
   );
 }
@@ -68960,14 +69074,19 @@ function CnRefundModal({ open, row, onClose, onSaved }) {
     <CnModalShell
       title="Refund Parse Link Order"
       titleCls="text-red-700"
-      subtitle="Only available before the goods leave China."
+      maxW="max-w-2xl"
       onClose={onClose}
       onSubmit={submit}
       error={error}
       busy={busy}
-      submitLabel="Confirm Refund"
-      busyLabel="Refunding…"
       submitCls="bg-red-600"
+      footer={wideDangerFooter({
+        busy,
+        onClose,
+        label: "Refund Order",
+        busyLabel: "Refunding…",
+        icon: Icons.RotateCcw,
+      })}
     >
       {bought && (
         <div className="rounded-xl bg-amber-50 text-amber-800 px-3 py-2 text-sm">
@@ -68976,26 +69095,31 @@ function CnRefundModal({ open, row, onClose, onSaved }) {
         </div>
       )}
       <div>
-        <label className={LABEL_CLS}>Refund to customer (USD)</label>
+        <label className={WIDE_LABEL_CLS}>Refund to customer (USD)</label>
         <input
           type="number"
           min="0"
           step="0.01"
-          className={INPUT_CLS}
+          className={WIDE_FIELD_CLS}
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
         />
-        <p className="text-[11px] text-slate-400 mt-1">
-          Customer paid {money(paid)}. The refund goes back to their wallet.
-          Enter less to keep a cancellation fee.
+        <p className="text-xs text-slate-500 mt-1.5">
+          Customer paid {money(paid)}. It goes back to their wallet. Enter less
+          to keep a cancellation fee.
         </p>
       </div>
-      <textarea
-        className={`${INPUT_CLS} min-h-24 py-2`}
-        value={reason}
-        onChange={(e) => setReason(e.target.value)}
-        placeholder="Why is this order cancelled / refunded?"
-      />
+      <div>
+        <label className={WIDE_LABEL_CLS}>
+          Reason<span className="text-red-500">*</span>
+        </label>
+        <input
+          autoFocus
+          className={WIDE_FIELD_CLS}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </div>
     </CnModalShell>
   );
 }
@@ -69222,10 +69346,14 @@ function CnStatusTimeline({
     const entry = historyEntryOf(s);
     const scanned = tkScanners?.[s];
     // Automatic rows are written as "System — TK ...": show who scanned.
-    if (scanned && (!entry?.created_by || /^system/i.test(entry.created_by)))
+    // Older rows say "TK scan" (Thon trigger): treat them the same way.
+    if (
+      scanned &&
+      (!entry?.created_by || /^(system|tk scan)/i.test(entry.created_by))
+    )
       return scanned.by;
     // Scanner lookup still running: don't flash "System" for automatic rows.
-    if (scannersLoading && /^system/i.test(entry?.created_by || ""))
+    if (scannersLoading && /^(system|tk scan)/i.test(entry?.created_by || ""))
       return null;
     if (entry?.created_by) return entry.created_by;
     if (s === normalizedStatus || s === timelineCurrent) {
