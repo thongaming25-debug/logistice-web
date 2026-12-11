@@ -38548,11 +38548,6 @@ function PackageDetail() {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <DetailTypeBadge type={pkgType(data)} />
-                <StatusBadge
-                  label={tkUnifiedLabel(
-                    pkgDisplayStatus({ ...data, status: currentStage }),
-                  )}
-                />
                 <DetailIdChip
                   label="Order ID"
                   value={data.order_no || data.order}
@@ -41823,6 +41818,178 @@ async function saveCustomerRoles(roles, removedNames = []) {
   return { error, local: false };
 }
 
+// ---------------------------------------------------------------------------
+// Biometric (Face ID / fingerprint) payment approval — WebAuthn passkeys.
+// Edge Function customer-biometric verifies the device signature server-side
+// and opens the same 2-minute PIN window as customer_pin_verify, so every
+// wallet payment RPC (assert_pin_verified) accepts it. Tables: sql/part23.
+// Per device: this browser remembers its own credential id in localStorage.
+// ---------------------------------------------------------------------------
+const BIO_LS_KEY = "cb_bio_cred_v1";
+const bioB64uEnc = (buf) => {
+  const b = new Uint8Array(buf);
+  let s = "";
+  for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+const bioB64uDec = (str) => {
+  const s = String(str || "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
+  const bin = atob(s + "===".slice((s.length + 3) % 4));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+};
+function bioSupported() {
+  return (
+    typeof window !== "undefined" &&
+    !!window.PublicKeyCredential &&
+    !!navigator.credentials &&
+    window.isSecureContext !== false
+  );
+}
+async function bioPlatformAvailable() {
+  try {
+    return (
+      bioSupported() &&
+      (await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())
+    );
+  } catch (_e) {
+    return false;
+  }
+}
+function bioLocalGet(uid) {
+  try {
+    return (
+      (JSON.parse(localStorage.getItem(BIO_LS_KEY) || "{}") || {})[uid] || ""
+    );
+  } catch (_e) {
+    return "";
+  }
+}
+function bioLocalSet(uid, credId) {
+  try {
+    const m = JSON.parse(localStorage.getItem(BIO_LS_KEY) || "{}") || {};
+    if (credId) m[uid] = credId;
+    else delete m[uid];
+    localStorage.setItem(BIO_LS_KEY, JSON.stringify(m));
+  } catch (_e) {
+    /* storage blocked */
+  }
+}
+function bioDeviceLabel() {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  if (/iphone/i.test(ua)) return "iPhone";
+  if (
+    /ipad/i.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  )
+    return "iPad";
+  if (/android/i.test(ua)) return "Android";
+  if (/mac/i.test(ua)) return "Mac";
+  if (/windows/i.test(ua)) return "Windows";
+  return "Device";
+}
+async function bioCall(action, payload = {}) {
+  const { data, error } = await supabase.functions.invoke(
+    "customer-biometric",
+    {
+      body: { action, origin: window.location.origin, ...payload },
+    },
+  );
+  if (error) {
+    let msg = error.message;
+    try {
+      const j = await error.context?.json?.();
+      if (j?.error) msg = j.error;
+    } catch (_e) {
+      /* keep message */
+    }
+    throw new Error(msg);
+  }
+  return data;
+}
+// Options come from the server first, so the device prompt itself can start
+// straight from a tap (iOS needs the tap for Face ID).
+async function bioRegisterOptions(pin) {
+  return bioCall("register-options", { pin });
+}
+async function bioCreate(uid, o) {
+  const cred = await navigator.credentials.create({
+    publicKey: {
+      ...o,
+      challenge: bioB64uDec(o.challenge),
+      user: { ...o.user, id: bioB64uDec(o.user.id) },
+      excludeCredentials: (o.excludeCredentials || []).map((c) => ({
+        ...c,
+        id: bioB64uDec(c.id),
+      })),
+    },
+  });
+  const r = cred.response;
+  const v = await bioCall("register-verify", {
+    device_label: bioDeviceLabel(),
+    response: {
+      id: cred.id,
+      rawId: bioB64uEnc(cred.rawId),
+      type: cred.type,
+      response: {
+        clientDataJSON: bioB64uEnc(r.clientDataJSON),
+        attestationObject: bioB64uEnc(r.attestationObject),
+        transports: r.getTransports ? r.getTransports() : [],
+      },
+      clientExtensionResults: cred.getClientExtensionResults
+        ? cred.getClientExtensionResults()
+        : {},
+      authenticatorAttachment: cred.authenticatorAttachment || undefined,
+    },
+  });
+  if (!v?.ok) throw new Error(v?.error || "Biometric setup failed");
+  bioLocalSet(uid, v.credential_id);
+  return v.credential_id;
+}
+async function bioAuthOptions(uid) {
+  const credId = bioLocalGet(uid);
+  if (!credId) return null;
+  const r = await bioCall("auth-options", { credential_id: credId });
+  if (!r?.ok) {
+    if (r?.error === "not_enrolled") bioLocalSet(uid, null);
+    return null;
+  }
+  return r.options;
+}
+async function bioAssert(o) {
+  const a = await navigator.credentials.get({
+    publicKey: {
+      ...o,
+      challenge: bioB64uDec(o.challenge),
+      allowCredentials: (o.allowCredentials || []).map((c) => ({
+        ...c,
+        id: bioB64uDec(c.id),
+      })),
+    },
+  });
+  const r = a.response;
+  return bioCall("auth-verify", {
+    response: {
+      id: a.id,
+      rawId: bioB64uEnc(a.rawId),
+      type: a.type,
+      response: {
+        clientDataJSON: bioB64uEnc(r.clientDataJSON),
+        authenticatorData: bioB64uEnc(r.authenticatorData),
+        signature: bioB64uEnc(r.signature),
+        userHandle: r.userHandle ? bioB64uEnc(r.userHandle) : undefined,
+      },
+      clientExtensionResults: a.getClientExtensionResults
+        ? a.getClientExtensionResults()
+        : {},
+      authenticatorAttachment: a.authenticatorAttachment || undefined,
+    },
+  });
+}
+
 const CustomerApp = (() => {
   const {
     Home,
@@ -42567,6 +42734,7 @@ const CustomerApp = (() => {
     "Complete Order": "ការបញ្ជាទិញបានបញ្ចប់",
     "Refund Order": "សងប្រាក់វិញ",
     "Waiting Order Payment": "រង់ចាំការបង់ប្រាក់",
+    Cancelled: "បានបោះបង់",
   };
   const airTx = (lang, st) => {
     const c = canonicalAirStatus(st);
@@ -45520,7 +45688,7 @@ const CustomerApp = (() => {
     // China warehouse, change password / PIN) are detail pages too: no dock.
     const hideNav =
       /\/(shipments|cn-orders|air-shipments)\/[^/]+\/?$/.test(pathname) ||
-      /\/(wallet(\/[^/]+)?|points|addresses|notifications(\/[^/]+){0,2}|warehouse|change-password|change-pin|search-tracking|profile\/(settings|help))\/?$/.test(
+      /\/(wallet(\/[^/]+)?|points|addresses|notifications(\/[^/]+){0,2}|warehouse|change-password|change-pin|biometric|search-tracking|profile\/(settings|help))\/?$/.test(
         pathname,
       );
     // Use the actual dock height: language, enabled tabs and screen size can
@@ -46757,7 +46925,13 @@ const CustomerApp = (() => {
     const inTab = (r, st) => {
       const shown = airDisplayStatus(r);
       if (!st)
-        return shown !== "Complete Order" && shown !== AIR_ORDER_TERMINAL;
+        return (
+          shown !== "Complete Order" &&
+          shown !== AIR_ORDER_TERMINAL &&
+          shown !== AIR_CANCELLED
+        );
+      if (st === AIR_ORDER_TERMINAL)
+        return shown === st || shown === AIR_CANCELLED;
       return shown === st;
     };
     const cur = tabs.find((x) => x[0] === t) || tabs[0];
@@ -46948,7 +47122,16 @@ const CustomerApp = (() => {
 
   // Full-screen keypad. onSubmit(pin) returns an error string (shake + clear)
   // or null (success / go to next step).
-  function PinPad({ title, hint, amount, onSubmit, onCancel, cancelLabel }) {
+  function PinPad({
+    title,
+    hint,
+    amount,
+    onSubmit,
+    onCancel,
+    cancelLabel,
+    onBio = null,
+    bioBusy = false,
+  }) {
     const [val, setVal] = useState("");
     const [err, setErr] = useState("");
     const [busy, setBusy] = useState(false);
@@ -47037,7 +47220,19 @@ const CustomerApp = (() => {
                 {k}
               </button>
             ))}
-            <span />
+            {onBio ? (
+              <button
+                type="button"
+                aria-label="Face ID / Fingerprint"
+                disabled={busy || bioBusy}
+                onClick={onBio}
+                className="grid h-[76px] w-[76px] place-items-center text-white/90 active:opacity-60 disabled:opacity-40"
+              >
+                <Icons.ScanFace size={34} />
+              </button>
+            ) : (
+              <span />
+            )}
             <button
               type="button"
               data-haptic
@@ -47063,6 +47258,289 @@ const CustomerApp = (() => {
     );
   }
 
+  // Payment approval: Face ID / fingerprint first (when turned on for this
+  // device), PIN pad as the fallback; the scan button on the pad retries.
+  function PayPinPrompt() {
+    const { me, pinReq, setPinReq, setPinStatus, tr } = useApp();
+    const uid = me?.id || "";
+    const bioOn = !!uid && bioSupported() && !!bioLocalGet(uid);
+    const [bioBusy, setBioBusy] = useState(false);
+    const [bioHint, setBioHint] = useState("");
+    const optsRef = useRef(null);
+    const doneRef = useRef(false);
+    const finish = (ok) => {
+      if (doneRef.current) return;
+      doneRef.current = true;
+      pinReq.resolve(ok);
+      setPinReq(null);
+    };
+    const failText = tr(
+      "Face ID / fingerprint did not work. Enter your PIN, or tap the scan button to try again.",
+      "Face ID / ស្នាមម្រាមដៃ មិនដំណើរការទេ។ សូមបញ្ចូល PIN ឬចុចប៊ូតុងស្កេនដើម្បីសាកម្តងទៀត។",
+    );
+    const prefetch = async () => {
+      try {
+        optsRef.current = await bioAuthOptions(uid);
+      } catch (_e) {
+        optsRef.current = null;
+      }
+      return optsRef.current;
+    };
+    // Called from a tap (scan button) or once on open. Uses pre-fetched
+    // options so the device prompt starts right away.
+    const runBio = async () => {
+      if (bioBusy || doneRef.current) return;
+      setBioBusy(true);
+      setBioHint("");
+      try {
+        const o = optsRef.current || (await prefetch());
+        optsRef.current = null;
+        if (!o) {
+          setBioHint(failText);
+          return;
+        }
+        const r = await bioAssert(o);
+        if (r?.ok) return finish(true);
+        if (r?.error === "pin_locked")
+          setBioHint(pinErrText({ error: "pin_locked" }, tr));
+        else if (r?.error === "pin_not_set") {
+          setPinStatus({ has_pin: false, locked_seconds: 0 });
+          return finish(false);
+        } else setBioHint(failText);
+      } catch (_e) {
+        setBioHint(failText);
+      } finally {
+        setBioBusy(false);
+        if (!doneRef.current) prefetch(); // fresh challenge for the next tap
+      }
+    };
+    useEffect(() => {
+      if (bioOn) runBio();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+    return (
+      <PinPad
+        key="verify"
+        amount={pinReq.amount}
+        title={tr("Enter PIN to make payment", "បញ្ចូល PIN ដើម្បីបង់ប្រាក់")}
+        hint={bioHint || null}
+        cancelLabel={tr("Cancel", "បោះបង់")}
+        onBio={bioOn ? runBio : null}
+        bioBusy={bioBusy}
+        onCancel={() => finish(false)}
+        onSubmit={async (pin) => {
+          const { data, error } = await supabase.rpc("customer_pin_verify", {
+            p_pin: pin,
+          });
+          if (error) return pinErrText(null, tr);
+          if (data?.ok) {
+            finish(true);
+            return null;
+          }
+          if (data?.error === "pin_not_set") {
+            setPinStatus({ has_pin: false, locked_seconds: 0 });
+            finish(false);
+            return null;
+          }
+          return pinErrText(data, tr);
+        }}
+      />
+    );
+  }
+
+  // Settings → Face ID / Fingerprint (this device). Turning it on asks for the
+  // current PIN first, then the device's own Face ID / fingerprint prompt.
+  function BiometricSettings() {
+    const { me, tr, say } = useApp();
+    const uid = me?.id || "";
+    const [avail, setAvail] = useState(null); // null = checking
+    const [on, setOn] = useState(() => !!bioLocalGet(uid));
+    const [step, setStep] = useState("idle"); // idle | pin | ready | busy
+    const [regOpts, setRegOpts] = useState(null);
+    const [err, setErr] = useState("");
+    useEffect(() => {
+      bioPlatformAvailable().then(setAvail);
+      // Server is the truth: a removed credential turns the switch off here.
+      const local = bioLocalGet(uid);
+      if (local && supabase)
+        bioCall("status")
+          .then((r) => {
+            const ids = (r?.credentials || []).map((c) => c.credential_id);
+            if (!ids.includes(local)) {
+              bioLocalSet(uid, null);
+              setOn(false);
+            }
+          })
+          .catch(() => {});
+    }, [uid]);
+    const turnOff = async () => {
+      const id = bioLocalGet(uid);
+      setStep("busy");
+      try {
+        if (id) await bioCall("remove", { credential_id: id });
+      } catch (_e) {
+        /* still forget it on this device */
+      }
+      bioLocalSet(uid, null);
+      setOn(false);
+      setStep("idle");
+      say(tr("Biometric turned off", "បានបិទ Biometric"));
+    };
+    const enroll = async () => {
+      if (!regOpts) return;
+      setStep("busy");
+      setErr("");
+      try {
+        await bioCreate(uid, regOpts);
+        setOn(true);
+        setStep("idle");
+        setRegOpts(null);
+        say(
+          tr(
+            "Face ID / fingerprint is on for payments",
+            "បានបើក Face ID / ស្នាមម្រាមដៃ សម្រាប់បង់ប្រាក់",
+          ),
+        );
+      } catch (e) {
+        setStep("idle");
+        setRegOpts(null);
+        setErr(
+          e?.name === "NotAllowedError"
+            ? tr(
+                "Cancelled. Biometric was not turned on.",
+                "បានបោះបង់។ មិនទាន់បើក Biometric ទេ។",
+              )
+            : e?.name === "InvalidStateError"
+              ? tr(
+                  "This device is already registered. Turn it off and on again.",
+                  "ឧបករណ៍នេះបានចុះឈ្មោះរួចហើយ។ សូមបិទ រួចបើកម្តងទៀត។",
+                )
+              : e?.message ||
+                tr(
+                  "Unable to turn on biometric.",
+                  "មិនអាចបើក Biometric បានទេ។",
+                ),
+        );
+      }
+    };
+    if (step === "pin")
+      return (
+        <PinPad
+          key="bio-pin"
+          title={tr("Enter your current PIN.", "បញ្ចូល PIN បច្ចុប្បន្ន។")}
+          hint={tr(
+            "Needed to turn on Face ID / fingerprint.",
+            "ត្រូវការដើម្បីបើក Face ID / ស្នាមម្រាមដៃ។",
+          )}
+          cancelLabel={tr("Cancel", "បោះបង់")}
+          onCancel={() => setStep("idle")}
+          onSubmit={async (pin) => {
+            try {
+              const r = await bioRegisterOptions(pin);
+              if (!r?.ok) return pinErrText(r?.pin, tr);
+              setRegOpts(r.options);
+              setStep("ready");
+              return null;
+            } catch (e) {
+              return e?.message || pinErrText(null, tr);
+            }
+          }}
+        />
+      );
+    const blocked = avail === false;
+    return (
+      <>
+        <Top
+          title={tr("Face ID / Fingerprint", "Face ID / ស្នាមម្រាមដៃ")}
+          back
+        />
+        <div className="px-4 pt-5 space-y-4">
+          <div className="rounded-3xl p-5 bg-gradient-to-br from-[#FFE45C] via-[#FFD43B] to-[#F7C500] text-slate-900 flex items-center gap-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-lg font-extrabold">
+                {tr("Enable Biometric", "បើក Biometric")}
+              </p>
+              <p className="mt-1 text-[13px] font-medium text-slate-800/80">
+                {tr(
+                  "Approve payments faster with your face or fingerprint. Your PIN still works anytime.",
+                  "អនុម័តការបង់ប្រាក់បានលឿនជាមុន ដោយប្រើមុខ ឬស្នាមម្រាមដៃ។ PIN នៅតែប្រើបានគ្រប់ពេល។",
+                )}
+              </p>
+            </div>
+            <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-slate-900 text-[#FFD43B]">
+              <Icons.ScanFace size={30} />
+            </div>
+          </div>
+          <Card className="p-4">
+            <div className="flex items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="font-bold text-[15px]">
+                  {tr(
+                    "Face ID / Fingerprint · Payments",
+                    "Face ID / ស្នាមម្រាមដៃ · ការបង់ប្រាក់",
+                  )}
+                </p>
+                <p className="mt-0.5 text-[13px] text-slate-500">
+                  {tr(
+                    "Use it to approve payments on this device.",
+                    "ប្រើវាដើម្បីអនុម័តការបង់ប្រាក់នៅលើឧបករណ៍នេះ។",
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={on}
+                disabled={blocked || step === "busy" || avail === null}
+                onClick={() => {
+                  setErr("");
+                  if (on) turnOff();
+                  else setStep("pin");
+                }}
+                className={`relative h-8 w-14 shrink-0 rounded-full transition disabled:opacity-50 ${on ? "bg-slate-900" : "bg-slate-300"}`}
+              >
+                <span
+                  className={`absolute top-1 h-6 w-6 rounded-full shadow transition-all ${on ? "left-7 bg-[#FFD43B]" : "left-1 bg-white"}`}
+                />
+              </button>
+            </div>
+            {step === "ready" && (
+              <div className="mt-4 rounded-2xl bg-slate-50 p-4 text-center">
+                <p className="text-[13px] text-slate-600">
+                  {tr(
+                    "PIN correct. Tap below and scan your face or finger.",
+                    "PIN ត្រឹមត្រូវ។ ចុចខាងក្រោម រួចស្កេនមុខ ឬម្រាមដៃរបស់អ្នក។",
+                  )}
+                </p>
+                <button
+                  type="button"
+                  onClick={enroll}
+                  className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 py-3.5 font-bold text-[#FFD43B] active:scale-[0.98]"
+                >
+                  <Icons.ScanFace size={20} />
+                  {tr("Scan now", "ស្កេនឥឡូវ")}
+                </button>
+              </div>
+            )}
+            {err && (
+              <p className="mt-3 text-[13px] font-semibold text-red-600">
+                {err}
+              </p>
+            )}
+            {blocked && (
+              <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2.5 text-[12px] text-amber-800">
+                {tr(
+                  "This device or browser does not support Face ID / fingerprint. Use Safari (iPhone) or Chrome (Android), and turn on Face ID / fingerprint in the phone settings.",
+                  "ឧបករណ៍ ឬ browser នេះមិនគាំទ្រ Face ID / ស្នាមម្រាមដៃទេ។ សូមប្រើ Safari (iPhone) ឬ Chrome (Android) ហើយបើក Face ID / ស្នាមម្រាមដៃ ក្នុងការកំណត់ទូរស័ព្ទ។",
+                )}
+              </p>
+            )}
+          </Card>
+        </div>
+      </>
+    );
+  }
+
   // Mounted once inside the provider. Shows (1) the PIN prompt when a payment
   // asks for it, or (2) the mandatory "set your PIN" screen for any customer
   // who has no PIN yet (new sign-ups, and after an admin reset).
@@ -47074,37 +47552,7 @@ const CustomerApp = (() => {
     if (!supabase || !me || !pinStatus || pinStatus.unavailable) return null;
     if (me.must_change_password) return null; // password screen comes first
 
-    if (pinReq)
-      return (
-        <PinPad
-          key="verify"
-          amount={pinReq.amount}
-          title={tr("Enter PIN to make payment", "បញ្ចូល PIN ដើម្បីបង់ប្រាក់")}
-          cancelLabel={tr("Cancel", "បោះបង់")}
-          onCancel={() => {
-            pinReq.resolve(false);
-            setPinReq(null);
-          }}
-          onSubmit={async (pin) => {
-            const { data, error } = await supabase.rpc("customer_pin_verify", {
-              p_pin: pin,
-            });
-            if (error) return pinErrText(null, tr);
-            if (data?.ok) {
-              pinReq.resolve(true);
-              setPinReq(null);
-              return null;
-            }
-            if (data?.error === "pin_not_set") {
-              pinReq.resolve(false);
-              setPinReq(null);
-              setPinStatus({ has_pin: false, locked_seconds: 0 });
-              return null;
-            }
-            return pinErrText(data, tr);
-          }}
-        />
-      );
+    if (pinReq) return <PayPinPrompt />;
 
     if (!pinStatus.has_pin)
       return (
@@ -53397,7 +53845,7 @@ const CustomerApp = (() => {
 
   // ---------- Settings (Language · Appearance · Security · Log Out) ----------
   function CustomerSettings() {
-    const { logout, tr, lang } = useApp();
+    const { logout, tr, lang, me } = useApp();
     const nav = useNavigate();
     const feat = useCustomerFeatures();
     const [langOpen, setLangOpen] = useState(false);
@@ -53444,6 +53892,17 @@ const CustomerApp = (() => {
                   onClick={() => nav(P("/change-password"))}
                 />
               )}
+              <MenuRow
+                icon={Icons.ScanFace}
+                tone="violet"
+                label={tr("Face ID / Fingerprint", "Face ID / ស្នាមម្រាមដៃ")}
+                value={
+                  me?.id && bioLocalGet(me.id)
+                    ? tr("On", "បើក")
+                    : tr("Off", "បិទ")
+                }
+                onClick={() => nav(P("/biometric"))}
+              />
               <MenuRow
                 icon={Icons.ShieldCheck}
                 tone="green"
@@ -55420,6 +55879,7 @@ const CustomerApp = (() => {
             />
             <Route path="change-password" element={<ChangePassword />} />
             <Route path="change-pin" element={<ChangePin />} />
+            <Route path="biometric" element={<BiometricSettings />} />
             <Route path="profile" element={<Profile />} />
             <Route path="profile/settings" element={<CustomerSettings />} />
             <Route
@@ -60246,6 +60706,7 @@ function airStatusTone(status) {
     return CUSTOMER_STAGE_TONE["Arrive Destination"];
   if (status === "Complete Order") return CUSTOMER_STAGE_TONE.Completed;
   if (status === AIR_ORDER_TERMINAL) return "bg-red-600 text-white";
+  if (status === "Cancelled") return "bg-slate-600 text-white";
   return "bg-slate-100 text-slate-600";
 }
 function airStatusCanAdvance(status) {
@@ -60278,7 +60739,18 @@ function airNeedsPayment(r) {
     airOutstanding(r) > 0.005
   );
 }
+// An unpaid order cancelled by staff (cancel_air_order, sql/part22): stored as
+// the terminal "Refund Order" with payment_status "Cancelled" → shown "Cancelled".
+const AIR_CANCELLED = "Cancelled";
+function airIsCancelled(r) {
+  return (
+    !!r &&
+    canonicalAirStatus(r.status) === AIR_ORDER_TERMINAL &&
+    r.payment_status === "Cancelled"
+  );
+}
 function airDisplayStatus(r) {
+  if (airIsCancelled(r)) return AIR_CANCELLED;
   return airNeedsPayment(r)
     ? AIR_WAITING_PAYMENT
     : canonicalAirStatus(r?.status);
@@ -60416,21 +60888,31 @@ function AirStatusTimeline({
       {normalizedStatus === AIR_ORDER_TERMINAL && (
         <div className="flex gap-3.5" role="listitem">
           <div className="w-8 h-8 rounded-full bg-red-500 text-white grid place-items-center shrink-0">
-            <Icons.RotateCcw size={14} />
+            {airIsCancelled(row) ? (
+              <Icons.X size={14} />
+            ) : (
+              <Icons.RotateCcw size={14} />
+            )}
           </div>
           <div className="min-w-0">
             <p className="font-semibold text-sm text-red-700">
-              {lab("Refund Order")}
+              {airIsCancelled(row)
+                ? tr("Cancelled", "បានបោះបង់")
+                : lab("Refund Order")}
             </p>
             <p className="text-xs text-slate-500 mt-0.5">
               {refundEntry?.created_at
                 ? `${fmt(refundEntry.created_at)}${showBy && refundEntry.created_by ? ` · ${refundEntry.created_by}` : ""}`
-                : tr("Refunded", "បានសងប្រាក់វិញ")}
+                : airIsCancelled(row)
+                  ? tr("Cancelled", "បានបោះបង់")
+                  : tr("Refunded", "បានសងប្រាក់វិញ")}
             </p>
             {refundNote && (
               <div className="mt-2 rounded-xl bg-red-50 border border-red-100 px-3 py-2">
                 <p className="text-[10px] font-bold uppercase tracking-wide text-red-400">
-                  {tr("Refund Reason", "មូលហេតុសងប្រាក់")}
+                  {airIsCancelled(row)
+                    ? tr("Cancel Reason", "មូលហេតុបោះបង់")
+                    : tr("Refund Reason", "មូលហេតុសងប្រាក់")}
                 </p>
                 <p className="text-sm text-red-800 mt-0.5 whitespace-pre-wrap break-words">
                   {refundNote}
@@ -62229,15 +62711,17 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
           </>
         )}
       </div>
-      <div>
-        <label className={LABEL_CLS}>Remark</label>
-        <textarea
-          className={`${INPUT_CLS} min-h-20 py-2`}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          placeholder="Optional note"
-        />
-      </div>
+      {!needsTk && (
+        <div>
+          <label className={LABEL_CLS}>Remark</label>
+          <textarea
+            className={`${INPUT_CLS} min-h-20 py-2`}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Optional note"
+          />
+        </div>
+      )}
     </CnModalShell>
   );
 }
@@ -62432,7 +62916,7 @@ function AirRollbackModal({ row, onClose, onSaved }) {
   );
 }
 
-function AirRefundModal({ open, row, onClose, onSaved }) {
+function AirRefundModal({ open, row, onClose, onSaved, cancel = false }) {
   const { user } = useAuth();
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -62447,7 +62931,27 @@ function AirRefundModal({ open, row, onClose, onSaved }) {
   if (!open || !row) return null;
   async function submit(e) {
     e.preventDefault();
-    if (!reason.trim()) return setError("Refund reason is required.");
+    if (!reason.trim())
+      return setError(`${cancel ? "Cancel" : "Refund"} reason is required.`);
+    if (cancel) {
+      setBusy(true);
+      setError("");
+      try {
+        const { data, error } = await supabase.rpc("cancel_air_order", {
+          p_air_id: row.id,
+          p_reason: reason.trim(),
+        });
+        if (error) throw error;
+        onSaved(data);
+        emitCBToast("ok", "AIR Order cancelled", row.order_id);
+        onClose();
+      } catch (err) {
+        setError(err.message || "Unable to cancel AIR Order.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -62488,15 +62992,19 @@ function AirRefundModal({ open, row, onClose, onSaved }) {
   }
   return (
     <CnModalShell
-      title="Refund Order"
+      title={cancel ? "Cancel AIR Order" : "Refund Order"}
       titleCls="text-red-700"
-      subtitle={`${row.order_id} · only while Order Processing${Number(row.amount_paid_usd) > 0 ? ` · ${money(row.amount_paid_usd)} goes back to the customer wallet` : ""}`}
+      subtitle={
+        cancel
+          ? `${row.order_id} · not paid yet, so nothing is refunded.`
+          : `${row.order_id} · only while Order Processing${Number(row.amount_paid_usd) > 0 ? ` · ${money(row.amount_paid_usd)} goes back to the customer wallet` : ""}`
+      }
       onClose={onClose}
       onSubmit={submit}
       error={error}
       busy={busy}
-      submitLabel="Confirm Refund"
-      busyLabel="Refunding…"
+      submitLabel={cancel ? "Confirm Cancel" : "Confirm Refund"}
+      busyLabel={cancel ? "Cancelling…" : "Refunding…"}
       submitCls="bg-red-600"
     >
       <div>
@@ -62506,7 +63014,11 @@ function AirRefundModal({ open, row, onClose, onSaved }) {
           className={`${INPUT_CLS} min-h-28 py-2`}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          placeholder="Why is the shop order being refunded?"
+          placeholder={
+            cancel
+              ? "Why is this order cancelled?"
+              : "Why is the shop order being refunded?"
+          }
         />
       </div>
     </CnModalShell>
@@ -63306,6 +63818,7 @@ function AirShipmentsPage() {
               AIR_WAITING_PAYMENT,
               ...AIR_ORDER_STATUS_FLOW,
               AIR_ORDER_TERMINAL,
+              AIR_CANCELLED,
             ]}
           />
           <CNDateRangeFilter value={dateRange} onChange={setDateRange} />
@@ -63409,6 +63922,7 @@ function AirShipmentDetailPage() {
   const [detailTab, setDetailTab] = useState("details");
   const [updateOpen, setUpdateOpen] = useState(false);
   const [refundOpen, setRefundOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [changeTkOpen, setChangeTkOpen] = useState(false);
@@ -63600,7 +64114,6 @@ function AirShipmentDetailPage() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <DetailTypeBadge type="AIR Indonesia" />
-              <AirStatusBadge status={shownStatus} />
               <DetailIdChip
                 label="Shop order"
                 value={row.shop_order_id}
@@ -63743,20 +64256,36 @@ function AirShipmentDetailPage() {
                         Cambodia Warehouse
                       </button>
                     )}
-                    {((canRefund && status === "Order Processing") ||
+                    {(((canRefund || canEdit) &&
+                      status === "Order Processing") ||
                       canDelete) && (
                       <div className="border-t border-slate-100" />
                     )}
-                    {canRefund && status === "Order Processing" && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={pick(() => setRefundOpen(true))}
-                        className={menuDangerCls}
-                      >
-                        <Icons.RotateCcw size={18} /> Refund Order
-                      </button>
-                    )}
+                    {/* Unpaid (Waiting Order Payment) → Cancel; paid → Refund. */}
+                    {(canRefund || canEdit) &&
+                      status === "Order Processing" &&
+                      !(Number(row.amount_paid_usd) > 0) && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={pick(() => setCancelOpen(true))}
+                          className={menuDangerCls}
+                        >
+                          <Icons.XCircle size={18} /> Cancel Order
+                        </button>
+                      )}
+                    {canRefund &&
+                      status === "Order Processing" &&
+                      Number(row.amount_paid_usd) > 0 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={pick(() => setRefundOpen(true))}
+                          className={menuDangerCls}
+                        >
+                          <Icons.RotateCcw size={18} /> Refund Order
+                        </button>
+                      )}
                     {canDelete && (
                       <button
                         type="button"
@@ -63895,7 +64424,11 @@ function AirShipmentDetailPage() {
                   )}
                   {status === AIR_ORDER_TERMINAL && row.refund_reason && (
                     <div>
-                      <dt>Refund reason</dt>
+                      <dt>
+                        {airIsCancelled(row)
+                          ? "Cancel reason"
+                          : "Refund reason"}
+                      </dt>
                       <dd className="whitespace-pre-wrap text-red-700">
                         {row.refund_reason}
                       </dd>
@@ -64317,6 +64850,18 @@ function AirShipmentDetailPage() {
           }}
         />
       )}
+      {cancelOpen && (
+        <AirRefundModal
+          open
+          cancel
+          row={row}
+          onClose={() => setCancelOpen(false)}
+          onSaved={(r) => {
+            afterChange(r);
+            setCancelOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -64545,7 +65090,7 @@ function cnStatusIndex(status) {
 function cnStatusTone(status) {
   switch (cnNormalizeStatus(status)) {
     case "Order Processing":
-      return "bg-slate-100 text-slate-700 border border-slate-200";
+      return "bg-cyan-50 text-cyan-700 border border-cyan-300";
     case "Waiting Payment":
     case "Waiting Order Payment":
       // Match the customer-facing Pending Shipping Payment badge.
@@ -72886,15 +73431,6 @@ function CnOrderDetailPage() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <DetailTypeBadge type={PKG_TYPE.PARSE_LINK} />
-              {isPlaceholder ? (
-                <span className="inline-block h-6 w-28 animate-pulse rounded-full bg-slate-200" />
-              ) : (
-                <CnStatusBadge
-                  status={cnStaffTableStatus(row)}
-                  partial={partial}
-                  cancelled={cnIsCancelledUnpaid(row)}
-                />
-              )}
               <DetailIdChip
                 label="Supplier order"
                 value={row.supplier_order_no}
@@ -107451,6 +107987,9 @@ html,body{overscroll-behavior:none;}
 .cb-topbar{background:rgba(255,255,255,.92);backdrop-filter:blur(14px);border-bottom:1px solid rgba(229,234,242,.9);}
 .cb-input{border:1px solid var(--cb-border);background:#fbfcfe;border-radius:12px;transition:.2s ease;}
 .cb-input:focus{border-color:#60a5fa;box-shadow:0 0 0 4px rgba(37,99,235,.09);background:#fff;outline:none;}
+/* Staff forms: no blue focus ring on fields (person's request 12-11). */
+:is(input:not([type=checkbox]):not([type=radio]),textarea,select):not(.jz-customer *):focus,:is(input:not([type=checkbox]):not([type=radio]),textarea,select):not(.jz-customer *):focus-visible{outline:none!important;box-shadow:none!important;}
+html:not(.cb-admin-dark) :is(input:not([type=checkbox]):not([type=radio]),textarea,select):not(.jz-customer *):focus{border-color:#cbd5e1!important;}
 .cb-card{border-radius:16px!important;box-shadow:0 8px 28px rgba(15,31,61,.055)!important;}
 .cb-stat{transition:transform .18s ease,box-shadow .18s ease;}
 .cb-stat:hover{transform:translateY(-2px);box-shadow:0 14px 34px rgba(15,31,61,.08)!important;}
