@@ -61032,9 +61032,15 @@ function AirImageViewerFull({ images, start = 0, onClose }) {
 }
 
 // Staff: edit the order's product lines + manage images.
+// Edit AIR order — same form as "Edit Parse Link Order". Prices lock once the
+// order is paid or has moved past Order Processing (the payment total follows
+// unit_price in the database, so a paid order's money must not change).
 function AirProductEditModal({ open, row, onClose, onSaved }) {
   const { user } = useAuth();
   const [items, setItems] = useState(() => [airEmptyItem()]);
+  const [shop, setShop] = useState("");
+  const [shopOrderId, setShopOrderId] = useState("");
+  const [note, setNote] = useState("");
   const [images, setImages] = useState([]);
   const [imgBusy, setImgBusy] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -61046,11 +61052,30 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
   useEffect(() => {
     if (open && row) {
       setItems(airItemsToForm(row));
+      setShop(row.shop_name || "");
+      setShopOrderId(row.shop_order_id || "");
+      setNote(row.note || "");
       setError("");
+      setBusy(false);
       refresh();
     }
-  }, [open, row, refresh]);
+  }, [open, row?.id, refresh]);
   if (!open || !row) return null;
+  const moneyLocked =
+    Number(row.amount_paid_usd || 0) > 0 ||
+    canonicalAirStatus(row.status) !== "Order Processing";
+  const setItem = (k, key, value) =>
+    setItems((list) =>
+      list.map((x, idx) => (idx === k ? { ...x, [key]: value } : x)),
+    );
+  const formTotal =
+    Math.round(
+      items.reduce(
+        (n, x) =>
+          n + (Number(x.quantity) || 0) * (Number(x.unit_price_usd) || 0),
+        0,
+      ) * 100,
+    ) / 100;
   const canUseImages = !!supabase && !String(row.id).startsWith("air-local-");
   async function addFiles(list) {
     const files = Array.from(list || []);
@@ -61104,17 +61129,44 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
     }
   }
   async function save(e) {
-    e.preventDefault();
+    e?.preventDefault?.();
     setError("");
-    const built = airBuildItems(items);
-    if (built.error) return setError(built.error);
+    let patchItems;
+    if (moneyLocked) {
+      // Names / links / variants only; quantities and prices stay as they are.
+      const orig = airItemsOf(row);
+      for (let k = 0; k < items.length; k++)
+        if (!String(items[k].product_name || "").trim())
+          return setError(`Item ${k + 1}: Product / Description is required.`);
+      const list = items.map((f, k) => ({
+        ...(orig[k] || {}),
+        product_name: String(f.product_name || "").trim(),
+        product_url: String(f.product_url || "").trim() || null,
+        variant: String(f.variant || "").trim() || null,
+      }));
+      patchItems = {
+        items: list,
+        product_name:
+          list[0].product_name +
+          (list.length > 1 ? ` +${list.length - 1} more` : ""),
+        variant: list.length === 1 ? list[0].variant : null,
+      };
+    } else {
+      const built = airBuildItems(items);
+      if (built.error) return setError(built.error);
+      patchItems = built.summary;
+    }
     setBusy(true);
     try {
       requirePermission(user, "air_order.edit");
+      const by = user?.email || user?.name || "Admin";
       const patch = {
-        ...built.summary,
+        ...patchItems,
+        shop_name: shop.trim() || null,
+        shop_order_id: shopOrderId.trim() || null,
+        note: note.trim() || null,
         updated_at: new Date().toISOString(),
-        updated_by: user?.email || user?.name || "Admin",
+        updated_by: by,
       };
       let saved;
       if (supabase && !String(row.id).startsWith("air-local-")) {
@@ -61126,136 +61178,235 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
           .single();
         if (err) throw err;
         saved = normalizeAirRow(data);
+        const changed =
+          !moneyLocked &&
+          Math.abs(Number(data.unit_price || 0) - Number(row.unit_price || 0)) >
+            0.004
+            ? ` · total ${money(row.unit_price || 0)} → ${money(data.unit_price || 0)}`
+            : "";
+        await supabase.from("air_order_history").insert({
+          air_order_id: row.id,
+          status: "Order Edited",
+          tk: row.tk || null,
+          created_by: by,
+          note: `Order details edited${changed}`,
+        });
       } else {
         saved = { ...row, ...patch };
         airOrderLocalWrite(
           airOrderLocalRows().map((x) => (x.id === row.id ? saved : x)),
         );
       }
-      emitCBToast("ok", "Product updated", `${row.order_id} was updated.`);
+      emitCBToast("ok", "Order updated", row.order_id);
       onSaved(saved);
+      onClose();
     } catch (err) {
-      setError(err.message || "Unable to update product.");
-      emitCBToast("err", "Update failed", err.message || "Not allowed.");
+      setError(err.message || "Unable to update order.");
     } finally {
       setBusy(false);
     }
   }
   return (
-    <div
-      className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
+    <CnModalShell
+      title="Edit AIR Order"
+      subtitle={`${row.order_id} · ${
+        moneyLocked
+          ? "Prices are locked (paid or already processing). You can correct names, links, shop and note."
+          : "Unpaid: you can correct items and prices. The total is recalculated."
+      }`}
+      className="cbx-modal-fin-lg"
+      onClose={onClose}
+      onSubmit={save}
+      error={error}
+      busy={busy}
+      submitLabel="Save Changes"
+      busyLabel="Saving…"
     >
-      <form
-        onSubmit={save}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-2xl bg-white shadow-2xl overflow-hidden"
-      >
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="font-bold text-lg">Edit Order Items</h3>
-          <button type="button" onClick={onClose}>
-            <Icons.X size={18} />
-          </button>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label className={LABEL_CLS}>Shop</label>
+          <input
+            className={INPUT_CLS}
+            value={shop}
+            onChange={(e) => setShop(e.target.value)}
+          />
         </div>
-        <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
-          {error && (
-            <div className="rounded-xl bg-red-50 text-red-700 px-3 py-2 text-sm">
-              {error}
-            </div>
-          )}
-          <AirItemsEditor items={items} setItems={setItems} />
-          <div>
-            <label className={LABEL_CLS}>Product / Package Image</label>
-            {canUseImages ? (
-              <>
-                <div className="flex flex-wrap gap-2">
-                  {images.map((im, k) => (
-                    <div key={im.id} className="relative w-20 h-20">
-                      <AirImg
-                        src={im.url}
-                        className="w-20 h-20 rounded-xl border border-slate-200"
-                        fallbackSize={18}
-                      />
-                      {k === 0 ? (
-                        <span className="absolute left-1 bottom-1 text-[9px] font-bold bg-blue-600 text-white rounded px-1">
-                          Primary
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={imgBusy}
-                          onClick={() => primary(im)}
-                          className="absolute left-1 bottom-1 text-[9px] font-bold bg-white/90 text-slate-700 rounded px-1"
-                        >
-                          Set primary
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        aria-label="Delete image"
-                        disabled={imgBusy}
-                        onClick={() => remove(im)}
-                        className="absolute -right-1.5 -top-1.5 w-5 h-5 rounded-full bg-red-600 text-white grid place-items-center"
-                      >
-                        <Icons.Trash2 size={11} />
-                      </button>
-                    </div>
-                  ))}
-                  {images.length < AIR_IMG_MAX_COUNT && (
+        <div>
+          <label className={LABEL_CLS}>Shop Order ID</label>
+          <input
+            className={INPUT_CLS}
+            value={shopOrderId}
+            onChange={(e) => setShopOrderId(e.target.value)}
+            placeholder="Optional"
+          />
+        </div>
+      </div>
+
+      {items.map((x, k) => (
+        <div
+          key={k}
+          className="rounded-xl border border-slate-200 p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-bold text-slate-500">Item {k + 1}</p>
+            {!moneyLocked && items.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setItems((l) => l.filter((_, idx) => idx !== k))}
+                className="text-xs font-semibold text-red-600"
+              >
+                Remove
+              </button>
+            )}
+          </div>
+          <input
+            className={INPUT_CLS}
+            placeholder="Product name"
+            value={x.product_name}
+            onChange={(e) => setItem(k, "product_name", e.target.value)}
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              className={INPUT_CLS}
+              placeholder="Variant"
+              value={x.variant}
+              onChange={(e) => setItem(k, "variant", e.target.value)}
+            />
+            <input
+              className={INPUT_CLS}
+              placeholder="Product link"
+              value={x.product_url}
+              onChange={(e) => setItem(k, "product_url", e.target.value)}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="text-xs font-semibold text-slate-500">
+              Quantity
+              <input
+                type="number"
+                min="1"
+                step="1"
+                disabled={moneyLocked}
+                className={`${INPUT_CLS} mt-1 disabled:bg-slate-50`}
+                value={x.quantity}
+                onChange={(e) => setItem(k, "quantity", e.target.value)}
+              />
+            </label>
+            <label className="text-xs font-semibold text-slate-500">
+              Unit price (USD)
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                disabled={moneyLocked}
+                className={`${INPUT_CLS} mt-1 disabled:bg-slate-50`}
+                value={x.unit_price_usd}
+                onChange={(e) => setItem(k, "unit_price_usd", e.target.value)}
+              />
+            </label>
+          </div>
+        </div>
+      ))}
+      {!moneyLocked && (
+        <button
+          type="button"
+          onClick={() => setItems((l) => [...l, airEmptyItem()])}
+          className="text-sm font-semibold text-signal-blue"
+        >
+          + Add item
+        </button>
+      )}
+      <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-sm">
+        <span className="font-semibold text-slate-600">Order total (USD)</span>
+        <span className="font-bold text-slate-900">
+          {money(moneyLocked ? Number(row.unit_price || 0) : formTotal)}
+        </span>
+      </div>
+
+      <div>
+        <label className={LABEL_CLS}>Note</label>
+        <textarea
+          className={`${INPUT_CLS} min-h-20 py-2`}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+        />
+      </div>
+
+      <div>
+        <label className={LABEL_CLS}>Product / Package Image</label>
+        {canUseImages ? (
+          <>
+            <div className="flex flex-wrap gap-2">
+              {images.map((im, k) => (
+                <div key={im.id} className="relative w-20 h-20">
+                  <AirImg
+                    src={im.url}
+                    className="w-20 h-20 rounded-xl border border-slate-200"
+                    fallbackSize={18}
+                  />
+                  {k === 0 ? (
+                    <span className="absolute left-1 bottom-1 text-[9px] font-bold bg-blue-600 text-white rounded px-1">
+                      Primary
+                    </span>
+                  ) : (
                     <button
                       type="button"
                       disabled={imgBusy}
-                      onClick={() => fileRef.current?.click()}
-                      className="w-20 h-20 rounded-xl border-2 border-dashed border-slate-300 text-slate-400 grid place-items-center hover:border-blue-400 hover:text-blue-500 disabled:opacity-50"
+                      onClick={() => primary(im)}
+                      className="absolute left-1 bottom-1 text-[9px] font-bold bg-white/90 text-slate-700 rounded px-1"
                     >
-                      {imgBusy ? (
-                        <Loader2 size={18} className="animate-spin" />
-                      ) : (
-                        <span className="text-center text-[11px] font-semibold">
-                          <Icons.Plus size={18} className="mx-auto" />
-                          Upload
-                        </span>
-                      )}
+                      Set primary
                     </button>
                   )}
+                  <button
+                    type="button"
+                    aria-label="Delete image"
+                    disabled={imgBusy}
+                    onClick={() => remove(im)}
+                    className="absolute -right-1.5 -top-1.5 w-5 h-5 rounded-full bg-red-600 text-white grid place-items-center"
+                  >
+                    <Icons.Trash2 size={11} />
+                  </button>
                 </div>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  multiple
-                  accept="image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  onChange={(e) => addFiles(e.target.files)}
-                />
-                <p className="text-[11px] text-slate-400 mt-1.5">
-                  JPG, PNG, WEBP · max 8 MB each · up to {AIR_IMG_MAX_COUNT}.
-                  Changes to images are saved immediately.
-                </p>
-              </>
-            ) : (
-              <p className="text-xs text-slate-400">
-                Images need a connected Supabase project.
-              </p>
-            )}
-          </div>
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-10 px-4 rounded-xl border border-slate-200 text-sm font-semibold"
-          >
-            Close
-          </button>
-          <button
-            disabled={busy}
-            className="h-10 px-5 rounded-xl bg-blue-600 text-white text-sm font-bold disabled:opacity-50"
-          >
-            {busy ? "Saving…" : "Save Items"}
-          </button>
-        </div>
-      </form>
-    </div>
+              ))}
+              {images.length < AIR_IMG_MAX_COUNT && (
+                <button
+                  type="button"
+                  disabled={imgBusy}
+                  onClick={() => fileRef.current?.click()}
+                  className="w-20 h-20 rounded-xl border-2 border-dashed border-slate-300 text-slate-400 grid place-items-center hover:border-blue-400 hover:text-blue-500 disabled:opacity-50"
+                >
+                  {imgBusy ? (
+                    <Loader2 size={18} className="animate-spin" />
+                  ) : (
+                    <span className="text-center text-[11px] font-semibold">
+                      <Icons.Plus size={18} className="mx-auto" />
+                      Upload
+                    </span>
+                  )}
+                </button>
+              )}
+            </div>
+            <input
+              ref={fileRef}
+              type="file"
+              multiple
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(e) => addFiles(e.target.files)}
+            />
+            <p className="text-[11px] text-slate-400 mt-1.5">
+              JPG, PNG, WEBP · max 8 MB each · up to {AIR_IMG_MAX_COUNT}.
+              Changes to images are saved immediately.
+            </p>
+          </>
+        ) : (
+          <p className="text-xs text-slate-400">
+            Images need a connected Supabase project.
+          </p>
+        )}
+      </div>
+    </CnModalShell>
   );
 }
 
@@ -99367,6 +99518,38 @@ const airDeliveryKey = (orderId) => `${AIR_DELIVERY_PREFIX}${orderId}`;
 const deliveryItemLabel = (tk) =>
   isAirDeliveryItem(tk) ? String(tk).slice(AIR_DELIVERY_PREFIX.length) : tk;
 
+// AIR rows behind "AIR:<order_id>" delivery items (real TK, status, link).
+const AIR_DLV_BY_ORDER = {};
+function useAirDeliveryInfo(tks) {
+  const ids = [
+    ...new Set((tks || []).filter(isAirDeliveryItem).map(deliveryItemLabel)),
+  ];
+  const key = ids.join(",");
+  const [, bump] = useState(0);
+  useEffect(() => {
+    if (!supabase || !ids.length) return undefined;
+    let alive = true;
+    supabase
+      .from("air_orders")
+      .select("*")
+      .in("order_id", ids)
+      .then(({ data }) => {
+        (data || []).forEach((r) => {
+          AIR_DLV_BY_ORDER[r.order_id] = normalizeAirRow(r);
+        });
+        if (alive) bump((n) => n + 1);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return (tk) =>
+    isAirDeliveryItem(tk)
+      ? AIR_DLV_BY_ORDER[deliveryItemLabel(tk)] || null
+      : null;
+}
+
 async function fetchAirReadyForDelivery(customerUuid, customerCode) {
   if (!AIR_ENABLED) return [];
   try {
@@ -100563,6 +100746,7 @@ function DeliveryDetailView({
 }) {
   const { findPackage } = usePackageTracking();
   const staffEmailOf = useStaffEmailOf();
+  const airOf = useAirDeliveryInfo((row?.items || []).map((i) => i.tk));
   if (!row) return null;
   const byWho = (n) => {
     const nm = String(n || "").trim();
@@ -100749,7 +100933,7 @@ function DeliveryDetailView({
               {row.customer_name}
             </div>
             <div className="mt-1 text-sm text-slate-600">
-              {row.customer_phone || "—"} · Order ID{" "}
+              {row.customer_phone || "—"} · Customer ID{" "}
               {fmtCustomerId(row.customer_code)}
             </div>
           </div>
@@ -100877,6 +101061,76 @@ function DeliveryDetailView({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {items.map((i) => {
+                    if (isAirDeliveryItem(i.tk)) {
+                      const air = airOf(i.tk);
+                      const oid = deliveryItemLabel(i.tk);
+                      const href = `/air-shipments/${encodeURIComponent(oid)}`;
+                      const open = () =>
+                        window.open(href, "_blank", "noopener,noreferrer");
+                      const due = Number(i.fee_due) || 0;
+                      return (
+                        <tr
+                          key={i.tk}
+                          role="link"
+                          tabIndex={0}
+                          title="Open AIR order in a new tab"
+                          onClick={open}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") open();
+                          }}
+                          className="cursor-pointer transition-colors hover:bg-blue-50/50 focus:bg-blue-50/50 focus:outline-none"
+                        >
+                          <td className="py-3 pr-3 pl-2">
+                            <div className="font-mono font-semibold text-slate-900">
+                              {air?.tk || "—"}
+                            </div>
+                            <div className="text-sm text-slate-600">
+                              AIR Order <span className="font-mono">{oid}</span>
+                            </div>
+                          </td>
+                          <td className="py-3 pr-3">
+                            {air ? (
+                              <AirStatusBadge status={airDisplayStatus(air)} />
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="py-3 pr-3">
+                            <div className="font-semibold text-slate-900">
+                              AIR Indonesia
+                            </div>
+                            <div className="text-sm text-slate-600">
+                              qty {air?.quantity ?? 1}
+                            </div>
+                          </td>
+                          <td className="py-3 pr-3">
+                            <span className="text-slate-400">—</span>
+                          </td>
+                          <td className="py-3 text-right">
+                            <div className="font-semibold text-slate-700">
+                              {money(
+                                due > 0
+                                  ? due
+                                  : Number(
+                                      air?.total_due_usd ??
+                                        air?.unit_price ??
+                                        0,
+                                    ),
+                              )}
+                            </div>
+                            {due > 0 ? (
+                              <span className="inline-block rounded bg-red-50 px-1.5 py-0.5 text-xs font-semibold text-red-600">
+                                Unpaid
+                              </span>
+                            ) : (
+                              <span className="inline-block rounded bg-emerald-50 px-1.5 py-0.5 text-xs font-semibold text-emerald-700">
+                                Paid
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    }
                     const pkg = findPackage(i.tk);
                     const due = Number(i.fee_due) || 0;
                     const fee = Number(pkg?.freight_fee ?? i.fee) || 0;
@@ -103222,10 +103476,39 @@ function normalizeDeliveryRow(d) {
 
 // Per Tracking Number: number, package status and shipping fee (Paid / Unpaid).
 function DeliveryTkList({ items, findPackage }) {
+  const airOf = useAirDeliveryInfo((items || []).map((i) => i.tk));
   if (!items.length) return <span className="text-slate-400">—</span>;
   return (
     <div className="flex min-w-[250px] flex-col gap-2.5 py-1">
       {items.map((i) => {
+        if (isAirDeliveryItem(i.tk)) {
+          const air = airOf(i.tk);
+          const due = Number(i.fee_due) || 0;
+          return (
+            <div key={i.id || i.tk} className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[15px] font-bold text-slate-900">
+                  {air?.tk || deliveryItemLabel(i.tk)}
+                </span>
+                {air && <AirStatusBadge status={airDisplayStatus(air)} />}
+              </div>
+              <div className="flex items-center gap-2 text-sm">
+                <span className="font-semibold text-slate-700">
+                  AIR {deliveryItemLabel(i.tk)}
+                </span>
+                {due > 0 ? (
+                  <span className="rounded-md bg-red-50 px-2 py-0.5 text-xs font-bold text-red-600 ring-1 ring-red-200">
+                    Unpaid
+                  </span>
+                ) : (
+                  <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
+                    Paid
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        }
         const pkg = findPackage ? findPackage(i.tk) : null;
         const sf = pkg ? shippingFeeOf(pkg) : null;
         const due = sf && sf.state !== "none" ? sf.due : Number(i.fee_due) || 0;
