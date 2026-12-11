@@ -47614,6 +47614,54 @@ const CustomerApp = (() => {
     );
   }
 
+  // Shared customer "Order Information" card (AIR / Parse Link / Shipment).
+  // rows: [{ label, value?, copy?: bool, node?, muted? }]
+  function CustOrderInfoCard({ tr, rows, children }) {
+    const copy = (v) => {
+      try {
+        navigator.clipboard?.writeText(String(v));
+        emitCBToast("ok", tr("Copied", "បានចម្លង"), String(v));
+      } catch (_e) {
+        /* clipboard blocked */
+      }
+    };
+    const rowCls =
+      "flex items-center justify-between gap-3 py-2.5 border-t border-slate-100 first:border-t-0";
+    return (
+      <Card className="p-5">
+        <h2 className="font-bold mb-3">
+          {tr("Order Information", "ព័ត៌មាន Order")}
+        </h2>
+        <div className="text-sm">
+          {rows.filter(Boolean).map((r, i) => (
+            <div key={i} className={rowCls}>
+              <span className="text-slate-500 shrink-0">{r.label}</span>
+              {r.node ? (
+                r.node
+              ) : r.value == null || r.value === "" ? (
+                <span className="text-slate-400">{r.empty || "—"}</span>
+              ) : r.copy ? (
+                <button
+                  type="button"
+                  onClick={() => copy(r.value)}
+                  className="inline-flex items-center gap-1.5 font-semibold text-slate-900 text-right break-all"
+                >
+                  {r.value}
+                  <Icons.Copy size={13} className="shrink-0 text-slate-400" />
+                </button>
+              ) : (
+                <span className="font-semibold text-slate-900 text-right break-words min-w-0">
+                  {r.value}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+        {children}
+      </Card>
+    );
+  }
+
   // ---------- Tracking (customer view: status + dates ONLY) ----------
   function Detail() {
     const { tk } = useParams();
@@ -47693,35 +47741,40 @@ const CustomerApp = (() => {
             <Badge n={s.step} />
           </Card>
           <ShipmentPhotosCard tk={s.tk} tr={tr} Card={Card} />
-          <Card className="p-5">
-            <h2 className="font-bold mb-3">
-              {tr("Order Information", "ព័ត៌មាន Order")}
-            </h2>
-            <div className="space-y-2 text-sm">
-              {s.orderNo && (
-                <CnPriceRow
-                  label={tr("Order ID", "លេខ Order")}
-                  value={s.orderNo}
-                />
-              )}
-              <CnPriceRow
-                label={tr("Tracking Number", "លេខតាមដាន")}
-                value={s.tk}
-              />
-              {s.desc && s.desc !== "—" && (
-                <CnPriceRow label={tr("Product", "ទំនិញ")} value={s.desc} />
-              )}
-              {s.weight > 0 && (
-                <CnPriceRow
-                  label={tr("Weight", "ទម្ងន់")}
-                  value={`${s.weight} kg`}
-                />
-              )}
-              <CnPriceRow
-                label={tr("Shipped", "ថ្ងៃផ្ញើ")}
-                value={fmtDate(s.createdAt)}
-              />
-            </div>
+          <CustOrderInfoCard
+            tr={tr}
+            rows={[
+              s.orderNo && {
+                label: tr("Order ID", "លេខ Order"),
+                value: s.orderNo,
+                copy: true,
+              },
+              {
+                label: tr("Status", "ស្ថានភាព"),
+                node: <Badge n={s.step} />,
+              },
+              {
+                label: tr("Tracking Number", "លេខតាមដាន"),
+                value: s.tk,
+                copy: true,
+              },
+              s.shop &&
+                s.shop !== "—" && { label: tr("Shop", "ហាង"), value: s.shop },
+              s.desc &&
+                s.desc !== "—" && {
+                  label: tr("Product", "ទំនិញ"),
+                  value: s.desc,
+                },
+              s.weight > 0 && {
+                label: tr("Weight", "ទម្ងន់"),
+                value: `${s.weight} kg`,
+              },
+              {
+                label: tr("Order Date", "ថ្ងៃបញ្ជាទិញ"),
+                value: s.createdAt ? fmtDateTime(s.createdAt) : null,
+              },
+            ]}
+          >
             <div className="mt-3 pt-3 border-t border-slate-100 text-sm">
               {s.fee?.total > 0 ? (
                 <>
@@ -47788,7 +47841,7 @@ const CustomerApp = (() => {
                 </p>
               )}
             </div>
-          </Card>
+          </CustOrderInfoCard>
           <Card className="p-5">
             <style>{`
               @keyframes cbStepIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
@@ -48075,6 +48128,88 @@ const CustomerApp = (() => {
             showEmpty
             shipMethod="Air"
           />
+
+          <Card className="p-5">
+            <h2 className="font-bold mb-3">
+              {tr("Order Information", "ព័ត៌មាន Order")}
+            </h2>
+            {(() => {
+              const copy = (v, l) => {
+                try {
+                  navigator.clipboard?.writeText(String(v));
+                  emitCBToast("ok", tr("Copied", "បានចម្លង"), l);
+                } catch (_e) {
+                  /* clipboard blocked */
+                }
+              };
+              const rowCls =
+                "flex items-center justify-between gap-3 py-2.5 border-t border-slate-100 first:border-t-0";
+              const CopyVal = ({ v, l }) => (
+                <button
+                  type="button"
+                  onClick={() => copy(v, l)}
+                  className="inline-flex items-center gap-1.5 font-semibold text-slate-900 text-right break-all"
+                >
+                  {v}
+                  <Icons.Copy size={13} className="shrink-0 text-slate-400" />
+                </button>
+              );
+              return (
+                <div className="text-sm">
+                  <div className={rowCls}>
+                    <span className="text-slate-500">
+                      {tr("Order ID", "លេខ Order")}
+                    </span>
+                    <CopyVal v={row.order_id} l={row.order_id} />
+                  </div>
+                  <div className={rowCls}>
+                    <span className="text-slate-500">
+                      {tr("Status", "ស្ថានភាព")}
+                    </span>
+                    <AirCustomerBadge status={airDisplayStatus(row)} />
+                  </div>
+                  <div className={rowCls}>
+                    <span className="text-slate-500">
+                      {tr("Tracking Number", "លេខតាមដាន")}
+                    </span>
+                    {row.tk ? (
+                      <CopyVal v={row.tk} l={row.tk} />
+                    ) : (
+                      <span className="text-slate-400">
+                        {tr("Not yet", "មិនទាន់មាន")}
+                      </span>
+                    )}
+                  </div>
+                  {row.shop_name && (
+                    <div className={rowCls}>
+                      <span className="text-slate-500">
+                        {tr("Shop", "ហាង")}
+                      </span>
+                      <span className="font-semibold text-slate-900 text-right">
+                        {row.shop_name}
+                      </span>
+                    </div>
+                  )}
+                  {row.shop_order_id && (
+                    <div className={rowCls}>
+                      <span className="text-slate-500">
+                        {tr("Shop Order ID", "លេខ Order ហាង")}
+                      </span>
+                      <CopyVal v={row.shop_order_id} l={row.shop_order_id} />
+                    </div>
+                  )}
+                  <div className={rowCls}>
+                    <span className="text-slate-500">
+                      {tr("Order Date", "ថ្ងៃបញ្ជាទិញ")}
+                    </span>
+                    <span className="font-semibold text-slate-900">
+                      {row.created_at ? fmtDateTime(row.created_at) : "—"}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
+          </Card>
 
           <CnProductInfoCard
             row={productRow}
@@ -54530,6 +54665,58 @@ const CustomerApp = (() => {
             Card={Card}
             showEmpty
             shipMethod={shipMethod}
+          />
+
+          <CustOrderInfoCard
+            tr={tr}
+            rows={[
+              {
+                label: tr("Order ID", "លេខ Order"),
+                value: row.order_id,
+                copy: true,
+              },
+              {
+                label: tr("Status", "ស្ថានភាព"),
+                node: (
+                  <CnCustomerBadge
+                    status={
+                      cnOrderTableStatus(row) === "Approve Purchase"
+                        ? "Order Processing"
+                        : cnOrderTableStatus(row)
+                    }
+                    cancelled={cnIsCancelledUnpaid(row)}
+                  />
+                ),
+              },
+              ...(parcels.length
+                ? parcels.map((x, i) => ({
+                    label:
+                      parcels.length > 1
+                        ? `${tr("Tracking Number", "លេខតាមដាន")} ${i + 1}`
+                        : tr("Tracking Number", "លេខតាមដាន"),
+                    value: x.tracking,
+                    copy: true,
+                  }))
+                : [
+                    {
+                      label: tr("Tracking Number", "លេខតាមដាន"),
+                      value: null,
+                      empty: tr("Not yet", "មិនទាន់មាន"),
+                    },
+                  ]),
+              (row.shop_name || row.platform) && {
+                label: tr("Shop", "ហាង"),
+                value: row.shop_name || row.platform,
+              },
+              {
+                label: tr("Order Type", "ប្រភេទ Order"),
+                value: cnOrderTypeLabel(row.order_type),
+              },
+              {
+                label: tr("Order Date", "ថ្ងៃបញ្ជាទិញ"),
+                value: row.created_at ? fmtDateTime(row.created_at) : null,
+              },
+            ]}
           />
 
           <CnProductInfoCard
