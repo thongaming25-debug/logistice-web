@@ -59958,18 +59958,20 @@ function airStatusIndex(status) {
   return AIR_ORDER_STATUS_FLOW.indexOf(canonicalAirStatus(status));
 }
 function airStatusTone(status) {
+  // Same colour families (soft fill + thin border) as Parse Link orders.
   status = canonicalAirStatus(status);
-  if (status === AIR_WAITING_PAYMENT) return "bg-red-50 text-red-700";
-  if (status === "Order Processing") return "bg-slate-100 text-slate-700";
-  if (status === "In Transit") return "bg-blue-50 text-blue-700";
+  if (status === AIR_WAITING_PAYMENT)
+    return cnStatusTone("Waiting Order Payment");
+  if (status === "Order Processing") return cnStatusTone("Order Processing");
+  if (status === "In Transit") return cnStatusTone("Intransit");
   if (status === "Received at Indonesia Warehouse")
-    return "bg-violet-50 text-violet-700";
+    return CUSTOMER_STAGE_TONE["Inbound Origin"];
   if (status === "Departed Indonesia Warehouse")
-    return "bg-amber-50 text-amber-700";
+    return CUSTOMER_STAGE_TONE["Outbound Origin"];
   if (status === "Received at Cambodia Warehouse")
-    return "bg-emerald-50 text-emerald-700";
-  if (status === "Complete Order") return "bg-emerald-50 text-emerald-700";
-  if (status === AIR_ORDER_TERMINAL) return "bg-red-50 text-red-700";
+    return CUSTOMER_STAGE_TONE["Arrive Destination"];
+  if (status === "Complete Order") return CUSTOMER_STAGE_TONE.Completed;
+  if (status === AIR_ORDER_TERMINAL) return "bg-red-600 text-white";
   return "bg-slate-100 text-slate-600";
 }
 function airStatusCanAdvance(status) {
@@ -60020,7 +60022,7 @@ function AirStatusBadge({ status }) {
   const label = canonicalAirStatus(status);
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold whitespace-nowrap ${airStatusTone(label)}`}
+      className={`inline-flex items-center rounded-md px-2.5 py-1 text-[13px] font-semibold leading-tight whitespace-nowrap ${airStatusTone(label)}`}
     >
       {label}
     </span>
