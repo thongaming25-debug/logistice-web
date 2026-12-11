@@ -30344,6 +30344,7 @@ function FinancialRevenueChart({ points, currency = "USD", onSelectPoint }) {
             {[
               ["Parse Link Orders", hovered.cn || 0],
               ["Shipping fees (Shipment)", hovered.shipping || 0],
+              ["AIR Indonesia orders", hovered.air || 0],
             ].map(([label, amount]) => (
               <div
                 key={label}
@@ -30404,7 +30405,7 @@ function finNiceStep(v) {
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * pow;
 }
 
-function FinancialMonthlyChart({ cn, wallet, refundDates, loading }) {
+function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
   const [mode, setMode] = useState("amount"); // "amount" | "count"
   // Same date picker as every list page (presets + two-month calendar), with
   // 6 months / 12 months / This year added. Opens on Today; clearing the
@@ -30529,6 +30530,23 @@ function FinancialMonthlyChart({ cn, wallet, refundDates, loading }) {
           add(m, "complete", finPaid(r));
       }
     });
+    // AIR Indonesia orders (only orders with payment tracking).
+    (air || []).forEach((r) => {
+      const refunded = canonicalAirStatus(r.status) === AIR_ORDER_TERMINAL;
+      if (refunded) {
+        const rd = r.refunded_at || r.updated_at || r.created_at;
+        const rm = byKey.get(finMonthKey(rd));
+        if (rm && inDays(rd)) add(rm, "refund", finNum(r.refunded_usd) ?? 0);
+      }
+      const m = byKey.get(finMonthKey(r.created_at));
+      if (!m || !inDays(r.created_at)) return;
+      add(m, "orders", finCharge(r));
+      if (!refunded) {
+        if (finPaid(r) > 0) add(m, "sales", finPaid(r));
+        if (canonicalAirStatus(r.status) === "Complete Order")
+          add(m, "complete", finPaid(r));
+      }
+    });
     (wallet || []).forEach((r) => {
       const m = byKey.get(finMonthKey(r.created_at));
       if (!m || !inDays(r.created_at)) return;
@@ -30540,7 +30558,7 @@ function FinancialMonthlyChart({ cn, wallet, refundDates, loading }) {
       }
     });
     return list;
-  }, [cn, wallet, refundDates, rangeFrom, rangeTo]);
+  }, [cn, air, wallet, refundDates, rangeFrom, rangeTo]);
 
   const visible = FIN_MONTHLY_SERIES.filter((s) => !hidden.includes(s.key));
   const maxVal = Math.max(
@@ -30893,6 +30911,7 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
     wallet: [],
     costs: [],
     refundHist: [],
+    air: [],
   });
   const [loading, setLoading] = useState(true);
   const [errors, setErrors] = useState([]);
@@ -30946,6 +30965,19 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
             .order("created_at", { ascending: true })
             .limit(20000)
         : Promise.resolve({ data: [], error: null }),
+      // AIR Indonesia buying-service orders. Only orders with payment
+      // tracking (payment_status set) have a billed amount; older AIR rows
+      // from before payments were added are left out of money figures.
+      AIR_ENABLED
+        ? supabase
+            .from("air_orders")
+            .select(
+              "id,order_id,status,payment_status,total_due_usd,amount_paid_usd,refunded_usd,refunded_at,paid_at,created_at,updated_at",
+            )
+            .not("payment_status", "is", null)
+            .order("created_at", { ascending: false })
+            .limit(20000)
+        : Promise.resolve({ data: [], error: null }),
     ]);
     const labels = [
       "Parse Link Orders",
@@ -30966,6 +30998,7 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
       wallet: tasks[2]?.data || [],
       costs: tasks[3]?.error ? [] : tasks[3]?.data || [],
       refundHist: tasks[4]?.error ? [] : tasks[4]?.data || [],
+      air: tasks[5]?.error ? [] : tasks[5]?.data || [],
     });
     setErrors(nextErrors);
     setLastUpdated(new Date());
@@ -30985,6 +31018,38 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
   const wallet = scoped(rows.wallet);
   const activeCn = cn.filter((r) => !finIsRefunded(r));
   const cnRevenue = activeCn.reduce((s, r) => s + finCharge(r), 0);
+  // AIR Indonesia (payment-tracked orders) in the period.
+  const airIsRefund = (r) =>
+    canonicalAirStatus(r.status) === AIR_ORDER_TERMINAL;
+  const airScoped = scoped(rows.air || []);
+  const activeAir = airScoped.filter((r) => !airIsRefund(r));
+  const airRevenue = activeAir.reduce((s, r) => s + finCharge(r), 0);
+  const airPaidAmount = activeAir.reduce((s, r) => s + finPaid(r), 0);
+  const airPaidN = activeAir.filter((r) => finPaid(r) > 0).length;
+  const airDone = (r) => canonicalAirStatus(r.status) === "Complete Order";
+  const airInProgressPaid = activeAir
+    .filter((r) => !airDone(r))
+    .reduce((s, r) => s + finPaid(r), 0);
+  const airCompletedPaid = activeAir
+    .filter(airDone)
+    .reduce((s, r) => s + finPaid(r), 0);
+  // Unpaid AIR = standing balance over all dates (like Parse Link).
+  const unpaidAirRows = (rows.air || []).filter((r) => airNeedsPayment(r));
+  const unpaidAirAmount = unpaidAirRows.reduce(
+    (s, r) => s + airOutstanding(r),
+    0,
+  );
+  const refundedAir = (rows.air || [])
+    .filter(
+      (r) =>
+        airIsRefund(r) &&
+        finDateInRange(
+          { created_at: r.refunded_at || r.updated_at || r.created_at },
+          start,
+          end,
+        ),
+    )
+    .reduce((s, r) => s + (finNum(r.refunded_usd) ?? 0), 0);
   // Shipping fee revenue = Shipment packages only. A TK linked to a Parse Link order
   // (Parse Link) is already inside that order's total, so it is skipped.
   const shippingRows = packages.filter(
@@ -30999,8 +31064,9 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
     (s, r) => s + Math.max(0, Number(r.freight_fee) || 0),
     0,
   );
-  const totalRevenue = cnRevenue + shippingRevenue;
+  const totalRevenue = cnRevenue + shippingRevenue + airRevenue;
   const totalCollected =
+    airPaidAmount +
     activeCn.reduce((s, r) => s + finPaid(r), 0) +
     shippingRows.reduce(
       (s, r) => s + Math.max(0, finNum(r.paid_amount) ?? 0),
@@ -31049,7 +31115,7 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
         ) ?? 0),
       0,
     );
-  const refunds = refundedCn;
+  const refunds = refundedCn + refundedAir;
   // Actual cost per Parse Link order: the staff-only USD cost first, then the older
   // CNY/rate fields. A missing cost is never treated as zero.
   const costByOrder = new Map(
@@ -31132,7 +31198,10 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
   const shippingFeeWallet =
     walletSum(["shipping_payment_wallet", "shipping_payment"]) -
     walletSum(["shipping_payment_refund"]);
-  const walletPayGrand = productOrderWallet + cnOrderWallet + shippingFeeWallet;
+  const airOrderWallet =
+    walletSum(["air_order_payment_wallet"]) - walletSum(["air_order_refund"]);
+  const walletPayGrand =
+    productOrderWallet + cnOrderWallet + shippingFeeWallet + airOrderWallet;
   // Purchase: money actually paid on Parse Link orders. Orders that reached
   // "Complete Order" are completed; every other paid order is in progress.
   const cnDone = (r) =>
@@ -31196,6 +31265,11 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
         amount: Math.max(0, Number(r.freight_fee) || 0),
         source: "shipping",
       })),
+      ...activeAir.map((r) => ({
+        date: r.created_at,
+        amount: finCharge(r),
+        source: "air",
+      })),
     ];
     const map = new Map();
     all.forEach((r) => {
@@ -31203,7 +31277,7 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
       const d = new Date(r.date);
       if (Number.isNaN(d.getTime())) return;
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      const item = map.get(key) || { value: 0, cn: 0, shipping: 0 };
+      const item = map.get(key) || { value: 0, cn: 0, shipping: 0, air: 0 };
       item.value += r.amount;
       item[r.source] += r.amount;
       map.set(key, item);
@@ -31220,6 +31294,7 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
           value: 0,
           cn: 0,
           shipping: 0,
+          air: 0,
         };
         days.push({
           key,
@@ -31267,11 +31342,22 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
       tone: "green",
       icon: "Package",
     },
+    ...(AIR_ENABLED
+      ? [
+          {
+            label: "Paid AIR Indonesia Orders",
+            value: finMoney(airPaidAmount),
+            detail: `${airPaidN.toLocaleString("en-US")} AIR orders paid`,
+            tone: "green",
+            icon: "Plane",
+          },
+        ]
+      : []),
   ];
   const unpaidCards = [
     {
       label: "Outstanding Balance",
-      value: finMoney(unpaidCnAmount + unpaidShipAmount),
+      value: finMoney(unpaidCnAmount + unpaidShipAmount + unpaidAirAmount),
       detail: "Unpaid orders + unpaid shipping fees",
       tone: "amber",
       icon: "Clock3",
@@ -31290,12 +31376,23 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
       tone: "amber",
       icon: "Package",
     },
+    ...(AIR_ENABLED
+      ? [
+          {
+            label: "Unpaid AIR Indonesia Orders",
+            value: finMoney(unpaidAirAmount),
+            detail: `${unpaidAirRows.length.toLocaleString("en-US")} AIR orders placed, not paid yet`,
+            tone: "amber",
+            icon: "Plane",
+          },
+        ]
+      : []),
   ];
   const billingCards = [
     {
       label: "Total Billed",
       value: finMoney(totalRevenue),
-      detail: "Parse Link orders + shipping fees, incl. unpaid",
+      detail: "Parse Link + AIR orders + shipping fees, incl. unpaid",
       tone: "blue",
       icon: "TrendingUp",
     },
@@ -31331,7 +31428,7 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
     {
       label: "Refunds",
       value: finMoney(refunds),
-      detail: "Refunded Parse Link orders",
+      detail: "Refunded Parse Link + AIR orders",
       tone: "red",
       icon: "RotateCcw",
     },
@@ -31382,6 +31479,7 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
 
       <FinancialMonthlyChart
         cn={rows.cn}
+        air={rows.air}
         wallet={rows.wallet}
         refundDates={refundDates}
         loading={loading}
@@ -31449,7 +31547,7 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
             title="Customer Paid"
             subtitle="Money already received from customers"
           >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {paidCards.map((card) => (
                 <FinancialStat key={card.label} {...card} />
               ))}
@@ -31470,6 +31568,24 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
                 },
               ]}
             />
+            {AIR_ENABLED && (
+              <FinancialGroup
+                icon="Plane"
+                title="Paid AIR Indonesia Purchase"
+                items={[
+                  {
+                    label: "Total In-Progress Purchase",
+                    value: finMoney(airInProgressPaid),
+                    hint: "Paid AIR orders not yet completed",
+                  },
+                  {
+                    label: "Total Completed Purchase",
+                    value: finMoney(airCompletedPaid),
+                    hint: "Paid AIR orders with status Complete Order",
+                  },
+                ]}
+              />
+            )}
             <FinancialGroup
               icon="Wallet"
               title="Top Up"
@@ -31510,6 +31626,15 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
                   hint: "Parse Link orders, net of refunds",
                 },
                 { label: "Shipping Fee", value: finMoney(shippingFeeWallet) },
+                ...(AIR_ENABLED
+                  ? [
+                      {
+                        label: "AIR Indonesia Order",
+                        value: finMoney(airOrderWallet),
+                        hint: "AIR orders, net of refunds",
+                      },
+                    ]
+                  : []),
                 {
                   label: "Grand Total",
                   value: finMoney(walletPayGrand),
@@ -31525,7 +31650,7 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
             title="Not Yet Paid"
             subtitle="Customers who ordered but have not paid, or have not paid the shipping fee. Once paid, they move to Customer Paid."
           >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {unpaidCards.map((card) => (
                 <FinancialStat key={card.label} {...card} />
               ))}
@@ -42847,13 +42972,11 @@ const CustomerApp = (() => {
       // ignored while the column does not exist yet).
       let reqOf = {};
       try {
-        const { data: rq, error: rqErr } = await supabase
-          .from("packages")
-          .select("tk,ship_pay_requested_at")
-          .in(
-            "tk",
-            (pkgs || []).map((p) => p.tk),
-          );
+        // Customers cannot read packages directly here (RLS): use the
+        // customer_ship_pay_requests() RPC (only their own requested TKs).
+        const { data: rq, error: rqErr } = await supabase.rpc(
+          "customer_ship_pay_requests",
+        );
         if (!rqErr)
           reqOf = Object.fromEntries(
             (rq || []).map((r) => [r.tk, r.ship_pay_requested_at]),
@@ -54105,10 +54228,9 @@ const CustomerApp = (() => {
         // silently ignored while the column does not exist yet).
         let reqByTk = new Map();
         try {
-          const { data: rq, error: rqErr } = await supabase
-            .from("packages")
-            .select("tk,ship_pay_requested_at")
-            .eq("cn_order_id", data.id);
+          const { data: rq, error: rqErr } = await supabase.rpc(
+            "customer_ship_pay_requests",
+          );
           if (!rqErr)
             reqByTk = new Map(
               (rq || []).map((x) => [x.tk, x.ship_pay_requested_at]),
