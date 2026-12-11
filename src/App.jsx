@@ -47665,19 +47665,59 @@ const CustomerApp = (() => {
   // ---------- Tracking (customer view: status + dates ONLY) ----------
   function Detail() {
     const { tk } = useParams();
-    const { ships, wallet, payShipping, say, tr, branches } = useApp();
+    const { me, ships, wallet, payShipping, say, tr, branches } = useApp();
     const feat = useCustomerFeatures();
+    const nav = useNavigate();
     const s = ships.find((x) => x.tk === tk);
     const [khBranch, setKhBranch] = useState("");
+    const [infoShip, setInfoShip] = useState("");
     useEffect(() => {
       if (!supabase || !tk) return;
-      supabase
-        .from("packages")
-        .select("dest_branch_code")
-        .eq("tk", tk)
-        .maybeSingle()
-        .then(({ data }) => setKhBranch(data?.dest_branch_code || ""));
-    }, [tk]);
+      let alive = true;
+      (async () => {
+        // Customers can't read packages directly (RLS) → RPC
+        // customer_shipment_info (sql/part21). Falls back to the customer's
+        // default address / branch, same as the Parse Link detail.
+        let code = "";
+        try {
+          const { data } = await supabase.rpc("customer_shipment_info", {
+            p_tk: tk,
+          });
+          const r = Array.isArray(data) ? data[0] : data;
+          code = r?.branch_code || "";
+          if (alive) setInfoShip(normShipMethod(r?.shipping_method || ""));
+        } catch (_e) {
+          /* optional */
+        }
+        try {
+          if (!code && me?.id) {
+            const { data: addrs } = await supabase
+              .from("customer_addresses")
+              .select("kh_branch_code,is_default")
+              .eq("customer_id", me.id)
+              .not("kh_branch_code", "is", null)
+              .order("is_default", { ascending: false })
+              .order("created_at", { ascending: true })
+              .limit(1);
+            code = addrs?.[0]?.kh_branch_code || "";
+          }
+          if (!code && me?.id) {
+            const { data: cu } = await supabase
+              .from("customers")
+              .select("default_kh_branch")
+              .eq("id", me.id)
+              .maybeSingle();
+            code = cu?.default_kh_branch || "";
+          }
+        } catch (_e) {
+          /* optional */
+        }
+        if (alive) setKhBranch(code);
+      })();
+      return () => {
+        alive = false;
+      };
+    }, [tk, me?.id]);
     const [confirmPay, setConfirmPay] = useState(false);
     const [paying, setPaying] = useState(false);
     const [payErr, setPayErr] = useState("");
@@ -47713,33 +47753,33 @@ const CustomerApp = (() => {
       Number(wallet?.balance || 0) + 0.005 >= Number(s.fee?.due || 0);
     return (
       <>
-        <Top
-          title={tr("Shipment Detail", "ព័ត៌មានលម្អិតនៃការដឹកជញ្ជូន")}
-          back
-        />
-        <div className="px-4 pt-4 space-y-4">
+        <div className="px-4 pt-5 space-y-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => nav(P("/shipments"))}
+              className="w-10 h-10 rounded-xl bg-white border border-slate-100 grid place-items-center"
+            >
+              <ChevronLeft size={20} />
+            </button>
+            <div className="min-w-0">
+              <h1 className="font-bold text-lg truncate">
+                {s.orderNo || s.tk}
+              </h1>
+              <p className="text-xs text-slate-500">
+                {tr("Shipment", "ការដឹកជញ្ជូន")}
+                {s.orderNo ? ` · TK ${s.tk}` : ""}
+              </p>
+            </div>
+          </div>
           <CustomerWarehouseCard
             code={khBranch}
             branches={branches}
             tr={tr}
             Card={Card}
-            shipMethod={s.shipMethod}
+            showEmpty
+            shipMethod={s.shipMethod || infoShip}
           />
-          <Card className="p-4 flex items-center gap-3">
-            <Icon i={Package} />
-            <div className="flex-1 min-w-0">
-              <b>{s.tk}</b>
-              {s.orderNo && (
-                <p className="text-xs font-semibold text-blue-600">
-                  {tr("Order ID", "លេខ Order")}: {s.orderNo}
-                </p>
-              )}
-              <p className="text-[13px] text-slate-500">
-                {tr("Shop", "ហាង")}: {s.shop} · {s.desc}
-              </p>
-            </div>
-            <Badge n={s.step} />
-          </Card>
           <ShipmentPhotosCard tk={s.tk} tr={tr} Card={Card} />
           <CustOrderInfoCard
             tr={tr}
@@ -54726,35 +54766,6 @@ const CustomerApp = (() => {
             tr={tr}
             Card={Card}
           />
-
-          {parcels.length > 0 && (
-            <Card className="p-4">
-              <h2 className="font-bold text-slate-900">
-                {tr("China Tracking / Parcels", "លេខតាមដានក្នុងប្រទេសចិន")}
-              </h2>
-              <div className="mt-3 divide-y divide-slate-100 text-sm">
-                {parcels.map((x) => (
-                  <div
-                    key={x.tracking}
-                    className="py-2 flex items-center justify-between gap-3"
-                  >
-                    <b className="font-mono text-slate-900 break-all">
-                      {x.tracking}
-                    </b>
-                    {/* TK stage names are staff-only; show the customer name. */}
-                    <CnCustomerBadge
-                      status={cnOrderTableStatus({
-                        status:
-                          TK_TO_CN_STATUS[String(x.status || "").trim()] ||
-                          x.status,
-                        order_type: "direct",
-                      })}
-                    />
-                  </div>
-                ))}
-              </div>
-            </Card>
-          )}
 
           {(row.order_type !== "direct" || shipFees.length > 0) && (
             <Card className="p-5">
