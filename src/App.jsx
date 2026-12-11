@@ -31969,28 +31969,42 @@ function OriginBadge({ origin }) {
     </span>
   );
 }
-function normalizeAirLookupRow(r) {
+// AIR Indonesia order -> one lookup row (shown like a Parse Link row).
+function normalizeAirLookupRow(r, cust = null, warehouseMap = {}) {
   const a = normalizeAirRow(r);
+  const code = cust ? fmtCustomerId(cust.customer_code || "") : "";
+  const label = cust
+    ? `${code}${cust.name ? ` · ${cust.name}` : ""}`
+    : a.customer || "";
+  const branch = a.kh_branch_code || "";
+  const wh = warehouseMap[String(branch).trim().toLowerCase()] || null;
+  const total =
+    a.total_due_usd != null && a.total_due_usd !== ""
+      ? Number(a.total_due_usd)
+      : a.unit_price != null && a.unit_price !== ""
+        ? Number(a.unit_price)
+        : null;
   return {
-    ...a,
+    id: a.id,
     source: "AIR",
-    type_display: "Shipment",
+    air_row: a,
+    order_id: a.order_id,
+    type_display: "AIR Indonesia",
     order_display: a.order_id || "—",
     tk_display: a.tk || "—",
     product_display: a.product_name || "—",
     shop_display: a.shop_name || "",
-    warehouse_display: a.dest_branch_code || "—",
+    warehouse_display: wh ? wh.name || wh.code : branch || "—",
+    warehouse_code: branch,
+    warehouse_name: wh?.name || "",
     shipping_method_display: "AIR",
-    status_display: a.status || "—",
+    status_display: airDisplayStatus(a) || "—",
     updated_at: a.updated_at || a.created_at || null,
     completed: canonicalAirStatus(a.status) === "Complete Order",
     parcels: 1,
-    total_value: finHasCharge(a) ? finCharge(a) : null,
-    customer_display: a.customer || "—",
-    customer_code_display:
-      String(a.customer || "")
-        .split(" · ")[0]
-        .trim() || "—",
+    total_value: Number.isFinite(total) ? total : null,
+    customer_display: label || "—",
+    customer_code_display: code || String(label).split(" · ")[0].trim() || "—",
   };
 }
 const lookupOriginOf = (row) => (row.source === "AIR" ? "Indonesia" : "China");
@@ -32038,6 +32052,8 @@ const lookupIsCompleted = (row) =>
 const lookupHref = (row) => {
   if (row.source === "CN")
     return `/cn-orders/${encodeURIComponent(row.order_id || row.cn_order_display)}`;
+  if (row.source === "AIR")
+    return `/air-shipments/${encodeURIComponent(row.order_id || row.id)}`;
   return pkgRowHref(row);
 };
 // Receiving branch(es) of a result row. A Parse Link order with several TKs
@@ -32451,6 +32467,55 @@ function ShipmentLookup() {
           });
         }
 
+        // 3b) AIR Indonesia orders (Order ID / Shop Order ID, TK, customer)
+        let airOrders = [];
+        if (AIR_ENABLED) {
+          try {
+            let airReq = null;
+            if (isCustomerField) {
+              if (ids100.length)
+                airReq = supabase
+                  .from("air_orders")
+                  .select("*")
+                  .in("customer_id", ids100);
+            } else if (fieldKey === "order_id") {
+              airReq = supabase
+                .from("air_orders")
+                .select("*")
+                .or(`order_id.ilike.%${qa}%,shop_order_id.ilike.%${qa}%`);
+            } else if (fieldKey === "tk") {
+              airReq = supabase
+                .from("air_orders")
+                .select("*")
+                .ilike("tk", `%${qa}%`);
+            }
+            if (airReq) {
+              const { data: airData, error: airErr } = await airReq
+                .order("created_at", { ascending: false })
+                .limit(500);
+              if (airErr) throw airErr;
+              airOrders = airData || [];
+            }
+          } catch (airErr) {
+            console.warn("[shipment-lookup] AIR order search skipped", airErr);
+          }
+        }
+        const airCustById = new Map(customersFound.map((c) => [c.id, c]));
+        const airMissing = [
+          ...new Set(
+            airOrders
+              .map((o) => o.customer_id)
+              .filter((id) => id && !airCustById.has(id)),
+          ),
+        ].slice(0, 100);
+        if (airMissing.length) {
+          const { data: ac } = await supabase
+            .from("customers")
+            .select("id, customer_code, name")
+            .in("id", airMissing);
+          (ac || []).forEach((c) => airCustById.set(c.id, c));
+        }
+
         // 4) Lookup tables for the package rows (orders, containers, branches)
         const orderNos = [
           ...new Set(
@@ -32492,6 +32557,7 @@ function ShipmentLookup() {
                     ?.kh_branch_code,
               )
               .filter(Boolean),
+            ...airOrders.map((o) => o.kh_branch_code).filter(Boolean),
           ),
         ];
         const warehouseMap = {};
@@ -32518,7 +32584,15 @@ function ShipmentLookup() {
           .filter((o) => !withTk.has(o.id))
           .map(normalizeCnOrderLookupRow);
 
-        const outRows = [...chinaRows, ...cnOnlyRows];
+        const airRows = airOrders.map((o) =>
+          normalizeAirLookupRow(
+            o,
+            airCustById.get(o.customer_id),
+            warehouseMap,
+          ),
+        );
+
+        const outRows = [...chinaRows, ...cnOnlyRows, ...airRows];
         LOOKUP_CACHE.set(cacheKey, {
           customers: customersFound,
           rows: outRows,
@@ -32713,7 +32787,7 @@ function ShipmentLookup() {
         </h1>
         <p className="text-sm text-ink-600/55 mt-1">
           Choose what to search by, then enter it. Results cover Shipment
-          (Tracking Number) and Parse Link.
+          (Tracking Number), Parse Link and AIR Indonesia.
         </p>
       </div>
 
@@ -33113,7 +33187,7 @@ function ShipmentLookup() {
                               </HoverCopy>
                             </div>
                             <span
-                              className={`mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${row.type_display === "Parse Link" ? "bg-violet-50 text-violet-700" : "bg-sky-50 text-sky-700"}`}
+                              className={`mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${row.type_display === "Parse Link" ? "bg-violet-50 text-violet-700" : row.source === "AIR" ? "bg-amber-50 text-amber-700" : "bg-sky-50 text-sky-700"}`}
                             >
                               {row.type_display || "Shipment"}
                             </span>
@@ -33196,7 +33270,12 @@ function ShipmentLookup() {
                               : "—"}
                           </td>
                           <td className="px-5 py-3.5 whitespace-nowrap">
-                            {row.cn_row ? (
+                            {row.air_row ? (
+                              // AIR Indonesia: same badge as the AIR Orders page
+                              <AirStatusBadge
+                                status={airDisplayStatus(row.air_row)}
+                              />
+                            ) : row.cn_row ? (
                               // Parse Link: exactly the Parse Link Orders status
                               // (Inbound Origin, Outbound Origin, Delivery ...)
                               <CnStatusBadge
@@ -77298,6 +77377,25 @@ function SlaNotificationSettingsPanel({ notify }) {
 // Needs customer_push.sql. Each event can be switched on/off and its message
 // edited (Khmer + English). {tk} {amount} {order} {count} are replaced per alert.
 // ---------------------------------------------------------------------
+// Sections on the Customer Push page. "air_status" (old single AIR event)
+// is replaced by one event per AIR step and is no longer sent: hidden.
+const PUSH_EVENT_GROUPS = [
+  { key: "shipment", title: "Shipment", hint: "Parcel tracking (TK) updates" },
+  { key: "orders", title: "Parse Link & AIR orders", hint: "Order payment" },
+  {
+    key: "air",
+    title: "AIR Indonesia",
+    hint: "Sent when an AIR order moves to each step",
+  },
+  { key: "wallet", title: "Wallet", hint: "Customer wallet" },
+];
+function pushEventGroup(key) {
+  if (key === "air_status") return "hidden";
+  if (key.startsWith("air_")) return "air";
+  if (key.startsWith("wallet")) return "wallet";
+  if (key.startsWith("order_")) return "orders";
+  return "shipment";
+}
 function CustomerPushSettingsPanel({ notify }) {
   const { user } = useAuth();
   const [rows, setRows] = useState(null);
@@ -77427,132 +77525,149 @@ function CustomerPushSettingsPanel({ notify }) {
         </p>
       )}
 
-      {rows.map((r) => (
-        <div
-          key={r.event_key}
-          className="rounded-2xl border border-slate-200 bg-white"
-        >
-          <div className="flex items-center gap-4 p-4">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={r.enabled}
-              aria-label={`${r.label} on/off`}
-              onClick={() => {
-                const next = { ...r, enabled: !r.enabled };
-                patch(r.event_key, { enabled: next.enabled });
-                save(next);
-              }}
-              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${r.enabled ? "bg-emerald-500" : "bg-slate-300"}`}
-            >
-              <span
-                className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${r.enabled ? "left-[22px]" : "left-0.5"}`}
-              />
-            </button>
-            <div className="min-w-0 flex-1">
-              <p className="font-bold text-slate-900">{r.label}</p>
-              <p className="text-xs text-slate-500">{r.description}</p>
+      {PUSH_EVENT_GROUPS.map((g) => {
+        const list = rows.filter((r) => pushEventGroup(r.event_key) === g.key);
+        if (!list.length) return null;
+        return (
+          <section key={g.key} className="space-y-3">
+            <div className="pt-2">
+              <h3 className="text-sm font-bold uppercase tracking-wide text-slate-700">
+                {g.title}
+              </h3>
+              <p className="text-xs text-slate-500">{g.hint}</p>
             </div>
-            <button
-              type="button"
-              onClick={() => setOpen(open === r.event_key ? "" : r.event_key)}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
-            >
-              {open === r.event_key ? "Close" : "Edit message"}
-            </button>
-          </div>
-          {open === r.event_key && (
-            <div className="grid gap-4 border-t border-slate-100 p-4 md:grid-cols-2">
-              <div>
-                <p className="text-xs font-bold uppercase text-slate-400">
-                  ភាសាខ្មែរ
-                </p>
-                <label className="mt-2 block text-xs font-semibold text-slate-600">
-                  Title
-                  <input
-                    className={field}
-                    value={r.title_km}
-                    onChange={(e) =>
-                      patch(r.event_key, { title_km: e.target.value })
-                    }
-                  />
-                </label>
-                <label className="mt-2 block text-xs font-semibold text-slate-600">
-                  Message
-                  <textarea
-                    rows={3}
-                    className={field}
-                    value={r.body_km}
-                    onChange={(e) =>
-                      patch(r.event_key, { body_km: e.target.value })
-                    }
-                  />
-                </label>
-              </div>
-              <div>
-                <p className="text-xs font-bold uppercase text-slate-400">
-                  English
-                </p>
-                <label className="mt-2 block text-xs font-semibold text-slate-600">
-                  Title
-                  <input
-                    className={field}
-                    value={r.title_en}
-                    onChange={(e) =>
-                      patch(r.event_key, { title_en: e.target.value })
-                    }
-                  />
-                </label>
-                <label className="mt-2 block text-xs font-semibold text-slate-600">
-                  Message
-                  <textarea
-                    rows={3}
-                    className={field}
-                    value={r.body_en}
-                    onChange={(e) =>
-                      patch(r.event_key, { body_en: e.target.value })
-                    }
-                  />
-                </label>
-              </div>
-              {r.event_key === "unpaid_reminder" && (
-                <label className="text-xs font-semibold text-slate-600">
-                  Send every day at (Phnom Penh time)
-                  <select
-                    className={field}
-                    value={r.remind_hour}
-                    onChange={(e) =>
-                      patch(r.event_key, {
-                        remind_hour: Number(e.target.value),
-                      })
-                    }
+            {list.map((r) => (
+              <div
+                key={r.event_key}
+                className="rounded-2xl border border-slate-200 bg-white"
+              >
+                <div className="flex items-center gap-4 p-4">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={r.enabled}
+                    aria-label={`${r.label} on/off`}
+                    onClick={() => {
+                      const next = { ...r, enabled: !r.enabled };
+                      patch(r.event_key, { enabled: next.enabled });
+                      save(next);
+                    }}
+                    className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${r.enabled ? "bg-emerald-500" : "bg-slate-300"}`}
                   >
-                    {Array.from({ length: 24 }, (_, h) => (
-                      <option key={h} value={h}>
-                        {String(h).padStart(2, "0")}:00
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <p className="text-xs text-slate-400 md:col-span-2">
-                Placeholders: <code>{"{tk}"}</code> <code>{"{amount}"}</code>{" "}
-                <code>{"{order}"}</code> <code>{"{count}"}</code>
-              </p>
-              <div className="flex justify-end md:col-span-2">
-                <button
-                  type="button"
-                  disabled={busy === r.event_key || !dirty(r)}
-                  onClick={() => save(r)}
-                  className="h-10 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white disabled:opacity-40"
-                >
-                  {busy === r.event_key ? "Saving…" : "Save message"}
-                </button>
+                    <span
+                      className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${r.enabled ? "left-[22px]" : "left-0.5"}`}
+                    />
+                  </button>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold text-slate-900">{r.label}</p>
+                    <p className="text-xs text-slate-500">{r.description}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpen(open === r.event_key ? "" : r.event_key)
+                    }
+                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                  >
+                    {open === r.event_key ? "Close" : "Edit message"}
+                  </button>
+                </div>
+                {open === r.event_key && (
+                  <div className="grid gap-4 border-t border-slate-100 p-4 md:grid-cols-2">
+                    <div>
+                      <p className="text-xs font-bold uppercase text-slate-400">
+                        ភាសាខ្មែរ
+                      </p>
+                      <label className="mt-2 block text-xs font-semibold text-slate-600">
+                        Title
+                        <input
+                          className={field}
+                          value={r.title_km}
+                          onChange={(e) =>
+                            patch(r.event_key, { title_km: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label className="mt-2 block text-xs font-semibold text-slate-600">
+                        Message
+                        <textarea
+                          rows={3}
+                          className={field}
+                          value={r.body_km}
+                          onChange={(e) =>
+                            patch(r.event_key, { body_km: e.target.value })
+                          }
+                        />
+                      </label>
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold uppercase text-slate-400">
+                        English
+                      </p>
+                      <label className="mt-2 block text-xs font-semibold text-slate-600">
+                        Title
+                        <input
+                          className={field}
+                          value={r.title_en}
+                          onChange={(e) =>
+                            patch(r.event_key, { title_en: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label className="mt-2 block text-xs font-semibold text-slate-600">
+                        Message
+                        <textarea
+                          rows={3}
+                          className={field}
+                          value={r.body_en}
+                          onChange={(e) =>
+                            patch(r.event_key, { body_en: e.target.value })
+                          }
+                        />
+                      </label>
+                    </div>
+                    {r.event_key === "unpaid_reminder" && (
+                      <label className="text-xs font-semibold text-slate-600">
+                        Send every day at (Phnom Penh time)
+                        <select
+                          className={field}
+                          value={r.remind_hour}
+                          onChange={(e) =>
+                            patch(r.event_key, {
+                              remind_hour: Number(e.target.value),
+                            })
+                          }
+                        >
+                          {Array.from({ length: 24 }, (_, h) => (
+                            <option key={h} value={h}>
+                              {String(h).padStart(2, "0")}:00
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <p className="text-xs text-slate-400 md:col-span-2">
+                      Placeholders: <code>{"{tk}"}</code>{" "}
+                      <code>{"{amount}"}</code> <code>{"{order}"}</code>{" "}
+                      <code>{"{count}"}</code>
+                    </p>
+                    <div className="flex justify-end md:col-span-2">
+                      <button
+                        type="button"
+                        disabled={busy === r.event_key || !dirty(r)}
+                        onClick={() => save(r)}
+                        className="h-10 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white disabled:opacity-40"
+                      >
+                        {busy === r.event_key ? "Saving…" : "Save message"}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
-          )}
-        </div>
-      ))}
+            ))}
+          </section>
+        );
+      })}
     </div>
   );
 }
