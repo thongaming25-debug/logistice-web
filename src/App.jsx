@@ -109200,6 +109200,29 @@ html.cb-admin-dark .brt-dr-day.is-today{color:#FFD43B;}
 html.cb-admin-dark .brt-dr-preset{color:#d4d4d4;}
 html.cb-admin-dark .brt-dr-preset:hover{background:#262626;}
 html.cb-admin-dark .brt-dr-apply{background:#FFD43B;color:#111;}
+/* ===== Brathna KPI cards (admin): clean white card, small colour tab, solid round icon ===== */
+html body .cb-app :is(.cbx-kpi-pro .cbx-kpi-cell,.cb-stat.cb-stat-pro,.jz-pro-stat,.jz-pc){background:var(--cbx-card,#fff)!important;border:1px solid #e7e7ea!important;border-radius:16px!important;box-shadow:0 1px 2px rgba(16,24,40,.04)!important;transition:transform .18s cubic-bezier(.2,.8,.2,1),box-shadow .18s,border-color .18s!important;}
+html body .cb-app :is(.cbx-kpi-pro .cbx-kpi-cell,.cb-stat.cb-stat-pro,.jz-pro-stat,.jz-pc)::after{display:none!important;}
+html body .cb-app :is(.cbx-kpi-pro .cbx-kpi-cell,.cb-stat.cb-stat-pro,.jz-pro-stat,.jz-pc)::before{content:""!important;position:absolute!important;left:20px!important;right:auto!important;top:0!important;width:30px!important;height:4px!important;border-radius:0 0 5px 5px!important;background:var(--kc,#111)!important;opacity:1!important;}
+html body .cb-app :is(.cbx-kpi-pro .cbx-kpi-cell,.cb-stat.cb-stat-pro,.jz-pro-stat,.jz-pc) .cbx-kpi-ico{width:38px!important;height:38px!important;border-radius:999px!important;color:#fff!important;background:var(--kc,#111)!important;box-shadow:0 6px 14px -7px var(--kc,#111)!important;}
+html body .cb-app :is(.cbx-kpi-pro .cbx-kpi-cell,.cb-stat.cb-stat-pro,.jz-pro-stat,.jz-pc) .cbx-kpi-ico svg{width:18px;height:18px;}
+html body .cb-app :is(.cbx-kpi-pro .cbx-kpi-link,.jz-pc):hover,html body .cb-app .cbx-kpi-link:hover .cb-stat.cb-stat-pro{transform:translateY(-2px)!important;border-color:#d4d4d8!important;box-shadow:0 14px 26px -16px rgba(16,24,40,.35)!important;}
+html body .cb-app .cbx-kpi-pro .cbx-kpi-cell.is-on{background:#FFFBEB!important;border-color:#111!important;box-shadow:0 0 0 1px #111,0 12px 24px -16px rgba(0,0,0,.4)!important;}
+html body .cb-app .jz-pro-stat.is-grand{background:#111!important;border-color:#111!important;}
+html body .cb-app .jz-pro-stat.is-grand *{color:rgba(255,255,255,.7)!important;}
+html body .cb-app .jz-pro-stat.is-grand .tabular-nums{color:#FFD43B!important;}
+html body .cb-app .jz-pro-stat.is-grand .cbx-kpi-ico{background:#FFD43B!important;box-shadow:none!important;}
+html body .cb-app .jz-pro-stat.is-grand .cbx-kpi-ico,html body .cb-app .jz-pro-stat.is-grand .cbx-kpi-ico *{color:#111!important;}
+html body .cb-app .jz-pro::before{left:20px;right:auto;width:30px;height:4px;border-radius:0 0 5px 5px;background:var(--kc);}
+html body .cb-app .jz-pro-head{background:var(--cbx-card,#fff);}
+html body .cb-app .jz-pro-gicon{border-radius:999px;color:#fff;background:var(--kc);box-shadow:0 6px 14px -7px var(--kc);}
+html.cb-admin-dark body .cb-app :is(.cbx-kpi-pro .cbx-kpi-cell,.cb-stat.cb-stat-pro,.jz-pro-stat,.jz-pc){background:#1b1b1b!important;border-color:#2c2c2c!important;}
+html.cb-admin-dark body .cb-app .cbx-kpi-pro .cbx-kpi-cell.is-on{background:rgba(255,212,59,.08)!important;border-color:#FFD43B!important;box-shadow:0 0 0 1px #FFD43B!important;}
+html.cb-admin-dark body .cb-app .jz-pro-stat.is-grand{background:#FFD43B!important;border-color:#FFD43B!important;}
+html.cb-admin-dark body .cb-app .jz-pro-stat.is-grand *{color:rgba(0,0,0,.65)!important;}
+html.cb-admin-dark body .cb-app .jz-pro-stat.is-grand .tabular-nums{color:#111!important;}
+html.cb-admin-dark body .cb-app .jz-pro-stat.is-grand .cbx-kpi-ico{background:#111!important;}
+html.cb-admin-dark body .cb-app .jz-pro-stat.is-grand .cbx-kpi-ico,html.cb-admin-dark body .cb-app .jz-pro-stat.is-grand .cbx-kpi-ico *{color:#FFD43B!important;}
 
 `;
 
