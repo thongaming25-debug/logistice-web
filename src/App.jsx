@@ -2771,6 +2771,11 @@ const DEFAULT_SYSTEM_SETTINGS = {
     cargoPolicies: JSON.parse(JSON.stringify(DEFAULT_CARGO_POLICIES)),
     // Air freight is charged per KG (Land / Sea share the S/M/L + CBM tables).
     airRatePerKg: 0,
+    // AIR Indonesia orders: shipping fee = max(weight, minimum) × rate,
+    // charged when staff record the weight at the chosen warehouse step.
+    airIndoRatePerKg: 0,
+    airIndoMinKg: 0,
+    airIndoChargeAt: "Received at Indonesia Warehouse",
     effectiveDate: new Date().toISOString().slice(0, 10),
     policyName: "Default Shipping Policy",
   },
@@ -18658,6 +18663,7 @@ const STAT_TONE_HEX = {
   red: "#dc2626",
   ink: "#475569",
   violet: "#7c3aed",
+  sky: "#0284c7",
 };
 
 function StatStrip({ items }) {
@@ -35169,8 +35175,8 @@ function labelPageHtml(d, codes, brand = {}) {
     ${cell(e(d.measureCap), d.measureVal, d.measureSub)}
     ${brand.showFreight !== false ? cell("Freight", d.price, d.priceSub || "Total Freight") : blank}
     ${brand.showMethod !== false && d.shipMethod ? cell("Shipping", d.shipMethod.toUpperCase(), method) : blank}
-    ${cell("Route", `${d.origin} → ${d.branchCode}`, "China → Cambodia")}
-    ${brand.showContainer !== false ? cell("Container", d.containerNo, d.containerSub) : blank}
+    ${cell("Route", `${d.origin} → ${d.branchCode}`, d.routeSub || "China → Cambodia")}
+    ${d.extraCell ? cell(e(d.extraCell.cap), d.extraCell.val, d.extraCell.sub) : brand.showContainer !== false ? cell("Container", d.containerNo, d.containerSub) : blank}
   </div>
   <div class="ft"><span>${e(brand.name || "Brathna Logistics")}</span><span>Handle with care</span></div>
 </div>`;
@@ -35193,7 +35199,14 @@ function printHtmlHidden(html) {
   f.srcdoc = html;
 }
 
-function PrintLabelModal({ open, onClose, pkg, custId, custName }) {
+function PrintLabelModal({
+  open,
+  onClose,
+  pkg,
+  custId,
+  custName,
+  startIdx = 0,
+}) {
   const { rows: whRows } = useWarehouses();
   const systemSettings = useSystemSettings();
 
@@ -35210,7 +35223,7 @@ function PrintLabelModal({ open, onClose, pkg, custId, custName }) {
   const cur = pkg;
 
   useEffect(() => {
-    if (open) setIdx(0);
+    if (open) setIdx(startIdx || 0);
   }, [open, pkg?.tk]);
 
   // Customer phone + order date (same for every label of the order).
@@ -35218,10 +35231,16 @@ function PrintLabelModal({ open, onClose, pkg, custId, custName }) {
     if (!open || !pkg) return;
     let alive = true;
     setPhone(pkg.phone || "—");
-    setOrderDate(pkg.updated_at ? formatIso(pkg.updated_at) : "—");
+    setOrderDate(
+      pkg.label_date
+        ? formatIso(pkg.label_date)
+        : pkg.updated_at
+          ? formatIso(pkg.updated_at)
+          : "—",
+    );
     // Label date = the day the TK arrived at the destination (first
     // "Arrived Destination" row in status_history).
-    if (supabase && pkg.tk) {
+    if (supabase && pkg.tk && !pkg.label_date) {
       supabase
         .from("status_history")
         .select("status,created_at")
@@ -35286,35 +35305,37 @@ function PrintLabelModal({ open, onClose, pkg, custId, custName }) {
   const wh = whRows.find((x) => x.code === cur.dest_branch_code);
   // One entry per physical label. A TK holding parcels of different sizes gets
   // a label per parcel showing THAT parcel's own size and freight.
-  const labelParts = (() => {
-    const extra = extraPartsOf(cur);
-    if (!extra.length) return null;
-    const extraQty = extra.reduce((a, x) => a + (Number(x.qty) || 1), 0);
-    const mainQty = Math.max(1, total - extraQty);
-    const extraFee = extra.reduce((a, x) => a + (Number(x.fee) || 0), 0);
-    const mainFee = Math.max(0, (Number(cur.freight_fee) || 0) - extraFee);
-    const out = [];
-    for (let k = 0; k < mainQty; k++)
-      out.push({
-        ...labelMeasure(cur),
-        weight: cur.weight_kg ?? cur.weight,
-        price: mainFee,
-      });
-    extra.forEach((x) => {
-      const q = Number(x.qty) || 1;
-      for (let k = 0; k < q; k++)
+  const labelParts =
+    cur.label_parts ||
+    (() => {
+      const extra = extraPartsOf(cur);
+      if (!extra.length) return null;
+      const extraQty = extra.reduce((a, x) => a + (Number(x.qty) || 1), 0);
+      const mainQty = Math.max(1, total - extraQty);
+      const extraFee = extra.reduce((a, x) => a + (Number(x.fee) || 0), 0);
+      const mainFee = Math.max(0, (Number(cur.freight_fee) || 0) - extraFee);
+      const out = [];
+      for (let k = 0; k < mainQty; k++)
         out.push({
-          ...labelMeasure({
-            size_class: x.size_class,
-            package_type: x.package_type,
-            cbm: x.cbm,
-          }),
-          weight: x.weight_kg,
-          price: (Number(x.fee) || 0) / q,
+          ...labelMeasure(cur),
+          weight: cur.weight_kg ?? cur.weight,
+          price: mainFee,
         });
-    });
-    return out;
-  })();
+      extra.forEach((x) => {
+        const q = Number(x.qty) || 1;
+        for (let k = 0; k < q; k++)
+          out.push({
+            ...labelMeasure({
+              size_class: x.size_class,
+              package_type: x.package_type,
+              cbm: x.cbm,
+            }),
+            weight: x.weight_kg,
+            price: (Number(x.fee) || 0) / q,
+          });
+      });
+      return out;
+    })();
   function dataFor(x, i, c) {
     const cno = x.container_no || x.container || "—";
     const part = labelParts?.[i];
@@ -35337,6 +35358,9 @@ function PrintLabelModal({ open, onClose, pkg, custId, custName }) {
             measureSub: part.measureSub,
           }
         : labelMeasure(x)),
+      ...(x.label_measure && !part ? x.label_measure : {}),
+      routeSub: x.label_route_sub || "",
+      extraCell: x.label_extra || null,
       // Only when the method is really known (Parse Link order / TK); never guessed.
       shipMethod:
         normShipMethod(x.cn_order_id && CN_SHIP_METHOD_BY_ID[x.cn_order_id]) ||
@@ -36906,7 +36930,9 @@ function DetailPaymentCard({
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <b className="tabular-nums">{money(l.amount)}</b>
+                {l.amountNode ?? (
+                  <b className="tabular-nums">{money(l.amount)}</b>
+                )}
                 {l.badge}
               </div>
             </div>
@@ -37419,7 +37445,7 @@ function ShelfLogModal({ open, tks, onClose }) {
 }
 
 // "History ▾" dropdown shared by Shipment and Parse Link details.
-function HistoryMenu({ tks, onTracking, className }) {
+function HistoryMenu({ tks, logTks, onTracking, className }) {
   const [menu, setMenu] = useState(false);
   const [which, setWhich] = useState(null); // "shelf" | "package"
   const items = [
@@ -37488,7 +37514,7 @@ function HistoryMenu({ tks, onTracking, className }) {
       />
       <PackageLogModal
         open={which === "package"}
-        tks={tks}
+        tks={logTks || tks}
         onClose={() => setWhich(null)}
       />
     </div>
@@ -37847,10 +37873,20 @@ function DetailRowMenu({ actions, label = "Row actions" }) {
   );
 }
 
-function DetailPackageTab({ rows, shippingMethod, onCopy, onAddParcel }) {
+function DetailPackageTab({
+  rows,
+  shippingMethod,
+  onCopy,
+  onAddParcel,
+  groupDefs = DETAIL_PKG_GROUPS,
+  sizeLabel = "Size",
+  measuredLabel = "measured",
+  emptyText = "No packages yet. They appear here once the tracking number is scanned at Inbound Origin.",
+}) {
   const [sel, setSel] = useState(null);
-  const stageOf = (r) => (PACKAGE_STAGES.includes(r.status) ? r.status : "");
-  const groups = DETAIL_PKG_GROUPS.map((g) => ({
+  const knownStages = groupDefs.flatMap((g) => g.stages);
+  const stageOf = (r) => (knownStages.includes(r.status) ? r.status : "");
+  const groups = groupDefs.map((g) => ({
     ...g,
     rows: rows.filter(
       (r) =>
@@ -37880,7 +37916,7 @@ function DetailPackageTab({ rows, shippingMethod, onCopy, onAddParcel }) {
               <span
                 className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${measured === rows.length ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-700"}`}
               >
-                {measured}/{rows.length} measured
+                {measured}/{rows.length} {measuredLabel}
               </span>
             )}
             {shippingMethod && (
@@ -37903,8 +37939,7 @@ function DetailPackageTab({ rows, shippingMethod, onCopy, onAddParcel }) {
 
       {rows.length === 0 ? (
         <p className="border-t border-slate-100 px-5 py-6 text-sm text-slate-400">
-          No packages yet. They appear here once the tracking number is scanned
-          at Inbound Origin.
+          {emptyText}
         </p>
       ) : (
         <>
@@ -37938,7 +37973,7 @@ function DetailPackageTab({ rows, shippingMethod, onCopy, onAddParcel }) {
                   <th className="px-3 py-3">Status</th>
                   <th className="px-3 py-3">Tracking number</th>
                   <th className="px-3 py-3">Quantity</th>
-                  <th className="px-3 py-3">Size</th>
+                  <th className="px-3 py-3">{sizeLabel}</th>
                   <th className="px-3 py-3">Costing</th>
                   <th className="px-4 py-3 text-right">Prices</th>
                   {hasActions && (
@@ -37969,7 +38004,7 @@ function DetailPackageTab({ rows, shippingMethod, onCopy, onAddParcel }) {
                             )}
                             {!r.hasSize && (
                               <span className="rounded-md border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-600">
-                                Needs check
+                                {r.needLabel || "Needs check"}
                               </span>
                             )}
                           </div>
@@ -37980,7 +38015,9 @@ function DetailPackageTab({ rows, shippingMethod, onCopy, onAddParcel }) {
                       </div>
                     </td>
                     <td className="border-t border-slate-100 px-3 py-4">
-                      {r.status ? (
+                      {r.statusNode ? (
+                        r.statusNode
+                      ) : r.status ? (
                         <StatusBadge
                           label={tkUnifiedLabel(
                             pkgDisplayStatus({ ...r.source, status: r.status }),
@@ -38018,7 +38055,9 @@ function DetailPackageTab({ rows, shippingMethod, onCopy, onAddParcel }) {
                       )}
                     </td>
                     <td className="border-t border-slate-100 px-3 py-4 text-[15px] font-medium text-slate-900">
-                      {r.dims ? (
+                      {r.sizeNode ? (
+                        r.sizeNode
+                      ) : r.dims ? (
                         <BoxSizeCell dims={r.dims} box={r.box} />
                       ) : (
                         <span className="text-slate-300">—</span>
@@ -38034,7 +38073,9 @@ function DetailPackageTab({ rows, shippingMethod, onCopy, onAddParcel }) {
                       )}
                     </td>
                     <td className="border-t border-slate-100 px-4 py-4 text-right text-base font-extrabold tabular-nums text-slate-950">
-                      {r.price != null ? (
+                      {r.priceNode ? (
+                        r.priceNode
+                      ) : r.price != null ? (
                         money(r.price)
                       ) : (
                         <span className="font-normal text-slate-300">—</span>
@@ -43198,7 +43239,7 @@ const CustomerApp = (() => {
       const { data, error } = await supabase
         .from("air_orders")
         .select(
-          "id,order_id,customer_id,customer,shop_name,product_name,variant,quantity,items,tk,status,unit_price,total_due_usd,amount_paid_usd,payment_status,created_at,updated_at",
+          "id,order_id,customer_id,customer,shop_name,product_name,variant,quantity,items,tk,status,unit_price,total_due_usd,amount_paid_usd,payment_status,weight_kg,ship_fee_usd,ship_paid_usd,created_at,updated_at",
         )
         .order("created_at", { ascending: false });
       if (!error) {
@@ -43454,6 +43495,29 @@ const CustomerApp = (() => {
                 "Order នេះមិនមែនកំពុងរង់ចាំបង់ប្រាក់ទៀតទេ។ សូម Refresh ហើយព្យាយាមម្ដងទៀត។",
               )
             : error.message || tr("Payment failed.", "ការបង់ប្រាក់បរាជ័យ។");
+    };
+    // AIR shipping fee (per KG): wallet + PIN, like the China shipping fee.
+    const payAirShipping = async (airId, amount) => {
+      if (!supabase)
+        return tr(
+          "Payment service is unavailable.",
+          "សេវាបង់ប្រាក់មិនអាចប្រើបានទេ។",
+        );
+      if (!(await requestPin(amount))) return pinCancelledMsg();
+      const { error } = await supabase.rpc("pay_air_shipping_fee", {
+        p_air_id: airId,
+        p_method: "wallet",
+      });
+      await refreshMoney();
+      if (!error) return null;
+      return /pin_required/i.test(error.message || "")
+        ? pinMissingMsg()
+        : /insufficient/i.test(error.message || "")
+          ? tr(
+              "Your wallet balance is not enough. Please contact staff to top up.",
+              "សមតុល្យកាបូបមិនគ្រប់គ្រាន់ទេ។ សូមទាក់ទងបុគ្គលិកដើម្បីបញ្ចូលប្រាក់។",
+            )
+          : error.message || tr("Payment failed.", "ការបង់ប្រាក់បរាជ័យ។");
     };
     const loadAddrs = async () => {
       const { data } = await supabase
@@ -44251,6 +44315,7 @@ const CustomerApp = (() => {
       payShippingMany,
       payCnOrder,
       payAirOrder,
+      payAirShipping,
       pinStatus,
       setPinStatus,
       pinReq,
@@ -48521,7 +48586,16 @@ const CustomerApp = (() => {
   // ---------- AIR Shipment Detail ----------
   function AirDetail() {
     const { orderId } = useParams();
-    const { airShips, tr, lang, wallet, payAirOrder, me, branches } = useApp();
+    const {
+      airShips,
+      tr,
+      lang,
+      wallet,
+      payAirOrder,
+      payAirShipping,
+      me,
+      branches,
+    } = useApp();
     const nav = useNavigate();
     const [khBranch, setKhBranch] = useState("");
     const [payBusy, setPayBusy] = useState(false);
@@ -48646,6 +48720,8 @@ const CustomerApp = (() => {
     const waiting = airNeedsPayment(row);
     const outstanding = airOutstanding(row);
     const walletCanPay = Number(wallet?.balance || 0) + 0.005 >= outstanding;
+    const shipDue = airShipDue(row);
+    const shipCanPay = Number(wallet?.balance || 0) + 0.005 >= shipDue;
     const lines = airItemsOf(row);
     const qtyTotal =
       lines.reduce((n, it) => n + (Number(it.quantity) || 0), 0) ||
@@ -48829,6 +48905,58 @@ const CustomerApp = (() => {
             )}
           </Card>
 
+          {row.ship_fee_usd != null && !refunded && (
+            <Card className="p-5">
+              <h2 className="font-bold mb-3 flex items-center gap-2">
+                <Icons.Truck size={18} className="text-slate-700" />
+                {tr("Shipping Fee", "ថ្លៃដឹកជញ្ជូន")}
+              </h2>
+              <div className="space-y-2 text-sm">
+                <CnPriceRow
+                  label={tr("Weight", "ទម្ងន់")}
+                  value={airKgText(row)}
+                />
+                <CnPriceRow
+                  label={tr("Rate", "តម្លៃ")}
+                  value={`${money(row.ship_rate_usd)} / KG`}
+                />
+                <CnPriceRow
+                  label={tr("Shipping fee", "ថ្លៃដឹក")}
+                  value={<b>{money(row.ship_fee_usd)}</b>}
+                />
+                {shipDue > 0.005 && (
+                  <CnPriceRow
+                    label={tr("My wallet", "កាបូបរបស់ខ្ញុំ")}
+                    value={
+                      <b
+                        className={
+                          shipCanPay ? "text-slate-900" : "text-red-600"
+                        }
+                      >
+                        {money(wallet?.balance || 0)}
+                      </b>
+                    }
+                  />
+                )}
+              </div>
+              {shipDue > 0.005 ? (
+                !shipCanPay && (
+                  <p className="mt-3 rounded-xl bg-amber-50 text-amber-700 text-xs px-3 py-2.5">
+                    {tr(
+                      `Your wallet balance is not enough. You need ${money(shipDue - Number(wallet?.balance || 0))} more — please top up with our staff, then come back to pay.`,
+                      `សមតុល្យកាបូបរបស់អ្នកមិនគ្រប់គ្រាន់ទេ។ អ្នកត្រូវការបន្ថែម ${money(shipDue - Number(wallet?.balance || 0))} — សូមបញ្ចូលទឹកប្រាក់ជាមួយបុគ្គលិក រួចត្រឡប់មកបង់ម្តងទៀត។`,
+                    )}
+                  </p>
+                )
+              ) : (
+                <p className="mt-3 rounded-xl bg-green-50 text-green-700 text-sm font-semibold px-3 py-2.5 flex items-center gap-2">
+                  <Check size={16} />
+                  {tr("Shipping fee paid", "បានបង់ថ្លៃដឹករួចរាល់")}
+                </p>
+              )}
+            </Card>
+          )}
+
           {/* Like Parse Link: the status timeline shows once the order is paid. */}
           {!waiting && (
             <Card className="p-5">
@@ -48945,6 +49073,37 @@ const CustomerApp = (() => {
             </Card>
           )}
         </div>
+        {!waiting && shipDue > 0.005 && !refunded && (
+          <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30">
+            <Btn
+              data-haptic
+              loading={payBusy}
+              disabled={payBusy || !shipCanPay}
+              onClick={async () => {
+                setPayBusy(true);
+                setPayError("");
+                const err = await payAirShipping(row.id, shipDue);
+                setPayBusy(false);
+                if (err) {
+                  setPayError(err);
+                  emitCBToast(
+                    "err",
+                    tr("Payment failed", "ការបង់ប្រាក់បរាជ័យ"),
+                    err,
+                  );
+                  return;
+                }
+                setPayNonce((n) => n + 1);
+              }}
+            >
+              <Icons.Truck size={18} />
+              {tr(
+                `Pay shipping ${money(shipDue)} from Wallet`,
+                `បង់ថ្លៃដឹក ${money(shipDue)} ពីកាបូប`,
+              )}
+            </Btn>
+          </div>
+        )}
         {waiting && (
           <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30">
             <Btn
@@ -49123,6 +49282,15 @@ const CustomerApp = (() => {
         "បង់ប្រាក់ Order ផ្លូវអាកាស (សាច់ប្រាក់)",
       ),
       air_order_refund: tr("AIR order refund", "សងប្រាក់ Order ផ្លូវអាកាស"),
+      air_shipping_payment_wallet: tr("AIR shipping fee", "ថ្លៃដឹក AIR"),
+      air_shipping_payment_cash: tr(
+        "AIR shipping fee (cash)",
+        "ថ្លៃដឹក AIR (សាច់ប្រាក់)",
+      ),
+      air_shipping_payment_refund: tr(
+        "AIR shipping fee refunded",
+        "សងថ្លៃដឹក AIR វិញ",
+      ),
       cn_order_payment_wallet: tr(
         "Parse Link order payment from Wallet",
         "បានបង់ Parse Link Order ពី Wallet",
@@ -60827,6 +60995,220 @@ function airNeedsPayment(r) {
     airOutstanding(r) > 0.005
   );
 }
+// AIR shipping fee per KG (sql/part30). Staff record the weight at the step
+// chosen in Settings → Shipping & Pricing; the DB computes the fee from the
+// stored rate (this preview only mirrors it).
+const AIR_SHIP_STEPS = [
+  "Received at Indonesia Warehouse",
+  "Received at Cambodia Warehouse",
+];
+function airShipSettings() {
+  const s = getSystemSettings().shipping || {};
+  return {
+    rate: Number(s.airIndoRatePerKg) || 0,
+    minKg: Number(s.airIndoMinKg) || 0,
+    chargeAt: AIR_SHIP_STEPS.includes(s.airIndoChargeAt)
+      ? s.airIndoChargeAt
+      : "Received at Indonesia Warehouse",
+  };
+}
+// The weight (KG) form opens on the Update to this step and on the later
+// warehouse step too, while the order is not weighed / paid yet. Optional.
+function airWeighStep(next) {
+  return AIR_SHIP_STEPS.includes(canonicalAirStatus(next));
+}
+// "Need check": the order reached the weighing step but has no weight yet,
+// or the weight is saved while the rate per KG was still 0.
+const AIR_PKG_GROUPS = [
+  {
+    id: "pending",
+    label: "Pending",
+    icon: Icons.Clock,
+    stages: [
+      "Order Processing",
+      "In Transit",
+      "Received at Indonesia Warehouse",
+    ],
+  },
+  {
+    id: "progress",
+    label: "In-Progress",
+    icon: Icons.Plane,
+    stages: ["Departed Indonesia Warehouse", "Received at Cambodia Warehouse"],
+  },
+  {
+    id: "completed",
+    label: "Completed",
+    icon: Icons.CircleCheck,
+    stages: ["Complete Order", "Refund Order"],
+  },
+];
+function airExtraParcels(r) {
+  return Array.isArray(r?.extra_parcels) ? r.extra_parcels : [];
+}
+// Total KG of all parcels (parcel #1 + added parcels).
+function airTotalKg(r) {
+  if (r?.weight_kg == null) return null;
+  const t =
+    Number(r.weight_kg) +
+    airExtraParcels(r).reduce((a, x) => a + (Number(x.weight_kg) || 0), 0);
+  return Math.round(t * 1000) / 1000;
+}
+function airKgText(r) {
+  const t = airTotalKg(r);
+  if (t == null) return null;
+  const n = 1 + airExtraParcels(r).length;
+  return n > 1 ? `${t} KG (${n} parcels)` : `${t} KG`;
+}
+function AirNeedCheckBadge() {
+  return (
+    <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700">
+      Need check
+    </span>
+  );
+}
+// One AIR order = one parcel row in the Package tab (KG instead of CBM).
+function airPackageRow(r, { actions } = {}) {
+  const kg = r.weight_kg != null ? Number(r.weight_kg) : null;
+  const rate = r.ship_rate_usd != null ? Number(r.ship_rate_usd) : null;
+  const minKg = airShipSettings().minKg;
+  const charged = kg != null ? Math.max(kg, rate != null ? minKg : 0) : null;
+  const status = canonicalAirStatus(r.status);
+  return {
+    key: r.id || r.tk,
+    index: 1,
+    source: r,
+    actions: actions || [],
+    tracking: r.tk || "",
+    status,
+    statusNode: <AirStatusBadge status={airDisplayStatus(r)} />,
+    typeLabel: "KG package",
+    hasSize: kg != null && r.ship_fee_usd != null,
+    needLabel: kg == null ? "Needs check" : "Rate not set",
+    qty: r.quantity ?? null,
+    sizeNode:
+      kg != null ? (
+        <span className="inline-flex items-center gap-2">
+          <Icons.Scale size={16} className="text-slate-400" />
+          {+kg.toFixed(3)} kg
+        </span>
+      ) : null,
+    costing:
+      kg != null && rate != null
+        ? `${+charged.toFixed(3)} KG × ${money(rate)}`
+        : null,
+    price:
+      r.ship_fee_usd != null
+        ? Math.round(
+            (Number(r.ship_fee_usd) -
+              airExtraParcels(r).reduce(
+                (a, x) => a + (Number(x.fee) || 0),
+                0,
+              )) *
+              100,
+          ) / 100
+        : null,
+    priceNode:
+      r.ship_fee_usd == null && airShipStepReached(r) ? (
+        <AirNeedCheckBadge />
+      ) : null,
+  };
+}
+function airExtraPackageRows(r, { onUpdate, onDelete, onPrint } = {}) {
+  const rate = r.ship_rate_usd != null ? Number(r.ship_rate_usd) : null;
+  const minKg = airShipSettings().minKg;
+  return airExtraParcels(r).map((x, k) => {
+    const kg = Number(x.weight_kg) || 0;
+    const fee = x.fee != null ? Number(x.fee) : null;
+    return {
+      key: `${r.id}-x${k}`,
+      index: k + 2,
+      source: r,
+      tracking: r.tk || "",
+      status: canonicalAirStatus(r.status),
+      statusNode: <AirStatusBadge status={airDisplayStatus(r)} />,
+      typeLabel: "KG package",
+      hasSize: fee != null,
+      needLabel: "Rate not set",
+      qty: 1,
+      sizeNode: (
+        <span className="inline-flex items-center gap-2">
+          <Icons.Scale size={16} className="text-slate-400" />
+          {+kg.toFixed(3)} kg
+        </span>
+      ),
+      costing:
+        rate != null
+          ? `${+Math.max(kg, minKg).toFixed(3)} KG × ${money(rate)}`
+          : null,
+      price: fee,
+      actions: [
+        ...(onPrint
+          ? [
+              {
+                key: "print",
+                label: "Print",
+                icon: Icons.Printer,
+                onClick: () => onPrint(k + 1),
+              },
+            ]
+          : []),
+        ...(onUpdate
+          ? [
+              {
+                key: "update",
+                label: "Update weight",
+                icon: Icons.Scale,
+                tone: "blue",
+                onClick: () => onUpdate(k),
+              },
+            ]
+          : []),
+        ...(onDelete
+          ? [
+              {
+                key: "delete",
+                label: "Delete parcel",
+                icon: Icons.Trash2,
+                tone: "red",
+                onClick: () => onDelete(k),
+              },
+            ]
+          : []),
+      ],
+    };
+  });
+}
+function airShipNeedsCheck(r) {
+  if (!r || Number(r.ship_paid_usd) > 0) return false;
+  if (r.payment_status === "Cancelled") return false;
+  if (canonicalAirStatus(r.status) === AIR_ORDER_TERMINAL) return false;
+  return (
+    airShipStepReached(r) && (r.weight_kg == null || r.ship_fee_usd == null)
+  );
+}
+function airShipFeePreview(kg) {
+  const { rate, minKg } = airShipSettings();
+  const k = Number(kg);
+  if (!(k > 0) || !(rate > 0)) return null;
+  return Math.round(Math.max(k, minKg) * rate * 100) / 100;
+}
+function airShipDue(r) {
+  if (!r || r.payment_status === "Cancelled") return 0;
+  if (canonicalAirStatus(r.status) === "Refund Order") return 0;
+  return Math.max(
+    0,
+    Math.round(
+      ((Number(r.ship_fee_usd) || 0) - (Number(r.ship_paid_usd) || 0)) * 100,
+    ) / 100,
+  );
+}
+// Weight can be (re)entered once the order reached the weighing step and
+// until the shipping fee is paid.
+function airShipStepReached(r) {
+  const i = airStatusIndex(r?.status);
+  return i >= 0 && i >= airStatusIndex(AIR_SHIP_STEPS[0]);
+}
 // An unpaid order cancelled by staff (cancel_air_order, sql/part22): stored as
 // the terminal "Refund Order" with payment_status "Cancelled" → shown "Cancelled".
 const AIR_CANCELLED = "Cancelled";
@@ -62672,17 +63054,93 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
   );
 }
 
+// Measurement block (like the China Inbound Origin cargo form, but KG only):
+// weight → charged weight → rate → shipping fee. "optional" = may be skipped.
+function AirWeighFields({ kg, setKg, autoFocus, optional }) {
+  const cfg = airShipSettings();
+  const k = Number(kg);
+  const has = k > 0;
+  const charged = has ? Math.max(k, cfg.minKg) : null;
+  const fee = airShipFeePreview(kg);
+  return (
+    <section className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-2 text-sm font-bold text-slate-900">
+          <Icons.Scale size={16} /> Package Measurement
+        </span>
+        {optional && (
+          <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-500">
+            Optional · can skip
+          </span>
+        )}
+      </div>
+      <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+        Weight (KG){!optional && <span className="text-red-500">*</span>}
+      </label>
+      <div className="relative">
+        <input
+          type="number"
+          min="0.01"
+          step="0.01"
+          inputMode="decimal"
+          autoFocus={autoFocus}
+          className={`${WIDE_FIELD_CLS} pr-12`}
+          value={kg}
+          onChange={(e) => setKg(e.target.value)}
+          placeholder="0.00"
+        />
+        <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">
+          KG
+        </span>
+      </div>
+      <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+        {[
+          [
+            "Charged weight",
+            charged != null ? `${+charged.toFixed(3)} KG` : "—",
+          ],
+          ["Rate", cfg.rate > 0 ? `${money(cfg.rate)} / KG` : "Not set"],
+          ["Shipping fee", fee != null ? money(fee) : "Need check"],
+        ].map(([l, v]) => (
+          <div
+            key={l}
+            className="rounded-lg border border-slate-200 bg-white px-2 py-2"
+          >
+            <div className="text-[11px] text-slate-500">{l}</div>
+            <div
+              className={`mt-0.5 text-sm font-bold tabular-nums ${v === "Need check" || v === "Not set" ? "text-amber-700" : "text-slate-900"}`}
+            >
+              {v}
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="mt-2 text-xs text-slate-500">
+        {cfg.minKg > 0 ? `Minimum ${cfg.minKg} KG. ` : ""}
+        {!(cfg.rate > 0)
+          ? "Rate per KG is not set yet (Settings → Shipping & Pricing), so the fee stays Need check. "
+          : ""}
+        {optional
+          ? "Leave blank to skip — the shipping fee shows Need check and you can enter the weight later on the Package tab."
+          : ""}
+      </p>
+    </section>
+  );
+}
+
 function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
   const { user } = useAuth();
   const [tk, setTk] = useState("");
   const [note, setNote] = useState("");
   const [next, setNext] = useState("");
+  const [kg, setKg] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     if (open && row) {
       setNext(airNextStatus(row.status) || "");
       setTk(row.tk || "");
+      setKg(row.weight_kg != null ? String(Number(row.weight_kg)) : "");
       setNote("");
       setError("");
       setBusy(false);
@@ -62690,14 +63148,38 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
   }, [open, row]);
   if (!open || !row) return null;
   const needsTk = next === "In Transit";
+  // Weight form: both warehouse steps (optional, can be skipped).
+  const needsKg = airWeighStep(next) && !(Number(row.ship_paid_usd) > 0);
+  const kgFee = needsKg ? airShipFeePreview(kg) : null;
   async function submit(e) {
     e?.preventDefault?.();
     if (!next) return setError("This AIR Order has no next status.");
+    if (
+      next === "Complete Order" &&
+      (airShipDue(row) > 0.005 || airShipNeedsCheck(row))
+    )
+      return setError("Collect the shipping fee before completing this order.");
     if (needsTk && !tk.trim())
       return setError("Tracking Number is required before In Transit.");
+    if (needsKg && String(kg).trim() !== "" && !(Number(kg) > 0))
+      return setError("Weight must be above 0 KG, or leave it blank to skip.");
     setBusy(true);
     setError("");
     try {
+      if (
+        needsKg &&
+        supabase &&
+        Number(kg) > 0 &&
+        (Number(kg) !== Number(row.weight_kg) || row.ship_fee_usd == null) &&
+        !String(row.id).startsWith("air-local-")
+      ) {
+        const { error: wErr } = await supabase.rpc("set_air_shipping_weight", {
+          p_air_id: row.id,
+          p_weight_kg: Number(kg),
+          p_reason: null,
+        });
+        if (wErr) throw wErr;
+      }
       const by = user?.email || user?.name || "Admin",
         patch = {
           status: next,
@@ -62813,6 +63295,9 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
           </>
         )}
       </div>
+      {needsKg && (
+        <AirWeighFields kg={kg} setKg={setKg} autoFocus={!needsTk} optional />
+      )}
     </CnModalShell>
   );
 }
@@ -63403,6 +63888,316 @@ function AirPayModal({ row, onClose, onSaved }) {
   );
 }
 
+// ---- AIR shipping fee (per KG) modals -------------------------------------
+// Add a parcel (idx null) or change an added parcel's weight.
+function AirParcelModal({ row, idx, onClose, onSaved }) {
+  const cur = idx != null ? airExtraParcels(row)[idx] : null;
+  const [kg, setKg] = useState(cur ? String(Number(cur.weight_kg)) : "");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const n = idx != null ? idx + 2 : airExtraParcels(row).length + 2;
+  async function submit(e) {
+    e?.preventDefault?.();
+    if (!(Number(kg) > 0)) return setError("Enter the weight in KG.");
+    if (idx != null && !reason.trim())
+      return setError("Reason is required to change the weight.");
+    setBusy(true);
+    setError("");
+    try {
+      const { data, error: err } = await supabase.rpc("set_air_extra_parcel", {
+        p_air_id: row.id,
+        p_idx: idx,
+        p_weight_kg: Number(kg),
+        p_reason: reason.trim() || null,
+      });
+      if (err) throw err;
+      emitCBToast(
+        "ok",
+        idx != null ? "Parcel updated" : "Parcel added",
+        `Parcel #${n} · ${Number(kg)} KG · Shipping fee ${data?.ship_fee_usd != null ? money(data.ship_fee_usd) : "Need check"}`,
+      );
+      onSaved(normalizeAirRow(data));
+      onClose();
+    } catch (err) {
+      setError(err.message || "Unable to save the parcel.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <CnModalShell
+      title={idx != null ? `Update Parcel #${n}` : `Add Parcel #${n}`}
+      maxW="max-w-2xl"
+      onClose={onClose}
+      onSubmit={submit}
+      error={error}
+      busy={busy}
+      submitLabel="Save"
+      busyLabel="Saving…"
+    >
+      <AirWeighFields kg={kg} setKg={setKg} autoFocus />
+      {idx != null && (
+        <div>
+          <label className={WIDE_LABEL_CLS}>
+            Reason<span className="text-red-500">*</span>
+          </label>
+          <input
+            className={WIDE_FIELD_CLS}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </div>
+      )}
+    </CnModalShell>
+  );
+}
+
+function AirWeightModal({ row, onClose, onSaved }) {
+  const [kg, setKg] = useState(
+    row.weight_kg != null ? String(Number(row.weight_kg)) : "",
+  );
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const changing = row.weight_kg != null;
+  async function submit(e) {
+    e?.preventDefault?.();
+    if (!(Number(kg) > 0)) return setError("Enter the weight in KG.");
+    if (changing && !reason.trim())
+      return setError("Reason is required to change the weight.");
+    setBusy(true);
+    setError("");
+    try {
+      const { data, error: err } = await supabase.rpc(
+        "set_air_shipping_weight",
+        {
+          p_air_id: row.id,
+          p_weight_kg: Number(kg),
+          p_reason: reason.trim() || null,
+        },
+      );
+      if (err) throw err;
+      emitCBToast(
+        "ok",
+        "Weight saved",
+        `${row.order_id} · ${data?.ship_fee_usd != null ? money(data.ship_fee_usd) : "Shipping fee: Need check"}`,
+      );
+      onSaved(normalizeAirRow(data));
+      onClose();
+    } catch (err) {
+      setError(err.message || "Unable to save the weight.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <CnModalShell
+      title={changing ? "Change Weight" : "Set Weight"}
+      maxW="max-w-2xl"
+      onClose={onClose}
+      onSubmit={submit}
+      error={error}
+      busy={busy}
+      submitLabel="Save"
+      busyLabel="Saving…"
+    >
+      <AirWeighFields kg={kg} setKg={setKg} autoFocus />
+      {changing && (
+        <div>
+          <label className={WIDE_LABEL_CLS}>
+            Reason<span className="text-red-500">*</span>
+          </label>
+          <input
+            className={WIDE_FIELD_CLS}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </div>
+      )}
+    </CnModalShell>
+  );
+}
+
+function AirShipPayModal({ row, onClose, onSaved }) {
+  const { user } = useAuth();
+  const due = airShipDue(row);
+  const canWallet =
+    hasPermission(user, "air_order.pay") ||
+    hasPermission(user, "shipping_fee.pay_wallet");
+  const canCash =
+    hasPermission(user, "air_order.pay") ||
+    hasPermission(user, "shipping_fee.pay_manual");
+  const [useWallet, setUseWallet] = useState(canWallet);
+  const [balance, setBalance] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let alive = true;
+    if (supabase && row?.customer_id)
+      supabase
+        .from("customers")
+        .select("balance")
+        .eq("id", row.customer_id)
+        .maybeSingle()
+        .then(({ data }) => alive && setBalance(Number(data?.balance || 0)));
+    return () => {
+      alive = false;
+    };
+  }, [row?.customer_id]);
+  async function submit(e) {
+    e?.preventDefault?.();
+    if (useWallet && balance != null && balance + 0.005 < due)
+      return setError(
+        "Wallet balance is not enough. Top up first, or record a cash payment.",
+      );
+    setBusy(true);
+    setError("");
+    try {
+      const { data, error: err } = await supabase.rpc("pay_air_shipping_fee", {
+        p_air_id: row.id,
+        p_method: useWallet ? "wallet" : "cash",
+      });
+      if (err) throw err;
+      emitCBToast("ok", "Shipping fee paid", `${row.order_id} · ${money(due)}`);
+      onSaved(normalizeAirRow(data));
+      onClose();
+    } catch (err) {
+      setError(err.message || "Payment failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <CnModalShell
+      title="Pay Shipping Fee"
+      subtitle={row.order_id}
+      onClose={onClose}
+      onSubmit={submit}
+      error={error}
+      busy={busy}
+      submitLabel={useWallet ? "Pay from Wallet" : "Mark as Paid"}
+      busyLabel="Saving…"
+      submitCls="bg-emerald-600"
+    >
+      <div className="rounded-xl bg-slate-50 px-3.5 py-3 text-sm space-y-1.5">
+        <div className="flex justify-between">
+          <span className="text-slate-500">Weight</span>
+          <b>{row.weight_kg != null ? `${Number(row.weight_kg)} KG` : "—"}</b>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-slate-500">Shipping fee</span>
+          <b>{money(row.ship_fee_usd)}</b>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-slate-500">Due</span>
+          <b className="text-red-600">{money(due)}</b>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2.5">
+        {[
+          [true, "Customer Wallet", Icons.Wallet, canWallet],
+          [
+            false,
+            "Cash / Transfer",
+            Icons.Banknote || Icons.DollarSign,
+            canCash,
+          ],
+        ].map(([v, label, Ico, ok]) => (
+          <button
+            key={label}
+            type="button"
+            disabled={!ok}
+            aria-pressed={useWallet === v}
+            onClick={() => setUseWallet(v)}
+            className={`flex items-center gap-2 rounded-xl border-2 px-3 py-3 text-sm font-bold disabled:opacity-40 ${useWallet === v ? "border-blue-600 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600 hover:border-blue-300"}`}
+          >
+            <Ico size={18} /> {label}
+          </button>
+        ))}
+      </div>
+      {useWallet && (
+        <p className="text-xs text-slate-500">
+          Wallet balance:{" "}
+          <b
+            className={
+              balance != null && balance + 0.005 < due
+                ? "text-red-600"
+                : "text-slate-800"
+            }
+          >
+            {balance == null ? "…" : money(balance)}
+          </b>
+        </p>
+      )}
+    </CnModalShell>
+  );
+}
+
+function AirShipRollbackModal({ row, onClose, onSaved }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(e) {
+    e?.preventDefault?.();
+    if (reason.trim().length < 5) return setError("Please enter a reason.");
+    setBusy(true);
+    setError("");
+    try {
+      const { data, error: err } = await supabase.rpc(
+        "rollback_air_shipping_fee",
+        {
+          p_air_id: row.id,
+          p_reason: reason.trim(),
+        },
+      );
+      if (err) throw err;
+      emitCBToast(
+        "ok",
+        "Shipping fee rolled back",
+        `${row.order_id} · ${money(row.ship_paid_usd)} → wallet`,
+      );
+      onSaved(normalizeAirRow(data));
+      onClose();
+    } catch (err) {
+      setError(err.message || "Rollback failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <CnModalShell
+      title="Rollback Shipping Fee"
+      maxW="max-w-2xl"
+      onClose={onClose}
+      onSubmit={submit}
+      error={error}
+      busy={busy}
+      submitLabel="Rollback"
+      busyLabel="Saving…"
+      footer={wideDangerFooter({
+        busy,
+        label: `Return ${money(row.ship_paid_usd)} to wallet`,
+        busyLabel: "Saving…",
+        onClose,
+        icon: Icons.Undo2,
+      })}
+    >
+      <div>
+        <label className={WIDE_LABEL_CLS}>
+          Reason<span className="text-red-500">*</span>
+        </label>
+        <input
+          autoFocus
+          className={WIDE_FIELD_CLS}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </div>
+    </CnModalShell>
+  );
+}
+
 // Order-row quick filters shared by the stat cards, the status tabs and the
 // table filter (same pattern as Parse Link Orders).
 const AIR_QUICK_DEFS = [
@@ -63739,6 +64534,32 @@ function AirShipmentsPage() {
       },
     },
     {
+      key: "ship_fee",
+      label: "Shipping Fee",
+      render: (r) =>
+        r.ship_fee_usd != null &&
+        !airIsCancelled(r) &&
+        canonicalAirStatus(r.status) !== AIR_ORDER_TERMINAL ? (
+          airShipDue(r) > 0.005 ? (
+            <div className="leading-tight">
+              <b className="block text-red-600">{money(r.ship_fee_usd)}</b>
+              <span className="text-xs font-semibold text-red-600">Unpaid</span>
+            </div>
+          ) : (
+            <div className="leading-tight">
+              <b className="block text-emerald-700">{money(r.ship_fee_usd)}</b>
+              <span className="text-xs font-semibold text-emerald-700">
+                Paid
+              </span>
+            </div>
+          )
+        ) : airShipNeedsCheck(r) ? (
+          <AirNeedCheckBadge />
+        ) : (
+          <span className="text-ink-600/40">—</span>
+        ),
+    },
+    {
       key: "payment",
       label: "Payment",
       render: (r) =>
@@ -64002,13 +64823,108 @@ function AirShipmentsPage() {
   );
 }
 
+// AIR Indonesia parcel label = the same label as China TKs, with KG.
+function AirPrintLabelModal({
+  row,
+  history,
+  custId,
+  custName,
+  onClose,
+  start = 0,
+}) {
+  const arrived = (history || []).find(
+    (h) => canonicalAirStatus(h.status) === "Received at Cambodia Warehouse",
+  );
+  const kg = row.weight_kg != null ? Number(row.weight_kg) : null;
+  const minKg = airShipSettings().minKg;
+  const charged =
+    kg != null ? Math.max(kg, row.ship_rate_usd != null ? minKg : 0) : null;
+  const rateTxt =
+    row.ship_rate_usd != null
+      ? `× ${money(row.ship_rate_usd)} / KG`
+      : "By Weight";
+  const extras = airExtraParcels(row);
+  const mainFee =
+    row.ship_fee_usd != null
+      ? Number(row.ship_fee_usd) -
+        extras.reduce((a, x) => a + (Number(x.fee) || 0), 0)
+      : null;
+  const part = (w, fee) => ({
+    measureCap: "Chargeable",
+    measureVal:
+      w != null
+        ? `${+Math.max(Number(w), row.ship_rate_usd != null ? minKg : 0).toFixed(3)} KG`
+        : "—",
+    measureSub: rateTxt,
+    weight: w,
+    price: fee != null ? fee : 0,
+  });
+  const pkg = {
+    tk: row.tk,
+    order_no: row.order_id,
+    package_count: 1 + extras.length,
+    label_parts: extras.length
+      ? [part(kg, mainFee), ...extras.map((x) => part(x.weight_kg, x.fee))]
+      : null,
+    customer_id: row.customer_id,
+    dest_branch_code: row.kh_branch_code || "",
+    origin_wh_code: "ID",
+    weight_kg: kg,
+    freight_fee: row.ship_fee_usd,
+    shipping_method: "Air",
+    shelf_number: row.shelf_number || "",
+    label_date: arrived?.created_at || row.updated_at,
+    label_measure: {
+      measureCap: "Chargeable",
+      measureVal: charged != null ? `${+charged.toFixed(3)} KG` : "—",
+      measureSub:
+        row.ship_rate_usd != null
+          ? `× ${money(row.ship_rate_usd)} / KG`
+          : "By Weight",
+    },
+    label_route_sub: "Indonesia → Cambodia",
+    label_extra: {
+      cap: "Order Type",
+      val: "AIR",
+      sub: "AIR Indonesia",
+    },
+  };
+  return (
+    <PrintLabelModal
+      open
+      onClose={onClose}
+      startIdx={start}
+      pkg={pkg}
+      custId={custId || "—"}
+      custName={custName || "—"}
+    />
+  );
+}
+// Label can be printed once the parcel reached Cambodia (not refunded).
+function airLabelReady(r) {
+  return (
+    !!r?.tk &&
+    airStatusIndex(r.status) >= airStatusIndex("Received at Cambodia Warehouse")
+  );
+}
+
 function AirShipmentDetailPage() {
   const { id } = useParams();
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [row, setRow] = useState(null);
+  const [rowState, setRow] = useState(null);
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
+  // Like Parse Link detail: while loading, draw the real page with an empty
+  // placeholder order (no separate skeleton screen, so no double loading).
+  const row = React.useMemo(
+    () =>
+      rowState ||
+      (loading
+        ? { id: "", order_id: id, status: "", items: [], extra_parcels: [] }
+        : null),
+    [rowState, loading, id],
+  );
   const canProcess = hasPermission(user, "air_order.process"),
     canRefund = hasPermission(user, "air_order.refund"),
     canDelete = hasPermission(user, "air_order.delete"),
@@ -64036,6 +64952,38 @@ function AirShipmentDetailPage() {
     bump: row?.updated_at,
   });
   const canPay = hasPermission(user, "air_order.pay");
+  const canShipPay =
+    canPay ||
+    hasPermission(user, "shipping_fee.pay_wallet") ||
+    hasPermission(user, "shipping_fee.pay_manual");
+  const canShipRollback =
+    hasPermission(user, "shipping_fee.rollback") ||
+    hasPermission(user, "air_order.refund");
+  const [weightOpen, setWeightOpen] = useState(false);
+  const [shipPayOpen, setShipPayOpen] = useState(false);
+  const [labelOpen, setLabelOpen] = useState(false);
+  const [labelStart, setLabelStart] = useState(0);
+  const [parcelEdit, setParcelEdit] = useState(null); // { idx } (idx null = add)
+  const [parcelDel, setParcelDel] = useState(null); // idx
+  const [payNowOpen, setPayNowOpen] = useState(false);
+  const [custBal, setCustBal] = useState(null);
+  const canShipWallet =
+    canPay || hasPermission(user, "shipping_fee.pay_wallet");
+  const canShipCash = canPay || hasPermission(user, "shipping_fee.pay_manual");
+  useEffect(() => {
+    let alive = true;
+    if (!supabase || !row?.customer_id) return undefined;
+    supabase
+      .from("customers")
+      .select("balance")
+      .eq("id", row.customer_id)
+      .maybeSingle()
+      .then(({ data }) => alive && setCustBal(Number(data?.balance) || 0));
+    return () => {
+      alive = false;
+    };
+  }, [row?.customer_id, row?.updated_at]);
+  const [shipRollbackOpen, setShipRollbackOpen] = useState(false);
   const [images, setImages] = useState([]);
   const [viewer, setViewer] = useState(-1);
   const loadHistory = React.useCallback(async (airId) => {
@@ -64130,10 +65078,6 @@ function AirShipmentDetailPage() {
     if (r) setRow(normalizeAirRow(r));
     if (r?.id) loadHistory(r.id);
   };
-  if (loading)
-    return (
-      <DetailPageSkeleton backTo="/air-shipments" backLabel="AIR Orders" />
-    );
   if (!row)
     return (
       <div className="py-12 text-center text-slate-400">
@@ -64145,6 +65089,175 @@ function AirShipmentDetailPage() {
   const needsPay = airNeedsPayment(row);
   const terminal = AIR_ORDER_TERMINAL_STATUSES.has(status);
   const next = needsPay ? null : airNextStatus(status);
+  // Complete Order only after the shipping fee is paid (DB enforces it too).
+  const canParcel =
+    (canProcess || canEdit) &&
+    !terminal &&
+    !!row.tk &&
+    airShipStepReached(row) &&
+    !(Number(row.ship_paid_usd) > 0);
+  const shipBlocked =
+    next === "Complete Order" &&
+    (airShipDue(row) > 0.005 || airShipNeedsCheck(row));
+  const payNowItems = [
+    ...(needsPay && canPay
+      ? [
+          {
+            key: "order",
+            kind: "order",
+            title: "Product Order",
+            subtitle: row.order_id,
+            due: Math.round(airOutstanding(row) * 100) / 100,
+          },
+        ]
+      : []),
+    ...((canShipWallet || canShipCash) && airShipDue(row) > 0.005
+      ? [
+          {
+            key: "ship",
+            kind: "ship",
+            title: "Shipping Fee",
+            subtitle: row.tk || row.order_id,
+            due: airShipDue(row),
+          },
+        ]
+      : []),
+  ];
+  const airSummaryCard = (
+    <DetailFinanceSummaryCard
+      rows={[
+        { label: "Total Quantity", value: row.quantity ?? 0 },
+        {
+          label: "Goods (USD)",
+          value: row.unit_price != null ? money(row.unit_price) : "—",
+        },
+        {
+          label: "Weight",
+          value:
+            row.weight_kg != null ? (
+              airKgText(row)
+            ) : airShipNeedsCheck(row) ? (
+              <AirNeedCheckBadge />
+            ) : (
+              "—"
+            ),
+        },
+        ...(row.ship_rate_usd != null
+          ? [{ label: "Rate (USD/KG)", value: money(row.ship_rate_usd) }]
+          : []),
+        {
+          label: "Shipping Fee",
+          value:
+            row.ship_fee_usd != null ? (
+              money(row.ship_fee_usd)
+            ) : airShipNeedsCheck(row) ? (
+              <AirNeedCheckBadge />
+            ) : (
+              "—"
+            ),
+        },
+      ]}
+      totals={[
+        {
+          label: "Total due",
+          value: money(row.total_due_usd ?? row.unit_price ?? 0),
+          tone: "blue",
+        },
+        {
+          label: "Grand Total",
+          value: money(
+            (Number(row.total_due_usd ?? row.unit_price) || 0) +
+              (Number(row.ship_fee_usd) || 0),
+          ),
+          tone: "slate",
+        },
+      ]}
+    />
+  );
+  const airFinancePanel = (
+    <div className="cn-detail-finance">
+      {airSummaryCard}
+      <DetailPaymentCard
+        badge={
+          row.payment_status ? (
+            <CnPaymentBadge status={row.payment_status} />
+          ) : null
+        }
+        lines={[
+          ...(row.ship_fee_usd == null && !airShipNeedsCheck(row)
+            ? []
+            : [
+                {
+                  key: "ship",
+                  title: "Shipping Fee",
+                  subtitle: row.tk || null,
+                  date:
+                    Number(row.ship_paid_usd) > 0 && row.ship_paid_at
+                      ? `Paid · ${formatDbTimestamp(row.ship_paid_at)}${row.ship_paid_method ? ` · ${row.ship_paid_method === "cash" ? "Cash" : "Wallet"}` : ""}`
+                      : row.weight_kg != null
+                        ? `${airKgText(row)}${row.ship_weighed_by ? ` · weighed by ${row.ship_weighed_by}` : ""}`
+                        : null,
+                  amount: Number(row.ship_fee_usd) || 0,
+                  amountNode:
+                    row.ship_fee_usd == null ? (
+                      <AirNeedCheckBadge />
+                    ) : undefined,
+                  badge:
+                    row.ship_fee_usd == null ? null : (
+                      <DetailFeeBadge
+                        state={airShipDue(row) > 0.005 ? "pending" : "paid"}
+                      />
+                    ),
+                },
+              ]),
+          {
+            key: "product-order",
+            title: "Product Order",
+            date:
+              row.paid_at && Number(row.amount_paid_usd) > 0.005
+                ? `Paid · ${formatDbTimestamp(row.paid_at)}`
+                : null,
+            amount: Number(row.total_due_usd ?? row.unit_price) || 0,
+            badge: row.payment_status ? (
+              <CnPaymentBadge status={row.payment_status} />
+            ) : null,
+          },
+        ]}
+        info={[
+          { label: "Method", value: row.payment_method || "—" },
+          ...(Number(row.refunded_usd) > 0
+            ? [{ label: "Refunded", value: money(row.refunded_usd) }]
+            : []),
+        ]}
+        paid={
+          (Number(row.amount_paid_usd) || 0) + (Number(row.ship_paid_usd) || 0)
+        }
+        outstanding={
+          (row.payment_status &&
+          row.payment_status !== "Refunded" &&
+          row.payment_status !== "Cancelled"
+            ? airOutstanding(row)
+            : 0) + airShipDue(row)
+        }
+      >
+        {shipBlocked && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            Collect the shipping fee first (Pay Now). Complete Order appears
+            once it is paid.
+          </p>
+        )}
+      </DetailPaymentCard>
+    </div>
+  );
+  async function payNowShip(item, method) {
+    const { error } = await supabase.rpc("pay_air_shipping_fee", {
+      p_air_id: row.id,
+      p_method: method,
+    });
+    if (error) throw new Error(walletErr(error));
+    emitCBToast("ok", "Shipping Paid", `${row.order_id} shipping fee paid.`);
+    load();
+  }
   const airLines = airItemsOf(row);
   const airBranch =
     row.kh_branch_code || airLocation.address?.kh_branch_code || "";
@@ -64199,7 +65312,10 @@ function AirShipmentDetailPage() {
     fn();
   };
   return (
-    <div className="cn-detail-page space-y-4">
+    <div
+      className={`cn-detail-page space-y-4${loading ? " is-busy" : ""}`}
+      aria-busy={loading}
+    >
       <style>{CN_DETAIL_LAYOUT_CSS}</style>
       <DetailBreadcrumb backTo="/air-shipments" backLabel="AIR Orders" />
       <DetailPageTitle />
@@ -64246,34 +65362,42 @@ function AirShipmentDetailPage() {
             />
           </div>
           <div className="cn-detail-actions">
-            {needsPay && canPay && (
+            {payNowItems.length > 0 && (
               <button
                 type="button"
-                onClick={() => setPayOpen(true)}
+                onClick={() =>
+                  payNowItems.length === 1 && payNowItems[0].kind === "order"
+                    ? setPayOpen(true)
+                    : setPayNowOpen(true)
+                }
                 className="h-10 px-3.5 rounded-xl bg-emerald-600 text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 hover:bg-emerald-700"
               >
                 <Icons.CreditCard size={16} />
                 Pay Now
               </button>
             )}
-            {canProcess && next && airStatusCanAdvance(status) && (
-              <button
-                type="button"
-                onClick={() => setUpdateOpen(true)}
-                className={`h-10 px-3.5 rounded-xl text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all duration-200 active:scale-[.98] bg-blue-600 hover:bg-blue-500`}
-              >
-                {next === "Complete Order" ? (
-                  <CircleCheck size={16} />
-                ) : (
-                  <Icons.Plane size={16} />
-                )}
-                {next === "Complete Order"
-                  ? "Complete Order"
-                  : `Update (${next})`}
-              </button>
-            )}
+            {canProcess &&
+              next &&
+              airStatusCanAdvance(status) &&
+              !shipBlocked && (
+                <button
+                  type="button"
+                  onClick={() => setUpdateOpen(true)}
+                  className={`h-10 px-3.5 rounded-xl text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-all duration-200 active:scale-[.98] bg-blue-600 hover:bg-blue-500`}
+                >
+                  {next === "Complete Order" ? (
+                    <CircleCheck size={16} />
+                  ) : (
+                    <Icons.Plane size={16} />
+                  )}
+                  {next === "Complete Order"
+                    ? "Complete Order"
+                    : `Update (${next})`}
+                </button>
+              )}
             <HistoryMenu
               tks={row.tk ? [row.tk] : []}
+              logTks={row.order_id ? [row.order_id] : []}
               onTracking={() => setHistoryOpen(true)}
               className="h-10 px-3 rounded-xl border border-slate-200 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
             />
@@ -64319,6 +65443,19 @@ function AirShipmentDetailPage() {
                         <Icons.Pencil size={18} /> Edit Order
                       </button>
                     )}
+                    {airLabelReady(row) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={pick(() => {
+                          setLabelStart(0);
+                          setLabelOpen(true);
+                        })}
+                        className={menuItemCls}
+                      >
+                        <Icons.Printer size={18} /> Print Label
+                      </button>
+                    )}
                     {canEdit && (
                       <button
                         type="button"
@@ -64339,6 +65476,34 @@ function AirShipmentDetailPage() {
                         <Icons.ScanLine size={18} /> Change Tracking Number
                       </button>
                     )}
+                    {(canProcess || canEdit) &&
+                      !terminal &&
+                      airShipStepReached(row) &&
+                      !(Number(row.ship_paid_usd) > 0) && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={pick(() => setWeightOpen(true))}
+                          className={menuItemCls}
+                        >
+                          <Icons.Scale size={18} />{" "}
+                          {row.weight_kg != null
+                            ? "Change Weight"
+                            : "Set Weight"}
+                        </button>
+                      )}
+                    {canShipRollback &&
+                      Number(row.ship_paid_usd) > 0 &&
+                      status !== "Complete Order" && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={pick(() => setShipRollbackOpen(true))}
+                          className={menuItemCls}
+                        >
+                          <Icons.Undo2 size={18} /> Rollback Shipping Fee
+                        </button>
+                      )}
                     {canRollback && status === "Complete Order" && (
                       <button
                         type="button"
@@ -64517,6 +65682,54 @@ function AirShipmentDetailPage() {
                       </div>
                     </>
                   )}
+                  {(row.ship_fee_usd != null || airShipStepReached(row)) &&
+                    status !== AIR_ORDER_TERMINAL && (
+                      <>
+                        <div>
+                          <dt>Weight</dt>
+                          <dd>
+                            {row.weight_kg != null ? (
+                              row.ship_rate_usd != null ? (
+                                `${airKgText(row)} × ${money(row.ship_rate_usd)}/KG`
+                              ) : (
+                                airKgText(row)
+                              )
+                            ) : (
+                              <span className="text-amber-700">
+                                Not weighed yet
+                              </span>
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Shipping fee</dt>
+                          <dd className="flex flex-wrap items-center gap-2">
+                            {airShipNeedsCheck(row) ? (
+                              <AirNeedCheckBadge />
+                            ) : (
+                              <b>
+                                {row.ship_fee_usd != null
+                                  ? money(row.ship_fee_usd)
+                                  : "—"}
+                              </b>
+                            )}
+                            {row.ship_fee_usd != null &&
+                              (airShipDue(row) > 0.005 ? (
+                                <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-700">
+                                  Due {money(airShipDue(row))}
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
+                                  Paid ·{" "}
+                                  {row.ship_paid_method === "cash"
+                                    ? "Cash"
+                                    : "Wallet"}
+                                </span>
+                              ))}
+                          </dd>
+                        </div>
+                      </>
+                    )}
                   {status === AIR_ORDER_TERMINAL && row.refund_reason && (
                     <div>
                       <dt>
@@ -64547,130 +65760,6 @@ function AirShipmentDetailPage() {
                   />
                 </dl>
               </DetailBlock>
-              <section className="cb-surface overflow-hidden">
-                <CnCardHead
-                  icon={Icons.Package}
-                  title="Order items"
-                  pill={`${airLines.length} product${airLines.length === 1 ? "" : "s"} · ${row.quantity ?? 0} unit${Number(row.quantity) === 1 ? "" : "s"}`}
-                  right={
-                    canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => setProductOpen(true)}
-                        className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
-                      >
-                        <Icons.Pencil size={15} /> Edit items / images
-                      </button>
-                    )
-                  }
-                />
-                <div className="overflow-x-auto border-t border-slate-100">
-                  <table className="w-full min-w-[640px] text-sm">
-                    <thead>
-                      <tr className="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
-                        <th className="px-5 py-3.5 text-left">
-                          Product / Variant
-                        </th>
-                        <th className="px-4 py-3.5 text-right">Qty</th>
-                        <th className="px-4 py-3.5 text-right">Unit price</th>
-                        <th className="px-5 py-3.5 text-right">Total</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {airLines.map((item, index) => {
-                        const photos = images.filter((im) =>
-                          im.item_no == null
-                            ? index === 0
-                            : Number(im.item_no) === index + 1,
-                        );
-                        return (
-                          <tr
-                            key={`air-item-${index}`}
-                            className="align-middle"
-                          >
-                            <td className="px-5 py-4">
-                              <div className="flex min-w-0 items-center gap-4">
-                                {photos[0] ? (
-                                  <div className="relative shrink-0">
-                                    <AirImg
-                                      src={photos[0].url}
-                                      onClick={() =>
-                                        setViewer(images.indexOf(photos[0]))
-                                      }
-                                      className="w-16 h-16 rounded-xl border border-slate-200 bg-white"
-                                      FallbackIcon={Icons.ShoppingCart}
-                                    />
-                                    {photos.length > 1 && (
-                                      <span className="absolute -bottom-1.5 -right-1.5 h-5 min-w-5 px-1.5 rounded-full bg-blue-600 text-white text-[10px] font-bold grid place-items-center ring-2 ring-white">
-                                        +{photos.length - 1}
-                                      </span>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <div className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-slate-300">
-                                    <Icons.Image size={28} aria-hidden="true" />
-                                  </div>
-                                )}
-                                <div className="min-w-0">
-                                  <b className="block text-base font-semibold leading-snug text-slate-900">
-                                    {item.product_name || `Item ${index + 1}`}
-                                  </b>
-                                  {item.variant && (
-                                    <span className="mt-1 block text-sm text-slate-500">
-                                      {item.variant}
-                                    </span>
-                                  )}
-                                  {item.product_url && (
-                                    <a
-                                      href={item.product_url}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="block max-w-md truncate text-xs text-blue-600 hover:underline"
-                                    >
-                                      {item.product_url}
-                                    </a>
-                                  )}
-                                </div>
-                              </div>
-                            </td>
-                            <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
-                              {item.quantity ?? "—"}
-                            </td>
-                            <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
-                              {item.unit_price_usd != null
-                                ? money(item.unit_price_usd)
-                                : "—"}
-                            </td>
-                            <td className="px-5 py-4 text-right text-base font-semibold tabular-nums">
-                              {item.line_total_usd != null
-                                ? money(item.line_total_usd)
-                                : "—"}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                      {!airLines.length && (
-                        <tr>
-                          <td
-                            colSpan={4}
-                            className="px-5 py-6 text-center text-sm text-slate-400"
-                          >
-                            No items yet.
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="flex items-center justify-between bg-slate-50 px-5 py-4">
-                  <span className="text-base font-bold text-slate-900">
-                    Goods subtotal
-                  </span>
-                  <span className="text-lg font-bold tabular-nums text-slate-900">
-                    {row.unit_price != null ? money(row.unit_price) : "—"}
-                  </span>
-                </div>
-              </section>
             </div>
             <aside
               className="cn-detail-stack cn-detail-sidebar"
@@ -64723,23 +65812,7 @@ function AirShipmentDetailPage() {
                     label: "Total quantity",
                     value: `${row.quantity ?? 0} units`,
                   },
-                  {
-                    label: "Total",
-                    value:
-                      row.total_due_usd != null
-                        ? money(row.total_due_usd)
-                        : row.unit_price != null
-                          ? money(row.unit_price)
-                          : "—",
-                  },
-                  ...(row.payment_status
-                    ? [
-                        {
-                          label: "Paid",
-                          value: money(row.amount_paid_usd || 0),
-                        },
-                      ]
-                    : []),
+                  { label: "Products", value: airLines.length },
                   {
                     label: "Created",
                     value: row.created_at
@@ -64759,6 +65832,151 @@ function AirShipmentDetailPage() {
               />
             </aside>
           </div>
+          <section className="cb-surface overflow-hidden">
+            <CnCardHead
+              icon={Icons.Package}
+              title="Order items"
+              pill={`${airLines.length} product${airLines.length === 1 ? "" : "s"} · ${row.quantity ?? 0} unit${Number(row.quantity) === 1 ? "" : "s"}`}
+              right={
+                canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => setProductOpen(true)}
+                    className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 inline-flex items-center gap-1.5"
+                  >
+                    <Icons.Pencil size={15} /> Edit items / images
+                  </button>
+                )
+              }
+            />
+            <div className="overflow-x-auto border-t border-slate-100">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead>
+                  <tr className="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
+                    <th className="px-5 py-3.5 text-left">Product / Variant</th>
+                    <th className="px-4 py-3.5 text-right">Qty</th>
+                    <th className="px-4 py-3.5 text-right">Unit price</th>
+                    <th className="px-5 py-3.5 text-right">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {airLines.map((item, index) => {
+                    const photos = images.filter((im) =>
+                      im.item_no == null
+                        ? index === 0
+                        : Number(im.item_no) === index + 1,
+                    );
+                    return (
+                      <tr key={`air-item-${index}`} className="align-middle">
+                        <td className="px-5 py-4">
+                          <div className="flex min-w-0 items-center gap-4">
+                            {photos[0] ? (
+                              <div className="relative shrink-0">
+                                <AirImg
+                                  src={photos[0].url}
+                                  onClick={() =>
+                                    setViewer(images.indexOf(photos[0]))
+                                  }
+                                  className="w-16 h-16 rounded-xl border border-slate-200 bg-white"
+                                  FallbackIcon={Icons.ShoppingCart}
+                                />
+                                {photos.length > 1 && (
+                                  <span className="absolute -bottom-1.5 -right-1.5 h-5 min-w-5 px-1.5 rounded-full bg-blue-600 text-white text-[10px] font-bold grid place-items-center ring-2 ring-white">
+                                    +{photos.length - 1}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-slate-300">
+                                <Icons.Image size={28} aria-hidden="true" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <b className="block text-base font-semibold leading-snug text-slate-900">
+                                {item.product_name || `Item ${index + 1}`}
+                              </b>
+                              {item.variant && (
+                                <span className="mt-1 block text-sm text-slate-500">
+                                  {item.variant}
+                                </span>
+                              )}
+                              {item.product_url && (
+                                <a
+                                  href={item.product_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="block max-w-md truncate text-xs text-blue-600 hover:underline"
+                                >
+                                  {item.product_url}
+                                </a>
+                              )}
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
+                          {item.quantity ?? "—"}
+                        </td>
+                        <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
+                          {item.unit_price_usd != null
+                            ? money(item.unit_price_usd)
+                            : "—"}
+                        </td>
+                        <td className="px-5 py-4 text-right text-base font-semibold tabular-nums">
+                          {item.line_total_usd != null
+                            ? money(item.line_total_usd)
+                            : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {!airLines.length && (
+                    <tr>
+                      <td
+                        colSpan={4}
+                        className="px-5 py-6 text-center text-sm text-slate-400"
+                      >
+                        No items yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex items-center justify-between bg-slate-50 px-5 py-4">
+              <span className="text-base font-bold text-slate-900">
+                Goods subtotal
+              </span>
+              <span className="text-lg font-bold tabular-nums text-slate-900">
+                {row.unit_price != null ? money(row.unit_price) : "—"}
+              </span>
+            </div>
+          </section>
+          <div className="cn-detail-finance-wrap">{airFinancePanel}</div>
+          {row.ship_fee_usd != null && (
+            <div className="cb-surface p-5">
+              <h2 className="font-bold text-sm mb-3">Shipping Fee (AIR)</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm">
+                <span className="font-mono font-semibold text-ink-900">
+                  {row.tk || row.order_id}
+                  {row.weight_kg != null && (
+                    <span className="ml-2 font-sans font-normal text-slate-500">
+                      {airKgText(row)}
+                    </span>
+                  )}
+                </span>
+                <span className="flex items-center gap-2">
+                  <b>{money(row.ship_fee_usd)}</b>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${airShipDue(row) > 0.005 ? "bg-red-50 text-red-600" : "bg-emerald-100 text-emerald-700"}`}
+                  >
+                    {airShipDue(row) > 0.005
+                      ? `Due ${money(airShipDue(row))}`
+                      : "Paid"}
+                  </span>
+                </span>
+              </div>
+            </div>
+          )}
         </div>
         <div
           id="air-panel-package"
@@ -64769,59 +65987,95 @@ function AirShipmentDetailPage() {
           className="space-y-5"
         >
           {detailTab === "package" && (
+            <DetailPackageTab
+              rows={
+                row.tk
+                  ? [
+                      airPackageRow(row, {
+                        actions: [
+                          ...(airLabelReady(row)
+                            ? [
+                                {
+                                  key: "print",
+                                  label: "Print",
+                                  icon: Icons.Printer,
+                                  onClick: () => {
+                                    setLabelStart(0);
+                                    setLabelOpen(true);
+                                  },
+                                },
+                              ]
+                            : []),
+                          ...((canProcess || canEdit) &&
+                          !terminal &&
+                          airShipStepReached(row) &&
+                          !(Number(row.ship_paid_usd) > 0)
+                            ? [
+                                {
+                                  key: "weight",
+                                  label:
+                                    row.weight_kg != null
+                                      ? "Update weight"
+                                      : "Set weight",
+                                  icon: Icons.Scale,
+                                  tone: "blue",
+                                  onClick: () => setWeightOpen(true),
+                                },
+                              ]
+                            : []),
+                        ],
+                      }),
+                      ...airExtraPackageRows(row, {
+                        onPrint: airLabelReady(row)
+                          ? (i) => {
+                              setLabelStart(i);
+                              setLabelOpen(true);
+                            }
+                          : undefined,
+                        onUpdate: canParcel
+                          ? (k) => setParcelEdit({ idx: k })
+                          : undefined,
+                        onDelete: canParcel
+                          ? (k) => setParcelDel(k)
+                          : undefined,
+                      }),
+                    ]
+                  : []
+              }
+              onAddParcel={
+                canParcel
+                  ? () =>
+                      row.weight_kg == null
+                        ? setWeightOpen(true)
+                        : setParcelEdit({ idx: null })
+                  : undefined
+              }
+              groupDefs={AIR_PKG_GROUPS}
+              sizeLabel="Weight"
+              measuredLabel="weighed"
+              emptyText="No package yet. It appears here once the tracking number is entered at In Transit."
+              shippingMethod="Air"
+              onCopy={(v) => copyDetailText(v, "Tracking number")}
+            />
+          )}
+          {detailTab === "package" && airFinancePanel}
+          {detailTab === "package" && images.length > 0 && (
             <section className="cb-surface overflow-hidden">
-              <CnCardHead
-                icon={Icons.Package}
-                title="Package"
-                pill={row.tk ? "1 parcel" : "No tracking yet"}
-              />
-              {row.tk ? (
-                <div className="border-t border-slate-100 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                      Tracking number
-                    </div>
-                    <div className="mt-1 flex items-center gap-2">
-                      <span className="font-mono font-bold text-slate-900 break-all">
-                        {row.tk}
-                      </span>
-                      <button
-                        type="button"
-                        className="cn-detail-copy"
-                        aria-label="Copy tracking number"
-                        onClick={() =>
-                          copyDetailText(row.tk, "Tracking number")
-                        }
-                      >
-                        <Icons.Copy size={14} />
-                      </button>
-                    </div>
-                  </div>
-                  <AirStatusBadge status={status} />
+              <div className="px-5 py-4">
+                <div className="mb-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Product / Package images ({images.length})
                 </div>
-              ) : (
-                <p className="border-t border-slate-100 px-5 py-6 text-center text-sm text-slate-400">
-                  The tracking number is added when the order moves to In
-                  Transit.
-                </p>
-              )}
-              {images.length > 0 && (
-                <div className="border-t border-slate-100 px-5 py-4">
-                  <div className="mb-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                    Product / Package images ({images.length})
-                  </div>
-                  <div className="flex flex-wrap gap-3">
-                    {images.map((im, k) => (
-                      <AirImg
-                        key={im.id}
-                        src={im.url}
-                        onClick={() => setViewer(k)}
-                        className="w-24 h-24 rounded-xl border border-slate-200"
-                      />
-                    ))}
-                  </div>
+                <div className="flex flex-wrap gap-3">
+                  {images.map((im, k) => (
+                    <AirImg
+                      key={im.id}
+                      src={im.url}
+                      onClick={() => setViewer(k)}
+                      className="w-24 h-24 rounded-xl border border-slate-200"
+                    />
+                  ))}
                 </div>
-              )}
+              </div>
             </section>
           )}
         </div>
@@ -64895,6 +66149,86 @@ function AirShipmentDetailPage() {
         <AirPayModal
           row={row}
           onClose={() => setPayOpen(false)}
+          onSaved={(r) => afterChange(r)}
+        />
+      )}
+      {payNowOpen && payNowItems.length > 0 && (
+        <PayNowModal
+          items={payNowItems}
+          balance={custBal}
+          onClose={() => setPayNowOpen(false)}
+          onPay={payNowShip}
+          onOrder={() => setPayOpen(true)}
+          allowWallet={canShipWallet}
+          allowCash={canShipCash}
+        />
+      )}
+      {labelOpen && (
+        <AirPrintLabelModal
+          row={row}
+          history={history}
+          start={labelStart}
+          custId={customerCode}
+          custName={customerName}
+          onClose={() => setLabelOpen(false)}
+        />
+      )}
+      {parcelEdit && (
+        <AirParcelModal
+          row={row}
+          idx={parcelEdit.idx}
+          onClose={() => setParcelEdit(null)}
+          onSaved={(r) => {
+            setRow(r);
+            loadHistory(r.id);
+          }}
+        />
+      )}
+      <ConfirmModal
+        open={parcelDel != null}
+        title="Delete Parcel"
+        message={`Delete Parcel #${(parcelDel ?? 0) + 2} (${Number(airExtraParcels(row)[parcelDel ?? 0]?.weight_kg || 0)} KG)? The shipping fee will be recalculated.`}
+        confirmLabel="Delete"
+        danger
+        cr
+        onClose={() => setParcelDel(null)}
+        onConfirm={async () => {
+          const { data, error } = await supabase.rpc(
+            "delete_air_extra_parcel",
+            {
+              p_air_id: row.id,
+              p_idx: parcelDel,
+              p_reason: null,
+            },
+          );
+          if (error) throw new Error(error.message);
+          emitCBToast(
+            "ok",
+            "Parcel deleted",
+            `Parcel #${parcelDel + 2} removed.`,
+          );
+          setRow(normalizeAirRow(data));
+          loadHistory(row.id);
+        }}
+      />
+      {weightOpen && (
+        <AirWeightModal
+          row={row}
+          onClose={() => setWeightOpen(false)}
+          onSaved={(r) => afterChange(r)}
+        />
+      )}
+      {shipPayOpen && (
+        <AirShipPayModal
+          row={row}
+          onClose={() => setShipPayOpen(false)}
+          onSaved={(r) => afterChange(r)}
+        />
+      )}
+      {shipRollbackOpen && (
+        <AirShipRollbackModal
+          row={row}
+          onClose={() => setShipRollbackOpen(false)}
           onSaved={(r) => afterChange(r)}
         />
       )}
@@ -79572,6 +80906,43 @@ function SettingsPage() {
                   )}
                 </div>,
               )}
+              {AIR_ENABLED &&
+                section(
+                  "AIR Indonesia — Shipping Fee per KG",
+                  "AIR Indonesia orders: staff enter the weight (KG) when the goods reach the warehouse, then shipping fee = weight (or the minimum) × rate. The customer pays it from the wallet, like the China shipping fee. No weight yet = Need check.",
+                  <div className="grid gap-5 sm:grid-cols-2">
+                    {field(
+                      "Rate",
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className={input}
+                        value={settings.shipping.airIndoRatePerKg ?? 0}
+                        onChange={(e) =>
+                          setShip({
+                            airIndoRatePerKg: Number(e.target.value || 0),
+                          })
+                        }
+                      />,
+                      `${cur} / KG`,
+                    )}
+                    {field(
+                      "Minimum Weight",
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className={input}
+                        value={settings.shipping.airIndoMinKg ?? 0}
+                        onChange={(e) =>
+                          setShip({ airIndoMinKg: Number(e.target.value || 0) })
+                        }
+                      />,
+                      "KG (0 = no minimum)",
+                    )}
+                  </div>,
+                )}
               {["Normal", "Sensitive"].map((cargoType) => (
                 <React.Fragment key={cargoType}>
                   {section(
@@ -79846,6 +81217,9 @@ const BO_TYPE_LABELS = {
   air_order_payment_wallet: "AIR (Wallet)",
   air_order_payment_cash: "AIR (Cash)",
   air_order_refund: "AIR Refund",
+  air_shipping_payment_wallet: "AIR Shipping (Wallet)",
+  air_shipping_payment_cash: "AIR Shipping (Cash)",
+  air_shipping_payment_refund: "AIR Shipping Refund",
   cn_order_payment_cash: "Parse Link (Cash)",
   cn_order_refund: "Parse Link Refund",
   service_charge: "Service Charge",
@@ -80286,7 +81660,15 @@ function OrderCompletedTab({ from, to, nonce }) {
   const hrefOf = (r) =>
     r.kind === "parse_link"
       ? `/cn-orders/${encodeURIComponent(r.order_no)}`
-      : `/packages/${encodeURIComponent(r.tracking)}`;
+      : r.kind === "air"
+        ? `/air-shipments/${encodeURIComponent(r.order_no)}`
+        : `/packages/${encodeURIComponent(r.tracking)}`;
+  const kindLabel = (k) =>
+    k === "parse_link"
+      ? "Parse Link"
+      : k === "air"
+        ? "AIR Indonesia"
+        : "Shipment";
 
   async function exportCsv() {
     const all = await supabase.rpc("order_completed_page", {
@@ -80332,7 +81714,7 @@ function OrderCompletedTab({ from, to, nonce }) {
       const c = tkCustomerParts(r);
       return [
         fmtIsoDayTime(r.completed_at),
-        r.kind === "parse_link" ? "Parse Link" : "Shipment",
+        kindLabel(r.kind),
         r.order_no || "",
         r.tracking || "",
         fmtCustomerId(c.id),
@@ -80382,10 +81764,12 @@ function OrderCompletedTab({ from, to, nonce }) {
               className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
                 r.kind === "parse_link"
                   ? "bg-violet-50 text-violet-700"
-                  : "bg-emerald-50 text-emerald-700"
+                  : r.kind === "air"
+                    ? "bg-sky-50 text-sky-700"
+                    : "bg-emerald-50 text-emerald-700"
               }`}
             >
-              {r.kind === "parse_link" ? "Parse Link" : "Shipment"}
+              {kindLabel(r.kind)}
             </span>
           </div>
           {r.order_no && r.tracking && (
@@ -80444,7 +81828,11 @@ function OrderCompletedTab({ from, to, nonce }) {
             {money(n(r.total))}
           </div>
           <div className="text-xs text-ink-600/70">
-            {r.kind === "parse_link" ? "Goods + fees" : "Shipping only"}
+            {r.kind === "parse_link"
+              ? "Goods + fees"
+              : r.kind === "air"
+                ? "Goods + AIR shipping"
+                : "Shipping only"}
           </div>
         </div>
       ),
@@ -80487,6 +81875,13 @@ function OrderCompletedTab({ from, to, nonce }) {
               value: money(n(st.parse_link_value)),
               tone: "violet",
               delta: `${n(st.parse_links)} parse link`,
+            },
+            {
+              icon: "Plane",
+              label: "AIR Indonesia value",
+              value: money(n(st.air_value)),
+              tone: "sky",
+              delta: `${n(st.airs)} AIR orders`,
             },
           ]}
         />
@@ -80558,6 +81953,7 @@ function OrderCompletedTab({ from, to, nonce }) {
             options={[
               { value: "shipment", label: "Shipment" },
               { value: "parse_link", label: "Parse Link" },
+              { value: "air", label: "AIR Indonesia" },
             ]}
           />
           <CbSelect
@@ -83163,7 +84559,7 @@ const BO_REPORTS = [
     title: "Order Completed",
     icon: "CircleCheck",
     tone: "#7c3aed",
-    desc: "Every completed Shipment and Parse Link order, with search, filters and export.",
+    desc: "Every completed Shipment, Parse Link and AIR Indonesia order, with search, filters and export.",
   },
   {
     key: "unpaid",
@@ -89648,6 +91044,9 @@ function CustomerDetailPage() {
             air_order_payment_wallet: "AIR order payment (wallet)",
             air_order_payment_cash: "AIR order payment (cash)",
             air_order_refund: "AIR order refund",
+            air_shipping_payment_wallet: "AIR shipping fee (wallet)",
+            air_shipping_payment_cash: "AIR shipping fee (cash)",
+            air_shipping_payment_refund: "AIR shipping fee refunded",
             shop_order_payment_wallet: "Shop order payment (wallet)",
             shop_order_refund_wallet: "Shop order refund (wallet)",
             withdraw: "Withdraw",
@@ -92612,6 +94011,9 @@ const PAY_KIND = {
   air_order_payment_wallet: ["AIR Order", "Wallet", "pay"],
   air_order_payment_cash: ["AIR Order", "Cash", "pay"],
   air_order_refund: ["AIR Order", "Wallet", "refund"],
+  air_shipping_payment_wallet: ["AIR Shipping Fee", "Wallet", "pay"],
+  air_shipping_payment_cash: ["AIR Shipping Fee", "Cash", "pay"],
+  air_shipping_payment_refund: ["AIR Shipping Fee", "Wallet", "refund"],
   cn_order_payment_cash: ["Parse Link Order", "Cash", "pay"],
   shop_order_payment_wallet: ["Product Order", "Wallet", "pay"],
   cn_order_refund: ["Parse Link Order", "Wallet", "refund"],
@@ -100785,7 +102187,7 @@ function RequestDeliveryDrawer({ open, onClose, activeTks, onSubmit }) {
   // at the door unless the order still owes money.
   const feeOf = (i) => {
     if (i._kind !== "AIR") return shippingFeeOf(i);
-    const due = i.payment_status ? airOutstanding(i) : 0;
+    const due = (i.payment_status ? airOutstanding(i) : 0) + airShipDue(i);
     return due > 0.005 ? { state: "due", due } : { state: "paid", due: 0 };
   };
   const allItems = [...chinaItems, ...airItems];
@@ -105034,7 +106436,22 @@ function DeliveryPage() {
     });
     for (const i of row.items || []) {
       if (isAirDeliveryItem(i.tk)) {
-        // AIR (Indonesia) order → Complete Order
+        // AIR (Indonesia) order → Complete Order. Cash collected at the door
+        // settles an unpaid AIR shipping fee (like a China TK).
+        try {
+          const { data: ar } = await supabase
+            .from("air_orders")
+            .select("id,status,payment_status,ship_fee_usd,ship_paid_usd")
+            .eq("order_id", deliveryItemLabel(i.tk))
+            .maybeSingle();
+          if (ar && airShipDue(ar) > 0.005)
+            await supabase.rpc("pay_air_shipping_fee", {
+              p_air_id: ar.id,
+              p_method: "cash",
+            });
+        } catch {
+          /* recorded below or by staff later */
+        }
         try {
           await completeAirOrderByDelivery(
             deliveryItemLabel(i.tk),
