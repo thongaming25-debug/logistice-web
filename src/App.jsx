@@ -87095,228 +87095,10 @@ async function printAirInvoice(args) {
 }
 
 // Staff: choose which of ONE customer's AIR orders go on a single invoice.
-function AirInvoiceModal({ row, onClose }) {
-  const { user } = useAuth();
-  const company = useSystemSettings()?.company;
-  const [orders, setOrders] = useState(null);
-  const [picked, setPicked] = useState({});
-  const [busy, setBusy] = useState(false);
-  const [previewHtml, setPreviewHtml] = useState(null); // null = selection step
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      let list = [];
-      if (supabase && !String(row.id).startsWith("air-local-")) {
-        let q = supabase
-          .from("air_orders")
-          .select(
-            "id,order_id,customer,customer_id,tk,unit_price,status,created_at",
-          )
-          .order("created_at", { ascending: false });
-        q = row.customer_id
-          ? q.eq("customer_id", row.customer_id)
-          : q.eq("customer", row.customer);
-        const { data } = await q;
-        list = data || [];
-      } else {
-        list = airOrderLocalRows().filter((x) =>
-          row.customer_id
-            ? x.customer_id === row.customer_id
-            : x.customer === row.customer,
-        );
-      }
-      if (!list.some((x) => x.id === row.id)) list = [row, ...list];
-      list = list.map(normalizeAirRow);
-      if (!alive) return;
-      setOrders(list);
-      // Everything except refunded orders is ticked by default.
-      setPicked(
-        Object.fromEntries(
-          list.map((x) => [x.id, x.status !== AIR_ORDER_TERMINAL]),
-        ),
-      );
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [row.id]);
-  const chosen = (orders || []).filter((o) => picked[o.id]);
-  const total = chosen.reduce((a, o) => a + (Number(o.unit_price) || 0), 0);
-  // Step 1: build the invoice and show the preview screen (no print yet).
-  async function openPreview() {
-    setBusy(true);
-    try {
-      setPreviewHtml(
-        await buildAirInvoiceHtml({ orders: chosen, user, company }),
-      );
-    } catch (err) {
-      emitCBToast(
-        "err",
-        "Preview failed",
-        err.message || "Unable to prepare invoice.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-  // Step 2: user confirmed on the preview screen → really print.
-  function confirmPrint() {
-    try {
-      printInvoiceHtml(previewHtml);
-      onClose();
-    } catch (err) {
-      emitCBToast(
-        "err",
-        "Print failed",
-        err.message || "Unable to print invoice.",
-      );
-    }
-  }
-  // ---- Preview screen (Print / Cancel) ----
-  if (previewHtml) {
-    // Screen-only padding so the preview looks like a paper page; print is untouched.
-    const framed = previewHtml.replace(
-      "</style>",
-      "@media screen{body{padding:28px 32px;background:#fff}}</style>",
-    );
-    return createPortal(
-      <div
-        className="fixed inset-0 z-[80] bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4"
-        onClick={onClose}
-      >
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-5xl rounded-2xl bg-white shadow-2xl overflow-hidden"
-        >
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-            <h3 className="font-bold text-lg">Print</h3>
-            <button type="button" onClick={onClose}>
-              <Icons.X size={18} />
-            </button>
-          </div>
-          <div className="p-5 bg-slate-50 max-h-[75vh] overflow-y-auto">
-            <iframe
-              title="Invoice preview"
-              srcDoc={framed}
-              onLoad={(e) => {
-                // Fit the iframe to the invoice so the whole page is visible at once.
-                const el = e.currentTarget;
-                const h = el.contentDocument?.documentElement?.scrollHeight;
-                if (h) el.style.height = h + "px";
-              }}
-              className="w-full h-[60vh] rounded-lg border border-slate-200 bg-white"
-            />
-          </div>
-          <div className="px-5 py-4 border-t border-slate-200 flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={confirmPrint}
-              className="h-10 px-5 rounded-xl bg-blue-600 text-white text-sm font-bold inline-flex items-center gap-2"
-            >
-              <Icons.Printer size={15} />
-              Print
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreviewHtml(null)}
-              className="h-10 px-5 rounded-xl border border-slate-300 bg-white text-sm font-semibold inline-flex items-center gap-2 hover:bg-slate-50"
-            >
-              <Icons.X size={15} />
-              Cancel
-            </button>
-          </div>
-        </div>
-      </div>,
-      document.body,
-    );
-  }
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[80] bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-2xl bg-white shadow-2xl overflow-hidden"
-      >
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-          <div>
-            <h3 className="font-bold text-lg">Print Invoice</h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {row.customer || "—"}
-            </p>
-          </div>
-          <button type="button" onClick={onClose}>
-            <Icons.X size={18} />
-          </button>
-        </div>
-        <div className="p-5 max-h-[60vh] overflow-y-auto">
-          {orders === null ? (
-            <p className="text-sm text-slate-400 py-6 text-center">Loading…</p>
-          ) : (
-            <div className="space-y-2">
-              <label className="flex items-center gap-2 text-xs font-semibold text-slate-500">
-                <input
-                  type="checkbox"
-                  checked={chosen.length === orders.length}
-                  onChange={(e) =>
-                    setPicked(
-                      Object.fromEntries(
-                        orders.map((o) => [o.id, e.target.checked]),
-                      ),
-                    )
-                  }
-                />
-                Select all ({orders.length})
-              </label>
-              {orders.map((o) => (
-                <label
-                  key={o.id}
-                  className="flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-2.5 cursor-pointer hover:bg-slate-50"
-                >
-                  <input
-                    type="checkbox"
-                    checked={!!picked[o.id]}
-                    onChange={(e) =>
-                      setPicked({ ...picked, [o.id]: e.target.checked })
-                    }
-                  />
-                  <div className="flex-1 min-w-0">
-                    <b className="text-sm block truncate">{o.order_id}</b>
-                    <span className="text-xs text-slate-500">
-                      Tracking Number {o.tk || "—"} ·{" "}
-                      {canonicalAirStatus(o.status)}
-                    </span>
-                  </div>
-                  <b className="text-sm">
-                    {o.unit_price != null ? money(o.unit_price) : "—"}
-                  </b>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center justify-between gap-3">
-          <div className="text-sm">
-            <span className="text-slate-500">Total Order:</span>{" "}
-            <b>{chosen.length}</b>
-            <span className="text-slate-500 ml-3">Total:</span>{" "}
-            <b>{money(total)}</b>
-          </div>
-          <button
-            type="button"
-            disabled={busy || !chosen.length}
-            onClick={openPreview}
-            className="h-10 px-5 rounded-xl bg-blue-600 text-white text-sm font-bold disabled:opacity-50 inline-flex items-center gap-2"
-          >
-            <Icons.Printer size={15} />
-            {busy ? "Preparing…" : "Print"}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
+// AIR Indonesia invoice = the Parse Link invoice (same select → preview →
+// print flow and layout). Once the shipping fee exists it bills the fee.
+function AirInvoiceModal(props) {
+  return <CnInvoiceModal {...props} air />;
 }
 
 // Sidebar card on the TK detail page.
@@ -87330,6 +87112,8 @@ function cnInvoiceHtml({
   when,
   tksByOrder = {},
   feesByOrder = {},
+  title = "Parse Link Order Invoice",
+  idLabel = "Parse Link Order ID",
 }) {
   const e = htmlEsc;
   const logo = company?.logoUrl || company?.logoDataUrl || "";
@@ -87451,7 +87235,7 @@ function cnInvoiceHtml({
   // Columns are built from what the invoice actually has; widths are scaled to 100%.
   const cols = [
     ["#", 5],
-    ["Parse Link Order ID", 14],
+    [idLabel, 14],
     hasTk && ["Tracking Number", 15],
     ["Product / Variant", 19],
     ["Qty", 6],
@@ -87463,18 +87247,35 @@ function cnInvoiceHtml({
   const wSum = cols.reduce((t, c) => t + c[1], 0);
   const widths = cols.map((c) => (c[1] / wSum) * 100);
   const head = cols.map((c) => `<th>${c[0]}</th>`).join("");
-  return `<!doctype html><html><head><meta charset="utf-8"><title>CN Invoice ${e(customer.code)}</title>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${e(title)} ${e(customer.code)}</title>
 <style>
 @page{size:A4;margin:16mm 14mm}*{box-sizing:border-box}body{font-family:'Inter','Noto Sans Khmer',Arial,sans-serif;font-size:14px;color:#111;margin:0}
 .top{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;margin-bottom:22px}.logo img{max-height:60px;max-width:200px;object-fit:contain}.logo b{font-size:20px}.top h1{font-size:22px;font-weight:600;margin:0;text-align:center}.meta{text-align:right;line-height:1.55}.cust{line-height:1.8;margin-bottom:16px;font-size:15px}
 table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:12px}th,td{border:1px solid #9aa3b5;padding:8px 5px;text-align:center;vertical-align:middle;overflow-wrap:anywhere}th{background:#f1f3f6;font-weight:700}.left{text-align:left}.total{text-align:right;font-weight:700;padding-right:14px}.sum{font-weight:700}.sign{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;margin-top:34px;font-size:14px;font-weight:600}.sign div{padding-bottom:48px}.line{border-top:1px solid #d5d9e0;margin-top:18px}
-</style></head><body><div class="top"><div class="logo">${logo ? `<img src="${e(logo)}" alt="">` : `<b>${e(company?.name || "")}</b>`}</div><h1>Parse Link Order Invoice</h1><div class="meta"><div><b>Date:</b> ${e(when)}</div><div><b>Issued By:</b> ${e(issuedBy)}</div></div></div>
+</style></head><body><div class="top"><div class="logo">${logo ? `<img src="${e(logo)}" alt="">` : `<b>${e(company?.name || "")}</b>`}</div><h1>${e(title)}</h1><div class="meta"><div><b>Date:</b> ${e(when)}</div><div><b>Issued By:</b> ${e(issuedBy)}</div></div></div>
 <div class="cust"><div><b>Customer ID:</b> ${e(fmtCustomerId(customer.code))}</div><div><b>Customer Name:</b> ${e(customer.name)}</div><div><b>Phone Number:</b> ${e(customer.phone)}</div><div><b>Total Order:</b> ${orders.length}</div></div>
 <table><colgroup>${widths.map((w) => `<col style="width:${w}%">`).join("")}</colgroup><tr>${head}</tr>
 ${rowsHtml}<tr><td colspan="${widths.length - 1}" class="total">Total Amount</td><td class="sum">${usd(grand)}</td></tr></table><div class="sign"><div>Customer Signature</div><div>Employee Signature</div><div>Authorized Signature</div></div><div class="line"></div></body></html>`;
 }
 
-function CnInvoiceModal({ row, onClose }) {
+// AIR order → the shape cnInvoiceHtml reads (USD pricing, item lines).
+function airInvoiceOrder(o) {
+  return {
+    ...o,
+    pricing_mode: "usd",
+    total_due_usd: o.total_due_usd ?? o.unit_price,
+    cn_order_items: airItemsOf(o).map((it) => ({
+      product_name: it.product_name,
+      product_url: it.product_url,
+      variant: it.variant,
+      quantity: it.quantity ?? 1,
+      unit_price_usd: it.unit_price_usd,
+      line_total_usd: it.line_total_usd,
+    })),
+  };
+}
+
+function CnInvoiceModal({ row, onClose, air = false }) {
   const { user } = useAuth();
   const company = useSystemSettings()?.company;
   const [orders, setOrders] = useState(null);
@@ -87486,12 +87287,17 @@ function CnInvoiceModal({ row, onClose }) {
     (async () => {
       let list = [];
       if (supabase && row.id) {
-        let query = supabase
-          .from("cn_orders")
-          .select(
-            "id,order_id,customer,customer_id,product_name,product_url,shop_name,variant,quantity,total_due_usd,status,created_at,order_type,cn_order_items,pricing_mode,unit_price_cny,unit_price_usd,cny_per_usd,product_total_cny,domestic_shipping_cny,domestic_shipping_usd,service_fee_usd,additional_services,additional_services_total_usd",
-          )
-          .order("created_at", { ascending: false });
+        let query = air
+          ? supabase
+              .from("air_orders")
+              .select("*")
+              .order("created_at", { ascending: false })
+          : supabase
+              .from("cn_orders")
+              .select(
+                "id,order_id,customer,customer_id,product_name,product_url,shop_name,variant,quantity,total_due_usd,status,created_at,order_type,cn_order_items,pricing_mode,unit_price_cny,unit_price_usd,cny_per_usd,product_total_cny,domestic_shipping_cny,domestic_shipping_usd,service_fee_usd,additional_services,additional_services_total_usd",
+              )
+              .order("created_at", { ascending: false });
         query = row.customer_id
           ? query.eq("customer_id", row.customer_id)
           : query.eq("customer", row.customer);
@@ -87505,6 +87311,7 @@ function CnInvoiceModal({ row, onClose }) {
         list = data || [];
       }
       if (!list.some((x) => x.id === row.id)) list = [row, ...list];
+      if (air) list = list.map((x) => airInvoiceOrder(normalizeAirRow(x)));
       if (!alive) return;
       setOrders(list);
       setPicked({ [row.id]: true });
@@ -87554,7 +87361,22 @@ function CnInvoiceModal({ row, onClose }) {
       // TKs linked to the chosen orders (shown next to each product line).
       const tksByOrder = {};
       const feesByOrder = {};
-      if (supabase) {
+      if (air) {
+        chosen.forEach((o) => {
+          const key = String(o.id);
+          if (o.tk) tksByOrder[key] = [o.tk];
+          if (o.ship_fee_usd != null && !airIsCancelled(o))
+            feesByOrder[key] = [
+              {
+                tk: o.tk,
+                fee: {
+                  total: Number(o.ship_fee_usd) || 0,
+                  due: airShipDue(o),
+                },
+              },
+            ];
+        });
+      } else if (supabase) {
         const { data: pk } = await supabase
           .from("packages")
           .select("tk,cn_order_id,status,freight_fee,paid_amount")
@@ -87578,6 +87400,9 @@ function CnInvoiceModal({ row, onClose }) {
           orders: chosen,
           issuedBy: user?.name || user?.email || "—",
           when: invoiceStamp(),
+          ...(air
+            ? { title: "AIR Indonesia Order Invoice", idLabel: "AIR Order ID" }
+            : {}),
         }),
       );
     } catch (err) {
@@ -87617,7 +87442,9 @@ function CnInvoiceModal({ row, onClose }) {
           className="w-full max-w-5xl rounded-2xl bg-white shadow-2xl overflow-hidden"
         >
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-            <h3 className="font-bold text-lg">CN Invoice Preview</h3>
+            <h3 className="font-bold text-lg">
+              {air ? "AIR Invoice Preview" : "CN Invoice Preview"}
+            </h3>
             <button type="button" onClick={onClose}>
               <Icons.X size={18} />
             </button>
@@ -87666,7 +87493,9 @@ function CnInvoiceModal({ row, onClose }) {
       >
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
-            <h3 className="font-bold text-lg">Create CN Invoice</h3>
+            <h3 className="font-bold text-lg">
+              {air ? "Create AIR Invoice" : "Create CN Invoice"}
+            </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               Select orders for {row.customer || "this customer"}
             </p>
@@ -87713,9 +87542,18 @@ function CnInvoiceModal({ row, onClose }) {
                   <div className="flex-1 min-w-0">
                     <b className="text-sm block truncate">{o.order_id}</b>
                     <span className="text-xs text-slate-500">
-                      {o.product_name || o.shop_name || "Parse Link Order"} ·{" "}
-                      {o.status ? cnStageLabel(o.status) : "—"}
+                      {air
+                        ? `${o.product_name || o.shop_name || "AIR Order"} · ${airDisplayStatus(o) || "—"}`
+                        : `${o.product_name || o.shop_name || "Parse Link Order"} · ${o.status ? cnStageLabel(o.status) : "—"}`}
                     </span>
+                    {air && o.ship_fee_usd != null && !airIsCancelled(o) && (
+                      <span
+                        className={`block text-xs font-semibold ${airShipDue(o) > 0.005 ? "text-red-600" : "text-emerald-700"}`}
+                      >
+                        Shipping fee {money(o.ship_fee_usd)} ·{" "}
+                        {airShipDue(o) > 0.005 ? "Unpaid" : "Paid"}
+                      </span>
+                    )}
                   </div>
                   <b className="text-sm">{money(o.total_due_usd)}</b>
                 </label>
