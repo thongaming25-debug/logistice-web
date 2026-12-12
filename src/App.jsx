@@ -2251,7 +2251,7 @@ html.cb-admin-dark .cbx-act.is-on{ background:rgba(74,222,128,.14); border-color
   display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-shrink:0;
   padding:14px 20px; border-top:1px solid var(--cbx-border); background:var(--cbx-page);
 }
-/* Wide modal (DRSB style): big title, inset divider, flat footer */
+/* Wide modal (the reference app style): big title, inset divider, flat footer */
 .cbx-modal.cbx-modal-wide{ max-width:640px; border-radius:20px; }
 .cbx-modal-wide .cbx-modal-head{ margin:0 28px; padding:28px 0 14px; align-items:center; }
 .cbx-modal-wide .cbx-modal-title{ font-size:26px; font-weight:600; line-height:1.3; }
@@ -4505,7 +4505,7 @@ function userNumberMap(rows) {
   return new Map(order.map((o, n) => [o.r, o.r.user_no ?? n + 1]));
 }
 
-// DRSB-style Users table (declared before MODULES, which reads it at load).
+// classic-style Users table (declared before MODULES, which reads it at load).
 const USERS_TABLE_COLUMNS = [
   {
     key: "name",
@@ -4890,7 +4890,7 @@ const MODULES = {
       }),
       col("status", "Status", { status: true }),
     ],
-    // On-screen layout (DRSB-style): Outbound At → Order → TK → Customer →
+    // On-screen layout (classic-style): Outbound At → Order → TK → Customer →
     // Status → Shipping Fee. Container / weight / CBM / Receiving Branch stay
     // in `columns` above, so search, filters and CSV export still have them.
     tableColumns: [
@@ -5261,7 +5261,7 @@ const MODULES = {
       col("email", "Email"),
       col("status", "Status", { status: true }),
     ],
-    // DRSB-style on-screen columns (export / edit still use `columns`).
+    // classic-style on-screen columns (export / edit still use `columns`).
     tableColumns: USERS_TABLE_COLUMNS,
     rows: [], // live data only — loaded from the server
   },
@@ -7137,7 +7137,7 @@ function useCustomerPhone(code) {
   return code ? CUSTOMER_PHONE_CACHE.get(code) || "" : "";
 }
 
-// Customer cell for order tables (like DRSB): no avatar — name + ID on the
+// Customer cell for order tables (like the reference app): no avatar — name + ID on the
 // first line, phone number under it. ID and phone copy on hover.
 function CnCustomerCell({ value, phone: phoneProp }) {
   const raw = String(value || "").trim();
@@ -12074,7 +12074,7 @@ function VerifyScanModal({
   const orderId = pkg.cn_order_id
     ? CN_ORDER_NO_BY_ID[pkg.cn_order_id] || pkg.cn_order_no || "—"
     : pkg.order_no || pkg.order || "—";
-  // DRSB-style 3-column grid (3 rows). Customer sits where DRSB shows UID.
+  // classic-style 3-column grid (3 rows). Customer sits where the reference app shows UID.
   const detailRows = [
     [
       { label: "Order ID", value: orderId, mono: true },
@@ -12122,7 +12122,7 @@ function VerifyScanModal({
   ];
 
   // Same shared AppModal frame as the other form modals (portal + blur
-  // backdrop + Esc to close + error banner). Layout follows the DRSB
+  // backdrop + Esc to close + error banner). Layout follows the the reference app
   // "Verify Scan Arrived" modal: Order details grid, Split by Packages
   // card, Cancel / Confirm footer. No product photos here any more.
   return (
@@ -13251,7 +13251,7 @@ function TkScanField({
 }
 
 // ------------------------------------------------------------
-// Users page — DRSB-style layout (avatar + System ID, role chip, warehouse
+// Users page — classic-style layout (avatar + System ID, role chip, warehouse
 // pin, status chip, filter bar). Used by ListPage when path === "/users".
 // ------------------------------------------------------------
 let _whNameCache = null;
@@ -13454,7 +13454,7 @@ function UsersFilterBar({
 }
 
 // ------------------------------------------------------------
-// pages/WHArrivedListing.jsx — DRSB-style Listing tab for
+// pages/WHArrivedListing.jsx — classic-style Listing tab for
 // "W.H Arrived (Destination)": Arrivals chart → fee strip → filters → table.
 // ------------------------------------------------------------
 const arrivalAtOf = (p) =>
@@ -14426,8 +14426,8 @@ function ScanConfirmPage({
   nextStatus,
   nextStatusLabel,
   allowRemeasure = false,
-  // DRSB-style Listing tab (chart + summary strip + filters). Listing opens first.
-  drsbLayout = false,
+  // classic-style Listing tab (chart + summary strip + filters). Listing opens first.
+  listLayout = false,
   // Optional permission keys: who may scan a TK into the queue / confirm it.
   permScan = null,
   permProcess = null,
@@ -14451,16 +14451,16 @@ function ScanConfirmPage({
   const canConfirmTk = !permProcess || hasPermission(user, permProcess);
   const canAutoTk = !permAuto || hasPermission(user, permAuto);
   const canAdvanceTk = !permAdvance || hasPermission(user, permAdvance);
-  const [tabRaw, setTab] = useState(drsbLayout ? "listing" : "scan");
+  const [tabRaw, setTab] = useState(listLayout ? "listing" : "scan");
   // No scan permission -> the Scan tab is hidden, only the Listing is shown.
   const tab = !canScanTk && tabRaw === "scan" ? "listing" : tabRaw;
   // First visit: refetch from the server and show skeletons until it lands
   // (same behaviour as Packages / TK, Inbound / Outbound Origin).
   const { ready: pkgsReady, loading: pkgsLoading } = usePackageTracking();
-  const [enterLoading, setEnterLoading] = useState(drsbLayout);
+  const [enterLoading, setEnterLoading] = useState(listLayout);
   const sawLoad = useRef(false);
   useEffect(() => {
-    if (!drsbLayout) return undefined;
+    if (!listLayout) return undefined;
     sawLoad.current = false;
     setEnterLoading(true);
     refetch?.();
@@ -14520,8 +14520,8 @@ function ScanConfirmPage({
 
   const navigate = useNavigate();
   const doneRows = packages.filter((p) => p.status === toStatus);
-  // DRSB listing also keeps TKs that already moved on to the branch.
-  const listingRows = drsbLayout
+  // the reference app listing also keeps TKs that already moved on to the branch.
+  const listingRows = listLayout
     ? packages
         // Only TKs at this stage: ones already moved on (e.g. Shipping To
         // Branch) have their own page.
@@ -14729,7 +14729,7 @@ function ScanConfirmPage({
         )}
       </div>
 
-      {tab === "listing" && drsbLayout ? (
+      {tab === "listing" && listLayout ? (
         <WHArrivedListing
           variant={listingVariant}
           loading={enterLoading || !pkgsReady}
@@ -16713,7 +16713,7 @@ function WHArrivedPage() {
       permProcess="wh_arrived.confirm"
       permAuto="wh_arrived.auto"
       permAdvance="wh_arrived.advance"
-      drsbLayout
+      listLayout
     />
   );
 }
@@ -16740,7 +16740,7 @@ function ShippingToBranchPage() {
       permScan="ship_branch.scan"
       autoConfirm
       listingVariant="branch"
-      drsbLayout
+      listLayout
     />
   );
 }
@@ -26235,7 +26235,7 @@ function RowDeleteModal({
   );
 }
 
-// Outbound Origin summary (DRSB-style): total shipping fee with a paid /
+// Outbound Origin summary (classic-style): total shipping fee with a paid /
 // outstanding bar, the amount customers have already paid (Collected), and
 // the number of customers. Computed from the TKs currently at this stage.
 function OutboundFeeStrip({ rows, lead }) {
@@ -27378,7 +27378,7 @@ function ListPage({
   // outbound status, not whatever status happens to be first among
   // whatever's already in the registry.
   const [search, setSearch] = useState("");
-  // Users opens on "Active" (DRSB default); every other list starts unfiltered.
+  // Users opens on "Active" (the reference app default); every other list starts unfiltered.
   const [statusFilter, setStatusFilter] = useState(
     path === "/users" ? "Active" : "",
   );
@@ -27749,7 +27749,7 @@ function ListPage({
             rows: isLinkedTk ? linkedRows : tableRows,
           }),
   }));
-  // Users get a short, easy-to-remember number (DRSB-style "System ID: 12").
+  // Users get a short, easy-to-remember number (classic-style "System ID: 12").
   // A real `users.user_no` column wins; until it exists we number by sign-up
   // order (oldest = 1), which is stable unless an account is deleted.
   const numberedUserRows = useMemo(() => {
@@ -28845,7 +28845,8 @@ async function hydrateProfile(authUser) {
     const keep = readStaffCache(authUser.id);
     if (keep) return keep;
   }
-  if (!staffRow) {
+  // Customers sign in through the same auth: having no staff row is normal for them.
+  if (!staffRow && !/@customer\./i.test(authUser.email || "")) {
     // eslint-disable-next-line no-console
     console.warn("[auth] no staff row for", authUser.email, authUser.id, {
       error: staffLookupError,
@@ -33671,7 +33672,7 @@ function RollbackTransferModal({
 }
 
 // ------------------------------------------------------------
-// UpdatePackageDrawer — right-hand drawer (DRSB style) opened from the
+// UpdatePackageDrawer — right-hand drawer (the reference app style) opened from the
 // "Update" item of a parcel row. Edits the size / quantity of ONE package.
 // Same save rules as EditPackageModal (freight is recalculated unless it was
 // overridden by hand, a reason is required and written to the TK history).
@@ -35738,7 +35739,7 @@ function receivingAddressText(a) {
     .join(", ");
 }
 
-// Edit icon like DRSB: a square-pen that appears when the row is hovered
+// Edit icon like the reference app: a square-pen that appears when the row is hovered
 // (always visible on touch screens). The row needs the "group" class.
 function EditIconButton({ onClick, title }) {
   const Ico = Icons.SquarePen || Icons.PenSquare || Icons.Pencil;
@@ -35755,7 +35756,7 @@ function EditIconButton({ onClick, title }) {
   );
 }
 
-// "Internal Warehouse" pill + edit pencil (DRSB style).
+// "Internal Warehouse" pill + edit pencil (the reference app style).
 function InternalWarehousePill({ code, canChange, onChange, warn = false }) {
   const { rows } = useWarehouses();
   const w = code ? rows.find((x) => x.code === code) : null;
@@ -35780,7 +35781,7 @@ function InternalWarehousePill({ code, canChange, onChange, warn = false }) {
   );
 }
 
-// Branch name (bold) + the customer's address there (grey), like DRSB.
+// Branch name (bold) + the customer's address there (grey), like the reference app.
 function ReceivingAddressBlock({
   branchCode,
   address,
@@ -36423,7 +36424,7 @@ function DetailBlock({ title, children, className = "" }) {
   );
 }
 
-// Shelf Number (DRSB style): shown from "Arrive Destination" onwards, and
+// Shelf Number (the reference app style): shown from "Arrive Destination" onwards, and
 // whenever a shelf has already been assigned.
 const SHELF_STAGE_RE =
   /arriv|shipping to branch|inbound warehouse|pending shipping payment|ready for pick|deliver|complete|received at cambodia|sorting/i;
@@ -36979,7 +36980,7 @@ function DetailFinanceSummaryCard({ title = "Summary", rows, totals = [] }) {
 }
 
 // ---------------------------------------------------------------
-// Package tab (DRSB style) — shared by Shipment and Parse Link.
+// Package tab (the reference app style) — shared by Shipment and Parse Link.
 // Lists the physical packages (TKs) from Inbound Origin up to Completed,
 // grouped Pending / In-Progress / Completed, with status, tracking number,
 // quantity, size, costing and the shipping fee (only once a size is set).
@@ -39853,7 +39854,7 @@ const tkKey = (tk) =>
     .toLowerCase();
 
 // Customer ID + name of a TK, from the existing TK → Order → Customer data.
-// Customer IDs are shown as plain numbers (DRSB-style): KH-000030 -> 30.
+// Customer IDs are shown as plain numbers (classic-style): KH-000030 -> 30.
 // Display only — the stored value (and every lookup key) stays untouched.
 const CUSTOMER_CODE_RE = /\bKH-0*(\d+)\b/gi;
 function fmtCustomerText(v) {
@@ -42879,7 +42880,7 @@ const CustomerApp = (() => {
   // settings for this to work — these addresses can't receive mail, so a
   // confirmation link would leave the customer stuck.
   const fakeEmailForPhone = (phone) =>
-    `${digitsOnly(phone)}@customer.drsb.internal`;
+    `${digitsOnly(phone)}@customer.brathna.internal`;
 
   const P = (p = "") => "/customer" + p; // every customer URL lives under /customer
   const Ctx = createContext();
@@ -44423,7 +44424,7 @@ const CustomerApp = (() => {
   );
 
   // ---------- Language switcher ----------
-  // Confirm sheet shown before opening the Telegram bot (DRSB-style).
+  // Confirm sheet shown before opening the Telegram bot (classic-style).
   function TelegramLinkSheet({ onClose, onConfirm, busy }) {
     const { lang, tr, dark } = useApp();
     const [agree, setAgree] = useState(false);
@@ -45514,7 +45515,7 @@ const CustomerApp = (() => {
     return null;
   }
 
-  // DRSB-style glass segmented tabs: one rounded glass bar, text-only tabs and a
+  // classic-style glass segmented tabs: one rounded glass bar, text-only tabs and a
   // single raised pill that SLIDES to the selected tab. The pill is a decorative
   // span appended to each [data-haptic-tabs] row and positioned from the selected
   // button (aria-pressed="true"), so every order-tab page gets it with no edits.
@@ -45733,7 +45734,7 @@ const CustomerApp = (() => {
       const t = normPath(to);
       return to === P() ? cur === t : cur === t || cur.startsWith(t + "/");
     };
-    // DRSB-style focus pages: product detail, cart and checkout hide the bottom
+    // classic-style focus pages: product detail, cart and checkout hide the bottom
     // menu so the only thing on screen is the order bar. Pages opened from the
     // Profile menu (wallet, points, addresses, notifications, settings, help,
     // China warehouse, change password / PIN) are detail pages too: no dock.
@@ -46884,7 +46885,7 @@ const CustomerApp = (() => {
                 }}
                 disabled={shipRefreshing}
                 aria-busy={shipRefreshing}
-                className="mt-6 w-full h-12 rounded-xl text-white font-semibold flex items-center justify-center gap-2 bg-gradient-to-b from-blue-500 to-blue-700 shadow-[0_8px_20px_-8px_rgba(37,99,235,.7)] disabled:opacity-80"
+                className="mt-6 w-full h-12 rounded-xl brt-refresh bg-[#111] text-[#FFD43B] font-bold flex items-center justify-center gap-2 shadow-[0_8px_20px_-10px_rgba(0,0,0,.55)] disabled:opacity-80"
               >
                 <Icons.RefreshCw
                   size={18}
@@ -47073,7 +47074,7 @@ const CustomerApp = (() => {
                 onClick={refresh}
                 disabled={refreshing}
                 aria-busy={refreshing}
-                className="mt-6 w-full h-12 rounded-xl text-white font-semibold flex items-center justify-center gap-2 bg-gradient-to-b from-blue-500 to-blue-700 shadow-[0_6px_16px_-6px_rgba(37,99,235,.7)] active:scale-[.98] transition-transform disabled:opacity-80"
+                className="mt-6 w-full h-12 rounded-xl brt-refresh bg-[#111] text-[#FFD43B] font-bold flex items-center justify-center gap-2 shadow-[0_8px_20px_-10px_rgba(0,0,0,.55)] active:scale-[.98] transition-transform disabled:opacity-80"
               >
                 <Icons.RefreshCw
                   size={18}
@@ -49185,22 +49186,20 @@ const CustomerApp = (() => {
         <div className="px-4 pt-4 space-y-4">
           {/* Premium balance card */}
           <div
-            className="relative overflow-hidden rounded-[28px] p-5 text-white"
+            className="brt-wallet-hero relative overflow-hidden rounded-[28px] p-5 text-white"
             style={{
-              background:
-                "linear-gradient(135deg,#1e3a8a 0%,#2563eb 52%,#5b9bff 100%)",
-              boxShadow: "0 24px 40px -22px rgba(37,99,235,.75)",
+              background: "#111",
+              boxShadow: "0 24px 40px -22px rgba(0,0,0,.7)",
             }}
           >
-            <span className="pointer-events-none absolute -right-12 -top-14 h-48 w-48 rounded-full bg-white/10" />
-            <span className="pointer-events-none absolute -right-2 -top-4 h-28 w-28 rounded-full border border-white/20" />
-            <span className="pointer-events-none absolute -bottom-20 -left-10 h-44 w-44 rounded-full bg-white/10" />
+            <span className="pointer-events-none absolute -right-10 -top-12 h-44 w-44 rounded-full bg-[#FFD43B]" />
+            <span className="pointer-events-none absolute -right-16 top-10 h-44 w-44 rounded-full border-[10px] border-[#FFD43B]/25" />
             <div className="relative flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/20 backdrop-blur">
-                  <Icons.Wallet size={18} />
+                <span className="grid h-9 w-9 place-items-center rounded-full bg-[#FFD43B] text-black">
+                  <Icons.Wallet size={18} strokeWidth={2.3} />
                 </span>
-                <p className="text-[13px] font-medium text-blue-100">
+                <p className="text-[13px] font-semibold text-white/60">
                   {tr("Available balance", "សមតុល្យដែលមាន")}
                 </p>
               </div>
@@ -49209,14 +49208,16 @@ const CustomerApp = (() => {
                 data-haptic
                 aria-label={tr("Show / hide balance", "បង្ហាញ / លាក់សមតុល្យ")}
                 onClick={() => setHideBal((v) => !v)}
-                className="grid h-9 w-9 place-items-center rounded-full bg-white/15 active:bg-white/25"
+                className="grid h-9 w-9 place-items-center rounded-full bg-[#111] text-[#FFD43B] active:bg-black"
               >
                 {hideBal ? <Icons.EyeOff size={16} /> : <Icons.Eye size={16} />}
               </button>
             </div>
             <div className="relative mt-4">
               {walletReady ? (
-                <p className="cb-fade-in text-[38px] font-extrabold leading-none tracking-tight">
+                <p
+                  className={`cb-fade-in text-[38px] font-black leading-none tracking-tight ${wallet.balance < 0 ? "text-red-400" : "text-[#FFD43B]"}`}
+                >
                   {shown(moneyS(wallet.balance))}
                 </p>
               ) : (
@@ -49233,12 +49234,12 @@ const CustomerApp = (() => {
                 <p className="truncate text-[15px] font-semibold">
                   {me?.name || ""}
                 </p>
-                <p className="mt-0.5 text-[12px] tracking-wide text-blue-100">
+                <p className="mt-0.5 text-[12px] tracking-wide text-white/60">
                   {tr("Customer ID", "លេខសម្គាល់អតិថិជន")} ·{" "}
                   {me?.customer_code ? fmtCustomerId(me.customer_code) : "—"}
                 </p>
               </div>
-              <span className="shrink-0 rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold tracking-wider text-white/90 backdrop-blur">
+              <span className="shrink-0 rounded-full bg-[#FFD43B] px-3 py-1 text-[11px] font-extrabold tracking-wider text-black">
                 USD
               </span>
             </div>
@@ -49254,7 +49255,7 @@ const CustomerApp = (() => {
                   data-haptic
                   className="flex items-center gap-3 rounded-2xl bg-white p-3.5 shadow-[0_2px_12px_-4px_rgba(15,40,90,.12)] transition active:scale-[.97] active:bg-slate-50"
                 >
-                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-600">
+                  <span className="brt-ic grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#111] text-[#FFD43B]">
                     <Icons.Plus size={22} strokeWidth={2.4} />
                   </span>
                   <span className="min-w-0">
@@ -49273,7 +49274,7 @@ const CustomerApp = (() => {
                   data-haptic
                   className="flex items-center gap-3 rounded-2xl bg-white p-3.5 shadow-[0_2px_12px_-4px_rgba(15,40,90,.12)] transition active:scale-[.97] active:bg-slate-50"
                 >
-                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-red-50 text-red-500">
+                  <span className="brt-ic grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#111] text-[#FFD43B]">
                     <Icons.ArrowUpRight size={22} strokeWidth={2.4} />
                   </span>
                   <span className="min-w-0">
@@ -49303,8 +49304,8 @@ const CustomerApp = (() => {
             <div className="grid grid-cols-2 gap-3">
               <div className="rounded-2xl border border-slate-100 bg-white p-3.5 shadow-[0_8px_20px_-16px_rgba(15,30,60,.35)]">
                 <div className="flex items-center gap-2">
-                  <span className="grid h-8 w-8 place-items-center rounded-full bg-emerald-50 text-emerald-600">
-                    <Icons.ArrowDownLeft size={16} />
+                  <span className="grid h-8 w-8 place-items-center rounded-full bg-[#FFD43B] text-black">
+                    <Icons.ArrowDownLeft size={16} strokeWidth={2.4} />
                   </span>
                   <p className="text-xs font-medium text-slate-500">
                     {tr("Money in", "ប្រាក់ចូល")}
@@ -49316,8 +49317,8 @@ const CustomerApp = (() => {
               </div>
               <div className="rounded-2xl border border-slate-100 bg-white p-3.5 shadow-[0_8px_20px_-16px_rgba(15,30,60,.35)]">
                 <div className="flex items-center gap-2">
-                  <span className="grid h-8 w-8 place-items-center rounded-full bg-red-50 text-red-500">
-                    <Icons.ArrowUpRight size={16} />
+                  <span className="grid h-8 w-8 place-items-center rounded-full bg-[#111] text-[#FFD43B]">
+                    <Icons.ArrowUpRight size={16} strokeWidth={2.4} />
                   </span>
                   <p className="text-xs font-medium text-slate-500">
                     {tr("Money out", "ប្រាក់ចេញ")}
@@ -49355,7 +49356,8 @@ const CustomerApp = (() => {
                     const Row = open ? Link : "div";
                     const [KIcon0, tint0] = kindOf(t.type, n);
                     const KIcon = isWd ? Icons.ArrowUpRight : KIcon0;
-                    const tint = isWd ? "bg-red-50 text-red-500" : tint0;
+                    void tint0;
+                    const tint = "brt-txic bg-[#FFF3C4] text-[#111]";
                     return (
                       <Row
                         key={t.id}
@@ -50931,7 +50933,7 @@ const CustomerApp = (() => {
     );
   }
 
-  // ---------- Wallet · Transaction Details (customer, DRSB look) ----------
+  // ---------- Wallet · Transaction Details (customer, the reference app look) ----------
   // Needs supabase_customer_wallet_tx_detail.sql (RPC + storage policy).
   // Remembered per transaction so re-opening shows the details at once and
   // refreshes quietly in the background (no skeleton flash).
@@ -52193,7 +52195,7 @@ const CustomerApp = (() => {
     );
   }
 
-  // ---------- My QR (company name + Customer ID, DRSB-style) ----------
+  // ---------- My QR (company name + Customer ID, classic-style) ----------
   // Full-screen dark overlay → white card with a rounded-dot QR of the
   // Customer ID, the company name (Admin → Settings → Company Profile) in the
   // centre, "@name" and "UID · <id>" underneath. Tap the ID to copy it.
@@ -53451,7 +53453,7 @@ const CustomerApp = (() => {
     const [avatarBusy, setAvatarBusy] = useState(false);
     const [imgBroken, setImgBroken] = useState(false);
     useEffect(() => setImgBroken(false), [me.avatar_url]);
-    // DRSB-style header: transparent at the top, frosted + shows the customer's
+    // classic-style header: transparent at the top, frosted + shows the customer's
     // name once the avatar block has scrolled under it.
     const [topScrolled, setTopScrolled] = useState(false);
     useEffect(() => {
@@ -54164,7 +54166,7 @@ const CustomerApp = (() => {
   };
 
   // Public tracking lookup — a customer may check ANY tracking number (like
-  // the DRSB app / staff) and sees the same card details, but only searches by
+  // the the reference app app / staff) and sees the same card details, but only searches by
   // the exact tracking number (no Order ID, no partial match). Only the owner
   // can open the detail page.
   // Backed by the SECURITY DEFINER RPC `customer_search_tracking` (see SQL).
@@ -54545,8 +54547,8 @@ const CustomerApp = (() => {
               dx="0"
               dy="6"
               stdDeviation="6"
-              floodColor="#2563eb"
-              floodOpacity=".18"
+              floodColor="#000"
+              floodOpacity=".12"
             />
           </filter>
         </defs>
@@ -54559,10 +54561,10 @@ const CustomerApp = (() => {
           fill="#fff"
           filter="url(#cn-empty-sh)"
         />
-        <circle cx="48" cy="37" r="11" fill="#34d399" />
+        <circle cx="48" cy="37" r="11" fill="#FFD43B" />
         <path
           d="M43 37l4 4 7-8"
-          stroke="#fff"
+          stroke="#111"
           strokeWidth="2.5"
           fill="none"
           strokeLinecap="round"
@@ -54758,7 +54760,7 @@ const CustomerApp = (() => {
                 onClick={refresh}
                 disabled={refreshing}
                 aria-busy={refreshing}
-                className="mt-6 w-full h-12 rounded-xl text-white font-semibold flex items-center justify-center gap-2 bg-gradient-to-b from-blue-500 to-blue-700 shadow-[0_6px_16px_-6px_rgba(37,99,235,.7)] active:scale-[.98] transition-transform disabled:opacity-80"
+                className="mt-6 w-full h-12 rounded-xl brt-refresh bg-[#111] text-[#FFD43B] font-bold flex items-center justify-center gap-2 shadow-[0_8px_20px_-10px_rgba(0,0,0,.55)] active:scale-[.98] transition-transform disabled:opacity-80"
               >
                 <Icons.RefreshCw
                   size={18}
@@ -60547,7 +60549,7 @@ function GlobalToastItem({ t, y, onLeave, onDone, reg }) {
     return () => window.clearTimeout(timer);
   }, [t.leaving, t.id, onDone]);
 
-  // Soft tinted card + filled round icon (DRSB-style): green for success,
+  // Soft tinted card + filled round icon (classic-style): green for success,
   // red for errors, amber for warnings.
   const tone =
     t.type === "err"
@@ -60623,7 +60625,7 @@ function GlobalToastItem({ t, y, onLeave, onDone, reg }) {
   );
 }
 
-// DRSB-style stack: top-center, newest toast appended below the older ones.
+// classic-style stack: top-center, newest toast appended below the older ones.
 // When one leaves, the toasts under it glide up into its place.
 // High safety cap only (keeps the DOM bounded); toasts keep listing downward.
 const CB_TOAST_MAX = 50;
@@ -61321,7 +61323,7 @@ function AirImg({
   );
 }
 
-// DRSB-style image viewer: the picture is shown large on a dim backdrop (no
+// classic-style image viewer: the picture is shown large on a dim backdrop (no
 // card around it) with a round-button toolbar (zoom, 1:1, reset, prev / play /
 // next, rotate, flip), a caption and a thumbnail strip. Drag to pan when zoomed.
 function AirImageViewer({ images, start = 0, onClose: onCloseRaw }) {
@@ -70277,7 +70279,7 @@ function CnOrdersPage() {
   const openRow = (e, to, newTab = false, row = null) => {
     if (e.target.closest("a,button,input,select,textarea,label")) return;
     if (window.getSelection && String(window.getSelection())) return;
-    // Parse Link order detail opens in its own browser tab (like DRSB) so the list,
+    // Parse Link order detail opens in its own browser tab (like the reference app) so the list,
     // its filters and its scroll position stay exactly where they were.
     if (newTab) {
       if (row) cnPrefillSave(row);
@@ -72325,7 +72327,7 @@ html.cb-admin-dark .cn-detail-page{--cn-surface:#1b1b1b;--cn-soft:#141414;--cn-b
 .cn-detail-costs dt{color:var(--cn-muted);font-size:12px;margin-bottom:8px}
 .cn-detail-costs dd{font-size:14px;font-weight:650;overflow-wrap:anywhere}
 .cn-detail-empty{padding:32px;text-align:center;color:var(--cn-muted);font-size:14px}
-/* Typography (DRSB-style): Poppins, only weights 400/500/600, comfortable sizes */
+/* Typography (classic-style): Poppins, only weights 400/500/600, comfortable sizes */
 .cn-detail-page{--cn-font:Poppins,"Kantumruy Pro","Noto Sans Khmer",system-ui,sans-serif;font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 .cn-detail-page :is(h1,h2,h3,h4){font-family:inherit;letter-spacing:0;font-weight:600}
 .cn-detail-page .cb-surface h2{font-size:16px;font-weight:600}
@@ -72541,7 +72543,7 @@ function CnOrderDetailPage() {
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   // No skeleton: while the order loads, draw the real layout with "—" values
-  // (like DRSB). Actions stay disabled until the real row arrives.
+  // (like the reference app). Actions stay disabled until the real row arrives.
   const isPlaceholder = loading && !rowRaw;
   const row = useMemo(
     () => rowRaw || (loading ? { order_id: id, cn_order_items: [] } : null),
@@ -79196,7 +79198,7 @@ function SettingsPage() {
       }
     } else setSettings(getSystemSettings());
   };
-  // Left: title + hint.  Right: the fields.  (DRSB-style settings row)
+  // Left: title + hint.  Right: the fields.  (classic-style settings row)
   const section = (title, desc, children) => (
     <div className="grid gap-4 border-b border-slate-100 px-6 py-7 last:border-b-0 lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-10">
       <div>
@@ -84808,7 +84810,7 @@ const walletProofErr = (e) =>
     ? "Run supabase_wallet_top_up_images.sql in Supabase first."
     : e?.message || "Upload failed.";
 
-// Dashed drop zone (DRSB look). Always optional.
+// Dashed drop zone (the reference app look). Always optional.
 function WalletProofPicker({
   files,
   setFiles,
@@ -85055,7 +85057,7 @@ async function loadWalletProofImages(txId) {
     .filter((x) => x.url);
 }
 
-// Table cell: image count -> opens the DRSB-style viewer.
+// Table cell: image count -> opens the classic-style viewer.
 function WalletProofCell({ txId, type }) {
   const eligible = type === "top_up" && txId != null;
   const [count, setCount] = useState(() =>
@@ -88640,7 +88642,7 @@ function StaffDetailPage() {
   );
 }
 
-// Customers list -> right-hand quick view (like DRSB): click a row to see the
+// Customers list -> right-hand quick view (like the reference app): click a row to see the
 // balance, contact, address and recent orders without leaving the list.
 // "Open full details" goes to the full customer page.
 function CustomerQuickView({ row, onClose }) {
@@ -90755,7 +90757,7 @@ function CustomerDetailPage() {
 // after searching by Customer ID / name / phone.
 // Uses the existing wallet_top_up RPC (supabase_wallet_payment.sql).
 // ============================================================
-// App-style modal (DRSB look): divider under the title, blurred backdrop, a
+// App-style modal (the reference app look): divider under the title, blurred backdrop, a
 // "Search Type" picker next to the search box, 2-column fields, Submit/Cancel.
 // The app's global CSS paints a blue outline on focused inputs; inline style wins.
 const WTU_NO_RING = { outline: "none", boxShadow: "none" };
@@ -92575,7 +92577,7 @@ function LoyaltyPage() {
 }
 
 // ============================================================
-// PAYMENTS (Finance) — /payments  (DRSB "Payments" look)
+// PAYMENTS (Finance) — /payments  (the reference app "Payments" look)
 // Every payment that was PAID (shipping fee, Parse Link order, shop product order)
 // plus refunds, read from wallet_transactions. "Paid By" is Customer when the
 // customer paid from the app (created_by = "Customer"), otherwise the admin
@@ -96624,7 +96626,7 @@ function r0Label(tab) {
 }
 
 // ============================================================
-// SERVICE CHARGE (Finance) — /service-charge  (DRSB "Service Charge" look)
+// SERVICE CHARGE (Finance) — /service-charge  (the reference app "Service Charge" look)
 // Staff files a Service Charge Request (customer + amount + service type);
 // an approver then Approves it and the amount is DEDUCTED from the customer's
 // wallet. The wallet row is type "service_charge": admin / staff see it, the
@@ -97092,7 +97094,7 @@ function ServiceChargeActionModal({ row, mode, onClose, onDone }) {
   );
 }
 
-// "Service Charge Request" form — same layout as DRSB: Search Type + search,
+// "Service Charge Request" form — same layout as the reference app: Search Type + search,
 // Amount, Service Charge Type, optional Tracking Number.
 function ServiceChargeRequestModal({ onClose, onDone }) {
   const [searchType, setSearchType] = useState("id");
@@ -97404,7 +97406,7 @@ function ServiceChargeRequestModal({ onClose, onDone }) {
   );
 }
 
-// Detail page — /service-charge/:id  (DRSB "Service Charge Details")
+// Detail page — /service-charge/:id  (the reference app "Service Charge Details")
 function ServiceChargeDetailPage({ byTx = false }) {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -99505,7 +99507,7 @@ ${body}<tr><td colspan="5" class="total">Total Amount</td><td class="sum">${usd(
 }
 
 // ============================================================
-// TOP UP DETAIL — /wallet-top-up/:id  (DRSB "Top Up Request Details" look)
+// TOP UP DETAIL — /wallet-top-up/:id  (the reference app "Top Up Request Details" look)
 // Opened by clicking a row on the Wallet Top Up list. Header (customer +
 // wallet balance), Details / Transaction tabs, Request, Source of funds,
 // Approval, Audit trail, Related items and the payment-proof images.
@@ -101253,7 +101255,7 @@ function RequestDeliveryDrawer({ open, onClose, activeTks, onSubmit }) {
   );
 }
 
-// Edit a Pending delivery (DRSB-style): drop-off address, delivery fee,
+// Edit a Pending delivery (classic-style): drop-off address, delivery fee,
 // payment type and the courier note. Items / customer stay fixed.
 function DeliveryEditModal({ row, rows, onClose, onSave }) {
   const { rows: warehouses } = useWarehouses();
@@ -108573,7 +108575,7 @@ html.cb-admin-dark .cb-app :is(.cb-card,.cb-surface,.cbx-card){background:var(--
 .jz-customer .jz-shop-option-list>button{max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.5;}
 .jz-customer .jz-shop-option-list>button[aria-pressed="true"]{background:#eff6ff;color:#1d4ed8;border-color:#2563eb;box-shadow:inset 0 0 0 1px #2563eb;}
 .jz-customer.cb-cust-dark .jz-shop-option-list>button[aria-pressed="true"]{background:#172d50;color:#bfdbfe;border-color:#60a5fa;box-shadow:inset 0 0 0 1px #60a5fa;}
-/* Customer dark mode: neutral black like DRSB (replaces the navy tint). The
+/* Customer dark mode: neutral black like the reference app (replaces the navy tint). The
    extra .jz-customer class makes these win over the earlier .cb-cust-dark rules. */
 .jz-customer.cb-cust-dark{--jz-c-page:#0f0f0f;--jz-c-card:#1b1b1b;--jz-c-text:#f5f5f5;--jz-c-muted:#a3a3a3;--jz-c-border:#2c2c2c;--jz-c-glass:rgba(34,34,34,.6);--jz-c-glass-edge:rgba(255,255,255,.1);--jz-c-chip-bg:linear-gradient(180deg,rgba(255,255,255,.1),rgba(255,255,255,.04));--jz-c-dock-bg:linear-gradient(180deg,rgba(60,60,60,.30),rgba(30,30,30,.16));--jz-c-dock-edge:rgba(255,255,255,.14);--jz-c-dock-ink:#f5f5f5;background:#0f0f0f;color:#f5f5f5;}
 .jz-customer.cb-cust-dark .bg-white{background-color:#1b1b1b;}
@@ -108611,7 +108613,7 @@ html.cb-admin-dark .cb-app :is(.cb-card,.cb-surface,.cbx-card){background:var(--
 .jz-customer.cb-cust-dark .jz-shop-option-list>button[aria-pressed="true"]{background:#262626;color:#ff8f3a;border-color:#ff8f3a;box-shadow:inset 0 0 0 1px #ff8f3a;}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.jz-customer.cb-cust-dark{--jz-c-glass:rgba(34,34,34,.94);}}
 .jz-customer .jz-shop-checkout-content{padding-top:20px;padding-bottom:20px;}
-/* DRSB-style footer: full-width bar glued to the screen bottom, no floating card. */
+/* classic-style footer: full-width bar glued to the screen bottom, no floating card. */
 .jz-customer .jz-shop-action-bar.jz-shop-action-bar--flush{position:fixed;left:0;right:0;bottom:0!important;width:100%;max-width:448px;margin:0 auto;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));border:0;border-top:1px solid var(--jz-c-border);border-radius:0;box-shadow:0 -8px 24px -14px rgba(15,30,60,.28);}
 .jz-customer .jz-customer-content:has(.jz-shop-action-bar--flush){padding-bottom:calc(96px + env(safe-area-inset-bottom,0px));}
 .jz-customer:has(.jz-shop-action-bar--flush) .jz-bottom-nav,.jz-customer:has(.jz-shop-action-bar--flush) .jz-dock-mask{display:none!important;}
@@ -108680,7 +108682,7 @@ html.cb-admin-dark .cb-app :is(.cb-card,.cb-surface,.cbx-card){background:var(--
 /* iOS haptic overlay: a real finger tap must land on a native switch (iOS 26.5+). Kept near-transparent, full-cover, and scroll-friendly. */
 .jz-hx{position:absolute;inset:0;z-index:5;display:block;margin:0;padding:0;border-radius:inherit;opacity:.01;touch-action:pan-x pan-y;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;cursor:pointer;}
 .jz-hx>input{position:absolute;inset:0;width:100%;height:100%;margin:0;}
-/* DRSB-style glass segmented order tabs: one glass bar, text-only tabs, a sliding raised pill. */
+/* classic-style glass segmented order tabs: one glass bar, text-only tabs, a sliding raised pill. */
 .jz-customer .jz-chip-row[data-haptic-tabs]{position:relative;align-items:center;gap:2px;margin-left:0;margin-right:0;padding:5px;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.82),rgba(255,255,255,.6));border:1px solid rgba(15,30,60,.08);box-shadow:0 14px 28px -20px rgba(5,20,45,.4),inset 0 1px 0 rgba(255,255,255,.9);backdrop-filter:blur(10px) saturate(160%);-webkit-backdrop-filter:blur(10px) saturate(160%);scroll-padding:0 5px;}
 .jz-customer.cb-cust-dark .jz-chip-row[data-haptic-tabs]{background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.03));border-color:rgba(255,255,255,.12);box-shadow:0 14px 28px -20px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.1);}
 .jz-customer .jz-chip-row[data-haptic-tabs]>button{position:relative;z-index:1;height:40px;padding:0 16px;border-radius:999px;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;color:var(--jz-c-muted)!important;font-weight:600;transition:color .25s ease;}
@@ -108717,7 +108719,7 @@ html:not(.cb-admin-dark) .cb-app .cbx-sidebar{--cbx-side-hover-bg:#f1f3f6;--cbx-
 .cb-app .cbx-sidebar .cbx-nav-link:focus-visible{border:0;outline:2px solid #93b8f5;outline-offset:-2px;}
 html.cb-admin-dark .cb-app .cbx-sidebar .cbx-nav-link.is-active,html.cb-admin-dark .cb-app .cbx-sidebar .cbx-nav-link:hover{background:var(--cbx-side-hover-bg);color:#93c5fd;}
 .cb-app .cbx-sidebar .cbx-side-group{font-size:12px;font-weight:500;}
-/* Order/table lists: one flat neutral row hover (matches DRSB), no blue tint. */
+/* Order/table lists: one flat neutral row hover (matches the reference app), no blue tint. */
 html:not(.cb-admin-dark) .cb-app main :is(table tbody tr,.cbx-row,.cb-table-row):hover,html:not(.cb-admin-dark) .cb-app main table tbody tr:hover>td{background:#eef0f3!important;box-shadow:none!important;}
 .cb-app .cbx-topbar .cbx-page-title{font-size:28px;font-weight:700;}
 .cb-app main :is(h1,.cbx-h1,.cb-page-title){font-size:30px;font-weight:700;}
@@ -108884,14 +108886,14 @@ html.cb-admin-dark .cb-app main table td :is(.rounded-full,.rounded-md){border:1
  .jz-customer .jz-skel-list{grid-template-columns:repeat(3,minmax(0,1fr));}
 }
 
-/* ===== Customer scroll polish (DRSB-style) =====
+/* ===== Customer scroll polish (classic-style) =====
    1) Bottom dock is solid: page content no longer shows through the buttons.
    2) Profile header is transparent at the top and turns frosted on scroll. */
 .jz-customer .jz-bottom-nav{background:linear-gradient(180deg,rgba(255,255,255,.30),rgba(255,255,255,.12))!important;backdrop-filter:blur(14px) saturate(190%)!important;-webkit-backdrop-filter:blur(14px) saturate(190%)!important;border:1px solid var(--jz-c-dock-edge);box-shadow:0 20px 44px -16px rgba(5,20,45,.38),0 2px 8px rgba(5,20,45,.08),inset 0 1px 0 var(--jz-c-dock-edge);}
 .jz-customer.cb-cust-dark .jz-bottom-nav{background:linear-gradient(180deg,rgba(60,60,60,.28),rgba(30,30,30,.12))!important;}
 .jz-customer .jz-nav-pill{backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);}
 /* Solid strip behind the dock: scrolling content stops at the dock instead of
-   showing around / under it (DRSB keeps the menu "stuck" to the screen). */
+   showing around / under it (the reference app keeps the menu "stuck" to the screen). */
 .jz-customer .jz-dock-mask{position:fixed;left:0;right:0;bottom:0;z-index:39;height:calc(var(--jz-nav-clearance, calc(92px + env(safe-area-inset-bottom))) - 2px);background:transparent;display:none;pointer-events:none;}
 /* ===== iOS 26 "Liquid Glass" dock: see-through, only lightly blurred, lit rim ===== */
 .jz-customer .jz-bottom-nav{background:linear-gradient(180deg,rgba(255,255,255,.20),rgba(255,255,255,.05))!important;backdrop-filter:blur(3px) saturate(190%) brightness(1.07) contrast(1.04)!important;-webkit-backdrop-filter:blur(3px) saturate(190%) brightness(1.07) contrast(1.04)!important;border:1px solid rgba(255,255,255,.5)!important;box-shadow:inset 0 1.5px 0 rgba(255,255,255,.95),inset 0 -1.5px 1px rgba(255,255,255,.28),inset 1.5px 0 1px -1px rgba(255,255,255,.75),inset -1.5px 0 1px -1px rgba(255,255,255,.45),inset 0 0 22px rgba(255,255,255,.16),0 16px 36px -14px rgba(5,20,45,.42),0 2px 6px rgba(5,20,45,.10)!important;isolation:isolate;}
@@ -108967,6 +108969,16 @@ html:has(.jz-customer.cb-cust-dark),body:has(.jz-customer.cb-cust-dark){backgrou
 .jz-customer .jz-pf-stat-v{font-size:20px;line-height:1.2;font-weight:800;color:var(--jz-c-text,#14284b);}
 .jz-customer .jz-pf-stat-v.is-neg{color:#dc2626;}
 /* ===== Brathna Logistics skin (customer app): yellow #FFD43B + black ===== */
+html body .jz-customer .jz-chip-row[data-haptic-tabs] .jz-gt-ind{background:#111!important;border-color:#111!important;box-shadow:0 6px 14px -8px rgba(0,0,0,.55)!important;}
+html body .jz-customer .jz-chip-row[data-haptic-tabs]>button[aria-pressed="true"]{color:#FFD43B!important;}
+html body .jz-customer.cb-cust-dark .jz-chip-row[data-haptic-tabs] .jz-gt-ind{background:#FFD43B!important;border-color:#FFD43B!important;}
+html body .jz-customer.cb-cust-dark .jz-chip-row[data-haptic-tabs]>button[aria-pressed="true"]{color:#111!important;}
+html body .jz-customer .jz-chip-row:not([data-haptic-tabs])>button[aria-pressed="true"],html body .jz-customer .jz-chip-row.jz-sp-chips>button[aria-selected="true"]{background:#111!important;color:#FFD43B!important;border-color:#111!important;box-shadow:0 8px 16px -10px rgba(0,0,0,.55)!important;}
+html body .jz-customer.cb-cust-dark .jz-chip-row:not([data-haptic-tabs])>button[aria-pressed="true"],html body .jz-customer.cb-cust-dark .jz-chip-row.jz-sp-chips>button[aria-selected="true"]{background:#FFD43B!important;color:#111!important;border-color:#FFD43B!important;}
+html body .jz-customer.cb-cust-dark .brt-refresh{background:#FFD43B!important;color:#111!important;}
+html body .jz-customer.cb-cust-dark .brt-txic{background:rgba(255,212,59,.14)!important;color:#FFD43B!important;}
+html body .jz-customer.cb-cust-dark .brt-ic{background:#FFD43B!important;color:#111!important;}
+html body .jz-customer.cb-cust-dark .brt-wallet-hero{box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)!important;}
 html body .jz-customer .jz-bottom-nav .jz-nav-pill{background:#111!important;box-shadow:0 8px 18px -10px rgba(0,0,0,.6)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}
 html body .jz-customer .jz-bottom-nav a[aria-current="page"],html body .jz-customer .jz-bottom-nav a.brt-nav-on{color:#FFD43B!important;font-weight:800;}
 html body .jz-customer .jz-bottom-nav{border-radius:26px;}
@@ -109004,13 +109016,13 @@ html body .jz-customer.cb-cust-dark .jz-pf-sec{color:#FFD43B;}
 @media(min-width:640px){.jz-customer .jz-prof-top{padding-inline:var(--jz-c-gutter);}}
 
 
-/* ===== DRSB-style polish (final layer) =====
+/* ===== classic-style polish (final layer) =====
    One title per page, quieter KPI strip, calmer table hierarchy. */
 @media(min-width:640px){
  .cb-app:has(main h1) .cbx-topbar .cbx-page-title{display:none;}
  .cb-app:has(main h1) .cbx-topbar .cbx-search{margin-inline:0!important;}
 }
-/* ===== Topbar: flat DRSB-style (no boxed controls) ===== */
+/* ===== Topbar: flat classic-style (no boxed controls) ===== */
 .cb-app .cbx-topbar{gap:12px;}
 .cb-app .cbx-topbar .cbx-search{background:transparent;border:0;box-shadow:none;border-radius:10px;height:40px;min-height:40px;max-width:none;font-size:15px;color:var(--cbx-muted);}
 .cb-app .cbx-topbar .cbx-search:hover{background:var(--cbx-hover);}
@@ -109036,7 +109048,7 @@ html body .jz-customer.cb-cust-dark .jz-pf-sec{color:#FFD43B;}
 .cb-app .cbx-kpi-cell .flex.items-center>span:last-child{color:var(--cbx-muted);font-weight:500;}
 .cb-app .cbx-kpi-strip{box-shadow:none;border-radius:16px;}
 .cb-app .cb-stat{border-top:0;}
-/* Sidebar menu: larger, bolder items (matches the DRSB admin) */
+/* Sidebar menu: larger, bolder items (matches the the reference app admin) */
 .cb-app .cbx-sidebar .cbx-nav-link{font-size:15.5px;font-weight:600;min-height:44px;padding-top:9px;padding-bottom:9px;gap:14px;}
 .cb-app .cbx-sidebar .cbx-nav-link svg{width:22px;height:22px;stroke-width:1.9;}
 .cb-app .cbx-sidebar:not(.is-collapsed) .cbx-nav-link{padding-left:14px;padding-right:12px;}
