@@ -6230,8 +6230,10 @@ function dateRangeLabel(range) {
     (p) => p.key === range.preset,
   );
   if (preset) return preset.label;
-  if (range.from || range.to)
-    return `${range.from || "…"} → ${range.to || "…"}`;
+  if (range.from || range.to) {
+    const f = (k) => (k ? k.split("-").reverse().join("/") : "…");
+    return `${f(range.from)} - ${f(range.to)}`;
+  }
   return "";
 }
 
@@ -6279,119 +6281,186 @@ function DateRangeFilter({
 }) {
   const val = value || EMPTY_DATE_RANGE;
   const [open, setOpen] = useState(false);
-  const [calOpen, setCalOpen] = useState(false);
-  const [alignRight, setAlignRight] = useState(false);
+  const [pos, setPos] = useState(null);
+  const [twoUp, setTwoUp] = useState(true);
+  const ref = useRef(null);
   const popRef = useRef(null);
-  const calRef = useRef(null);
-  const [calPos, setCalPos] = useState(null);
+  // Draft selection: nothing changes in the list until Apply.
+  const [draft, setDraft] = useState({ preset: "", from: "", to: "" });
+  const [anchor, setAnchor] = useState(""); // first day picked, waiting for the end
+  const [hover, setHover] = useState("");
   const [month, setMonth] = useState(() => {
-    const key = val.from || localDayKey(new Date());
-    const d = key ? new Date(`${key}T12:00:00`) : new Date();
+    const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
   });
-  const [draftStart, setDraftStart] = useState(""); // first click, waiting for the end date
-  const [hover, setHover] = useState("");
-  const ref = useRef(null);
-  const closeAll = () => {
-    setOpen(false);
-    setCalOpen(false);
-    setDraftStart("");
-    setHover("");
+  const drag = useRef({ on: false, moved: false, start: "", last: "" });
+  const todayKey = localDayKey(new Date());
+  const keyToDate = (k) => new Date(`${k}T12:00:00`);
+  const dmy = (k) => {
+    if (!k) return "";
+    const [y, m, d] = k.split("-");
+    return `${d}/${m}/${y}`;
   };
+
+  const openPicker = () => {
+    const r = resolveDateRange(val);
+    setDraft({ preset: val.preset || "", from: r.from, to: r.to });
+    setAnchor("");
+    setHover("");
+    const base = r.from ? keyToDate(r.from) : new Date();
+    // Left month = start month; with no range, show last month + this month.
+    setMonth(
+      new Date(base.getFullYear(), base.getMonth() - (r.from ? 0 : 1), 1),
+    );
+    setOpen(true);
+  };
+  const close = () => {
+    setOpen(false);
+    setAnchor("");
+    setHover("");
+    drag.current.on = false;
+  };
+
   useEffect(() => {
-    function onClickOutside(e) {
-      if (ref.current && !ref.current.contains(e.target)) closeAll();
-    }
-    document.addEventListener("mousedown", onClickOutside);
-    return () => document.removeEventListener("mousedown", onClickOutside);
-  }, []);
-  // Keep the calendar on screen when the button sits near the right edge.
+    if (!open) return undefined;
+    const onDown = (e) => {
+      if (ref.current?.contains(e.target) || popRef.current?.contains(e.target))
+        return;
+      close();
+    };
+    const onKey = (e) => e.key === "Escape" && close();
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  // Fixed position so table/overflow containers never clip it.
   useLayoutEffect(() => {
-    if (!open || !ref.current) return;
-    const r = ref.current.getBoundingClientRect();
-    setAlignRight(r.left + 560 > window.innerWidth - 8 && r.right - 560 > 8);
-  }, [open, calOpen]);
-  // The calendar is fixed-positioned and kept fully inside the window: below
-  // the popover if it fits, else above the button, else slid up to fit.
-  useLayoutEffect(() => {
-    if (!open || !calOpen) {
-      setCalPos(null);
+    if (!open) {
+      setPos(null);
       return undefined;
     }
     const place = () => {
-      const pop = popRef.current?.getBoundingClientRect();
       const btn = ref.current?.getBoundingClientRect();
-      if (!pop || !btn) return;
+      if (!btn) return;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const calH = calRef.current?.offsetHeight || 330;
-      const calW = Math.min(calRef.current?.offsetWidth || 520, vw - 16);
-      let top = pop.bottom + 4;
-      if (top + calH > vh - 8) {
-        top =
-          btn.top - calH - 4 >= 8
-            ? btn.top - calH - 4
-            : Math.max(8, vh - calH - 8);
-      }
-      const left = Math.max(8, Math.min(pop.left, vw - calW - 8));
-      setCalPos({ top, left });
+      setTwoUp(vw >= 720);
+      const w = popRef.current?.offsetWidth || 680;
+      const h = popRef.current?.offsetHeight || 380;
+      let top = btn.bottom + 6;
+      if (top + h > vh - 8)
+        top = btn.top - h - 6 >= 8 ? btn.top - h - 6 : Math.max(8, vh - h - 8);
+      let left = btn.left;
+      if (left + w > vw - 8)
+        left = Math.max(8, Math.min(btn.right - w, vw - w - 8));
+      setPos({ top, left });
     };
     place();
+    const raf = requestAnimationFrame(place);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => {
+      cancelAnimationFrame(raf);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [open, calOpen, month]);
-  const active = dateRangeLabel(val);
-  const resolved = resolveDateRange(val);
-  const shownFrom = draftStart || resolved.from;
-  const shownTo = draftStart ? "" : resolved.to;
-  const todayKey = localDayKey(new Date());
-  const fmt = (key) => (key ? key : "");
-  // Fast selection: press on a day and drag to another day (release = done),
-  // or click a start day and then click an end day.
-  const dragging = useRef(false);
-  useEffect(() => {
-    const up = () => {
-      dragging.current = false;
-    };
-    document.addEventListener("mouseup", up);
-    return () => document.removeEventListener("mouseup", up);
-  }, []);
-  const commitRange = (a, b) => {
+  }, [open, twoUp]);
+
+  // ---- picking: click start + click end, or press and drag (mouse / touch)
+  const finish = (a, b) => {
     const from = a <= b ? a : b;
     const to = a <= b ? b : a;
-    dragging.current = false;
-    onChange({ preset: "", from, to });
-    closeAll();
+    setDraft({ preset: "", from, to });
+    setAnchor("");
+    setHover("");
   };
-  const dayDown = (key, e) => {
-    if (e.button !== 0) return;
-    if (!draftStart) {
-      setDraftStart(key);
-      setHover(key);
-      dragging.current = true;
-    } else {
-      commitRange(draftStart, key);
+  const keyAt = (x, y) =>
+    document.elementFromPoint(x, y)?.closest?.("[data-dr-key]")?.dataset
+      ?.drKey || "";
+  const onGridDown = (e) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    const k = e.target.closest?.("[data-dr-key]")?.dataset?.drKey;
+    if (!k) return;
+    e.preventDefault();
+    if (anchor) {
+      finish(anchor, k);
+      drag.current = { on: false, moved: false, start: "", last: "" };
+      return;
     }
+    setAnchor(k);
+    setHover(k);
+    setDraft((d) => ({ ...d, preset: "" }));
+    drag.current = { on: true, moved: false, start: k, last: k };
   };
-  const dayUp = (key) => {
-    if (dragging.current && draftStart && key !== draftStart)
-      commitRange(draftStart, key);
-    dragging.current = false;
+  useEffect(() => {
+    if (!open) return undefined;
+    let raf = 0;
+    let px = 0;
+    let py = 0;
+    const move = (e) => {
+      if (!drag.current.on) return;
+      px = e.clientX;
+      py = e.clientY;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const k = keyAt(px, py);
+        if (k && k !== drag.current.last) {
+          drag.current.last = k;
+          drag.current.moved = true;
+          setHover(k);
+        }
+      });
+    };
+    const up = () => {
+      const d = drag.current;
+      if (!d.on) return;
+      d.on = false;
+      if (d.moved && d.last && d.last !== d.start) finish(d.start, d.last);
+    };
+    window.addEventListener("pointermove", move, { passive: true });
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  const onGridOver = (e) => {
+    if (!anchor || drag.current.on) return;
+    const k = e.target.closest?.("[data-dr-key]")?.dataset?.drKey;
+    if (k && k !== hover) setHover(k);
   };
-  const dayKey = (key, e) => {
-    // keyboard activation only (mouse is handled by down/up above)
-    if (e.detail !== 0) return;
-    if (!draftStart) {
-      setDraftStart(key);
-      setHover(key);
-    } else commitRange(draftStart, key);
+
+  const pickPreset = (key) => {
+    const r = resolveDateRange({ preset: key });
+    setDraft({ preset: key, from: r.from, to: r.to });
+    setAnchor("");
+    setHover("");
+    // End month always sits in the right-hand calendar.
+    const e = keyToDate(r.to);
+    setMonth(new Date(e.getFullYear(), e.getMonth() - (twoUp ? 1 : 0), 1));
   };
-  const shift = (months) =>
-    setMonth(new Date(month.getFullYear(), month.getMonth() + months, 1));
+  const apply = () => {
+    if (draft.preset) onChange({ preset: draft.preset, from: "", to: "" });
+    else if (draft.from && draft.to)
+      onChange({ preset: "", from: draft.from, to: draft.to });
+    close();
+  };
+  const canApply = !anchor && (!!draft.preset || (!!draft.from && !!draft.to));
+
+  const rs = anchor ? (hover && hover < anchor ? hover : anchor) : draft.from;
+  const re = anchor ? (hover && hover > anchor ? hover : anchor) : draft.to;
+  const shift = (n) =>
+    setMonth((m) => new Date(m.getFullYear(), m.getMonth() + n, 1));
+
   const renderMonth = (monthDate, showPrev, showNext) => {
     const y = monthDate.getFullYear();
     const m = monthDate.getMonth();
@@ -6400,109 +6469,71 @@ function DateRangeFilter({
       const d = new Date(y, m, i - offset + 1);
       return { d, key: localDayKey(d), inMonth: d.getMonth() === m };
     });
-    const rs = draftStart
-      ? hover && hover < draftStart
-        ? hover
-        : draftStart
-      : resolved.from;
-    const re = draftStart
-      ? hover && hover > draftStart
-        ? hover
-        : draftStart
-      : resolved.to;
-    const navBtn =
-      "grid h-7 w-7 place-items-center rounded-md text-ink-600/70 hover:bg-mist-50";
+    const nav =
+      "grid h-7 w-7 place-items-center rounded-full text-ink-600/70 hover:bg-mist-100 hover:text-ink-900 transition-colors";
     return (
-      <div className="min-w-0 w-[236px]" key={`${y}-${m}`}>
-        <div className="mb-2 flex h-7 items-center justify-between text-sm font-semibold text-ink-800">
-          <span className="flex">
-            {showPrev && (
-              <>
-                <button
-                  type="button"
-                  aria-label="Previous year"
-                  onClick={() => shift(-12)}
-                  className={navBtn}
-                >
-                  «
-                </button>
-                <button
-                  type="button"
-                  aria-label="Previous month"
-                  onClick={() => shift(-1)}
-                  className={navBtn}
-                >
-                  <Icons.ChevronLeft size={15} />
-                </button>
-              </>
-            )}
+      <div className="w-[252px]" key={`${y}-${m}`}>
+        <div className="mb-2 flex h-8 items-center justify-between">
+          {showPrev ? (
+            <button
+              type="button"
+              aria-label="Previous month"
+              onClick={() => shift(-1)}
+              className={nav}
+            >
+              <Icons.ChevronLeft size={16} />
+            </button>
+          ) : (
+            <span className="w-7" />
+          )}
+          <span className="text-[13px] font-bold tracking-wide text-ink-900">
+            {monthDate
+              .toLocaleDateString("en-US", { month: "short" })
+              .toUpperCase()}{" "}
+            <span className="font-semibold text-ink-600/70">{y}</span>
           </span>
-          <span>
-            {y}{" "}
-            <span className="font-medium">
-              {monthDate.toLocaleDateString("en-US", { month: "long" })}
-            </span>
-          </span>
-          <span className="flex">
-            {showNext && (
-              <>
-                <button
-                  type="button"
-                  aria-label="Next month"
-                  onClick={() => shift(1)}
-                  className={navBtn}
-                >
-                  <Icons.ChevronRight size={15} />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Next year"
-                  onClick={() => shift(12)}
-                  className={navBtn}
-                >
-                  »
-                </button>
-              </>
-            )}
-          </span>
+          {showNext ? (
+            <button
+              type="button"
+              aria-label="Next month"
+              onClick={() => shift(1)}
+              className={nav}
+            >
+              <Icons.ChevronRight size={16} />
+            </button>
+          ) : (
+            <span className="w-7" />
+          )}
         </div>
-        <div className="grid grid-cols-7 text-center text-[11px] font-medium text-ink-600/60">
+        <div className="grid grid-cols-7 border-b border-mist-100 pb-1 text-center text-[11.5px] font-semibold text-ink-600/60">
           {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((w) => (
-            <div key={w} className="py-1.5">
+            <div key={w} className="py-1">
               {w}
             </div>
           ))}
         </div>
-        <div className="grid grid-cols-7">
+        <div
+          className="brt-dr-grid mt-1 grid grid-cols-7 gap-y-1"
+          onPointerDown={onGridDown}
+          onMouseOver={onGridOver}
+        >
           {cells.map(({ d, key, inMonth }) => {
+            if (!inMonth) return <span key={key} className="h-9" />;
             const inRange = !!rs && !!re && key >= rs && key <= re;
-            const edge = inRange && (key === rs || key === re);
-            const isToday = key === todayKey;
+            const isStart = inRange && key === rs;
+            const isEnd = inRange && key === re;
+            const edge = isStart || isEnd;
+            const cls = [
+              "brt-dr-day relative h-9 select-none text-[13px] font-medium",
+              inRange && !edge ? "is-in" : "",
+              edge ? "is-edge" : "",
+              isStart && rs !== re ? "is-start" : "",
+              isEnd && rs !== re ? "is-end" : "",
+              key === todayKey && !edge ? "is-today" : "",
+            ].join(" ");
             return (
-              <button
-                key={key}
-                type="button"
-                onMouseEnter={() =>
-                  draftStart && hover !== key && setHover(key)
-                }
-                onMouseDown={(e) => dayDown(key, e)}
-                onMouseUp={() => dayUp(key)}
-                onClick={(e) => dayKey(key, e)}
-                className={`relative h-8 select-none text-xs ${
-                  inRange && !edge ? "bg-signal-blue/10 text-ink-800" : ""
-                } ${key === rs && rs !== re ? "rounded-l-full" : ""} ${key === re && rs !== re ? "rounded-r-full" : ""} ${
-                  edge
-                    ? "bg-signal-blue text-white font-semibold"
-                    : inMonth
-                      ? inRange
-                        ? ""
-                        : "text-ink-800 hover:bg-mist-100 rounded-full"
-                      : inRange
-                        ? "text-ink-600/50"
-                        : "text-ink-600/30 hover:bg-mist-100 rounded-full"
-                } ${isToday && !edge ? "font-bold text-signal-blue" : ""}`}
-              >
-                {d.getDate()}
+              <button key={key} type="button" data-dr-key={key} className={cls}>
+                <span>{d.getDate()}</span>
               </button>
             );
           })}
@@ -6510,18 +6541,14 @@ function DateRangeFilter({
       </div>
     );
   };
-  const field = (text, placeholder, on) => (
-    <span
-      className={`flex-1 min-w-0 truncate px-1 text-sm ${text ? "text-ink-800" : "text-ink-600/40"} ${on ? "font-medium" : ""}`}
-    >
-      {text || placeholder}
-    </span>
-  );
+
+  const active = dateRangeLabel(val);
+  const isCustom = !draft.preset && (!!draft.from || !!anchor);
   return (
     <div className="relative" ref={ref}>
       <button
         type="button"
-        onClick={() => (open ? closeAll() : setOpen(true))}
+        onClick={() => (open ? close() : openPicker())}
         className={`cbx-chip${active ? " is-active" : ""}`}
       >
         <Icons.CalendarDays size={16} />
@@ -6533,7 +6560,7 @@ function DateRangeFilter({
             onClick={(e) => {
               e.stopPropagation();
               onChange(EMPTY_DATE_RANGE);
-              closeAll();
+              close();
             }}
             className="ml-0.5 rounded-sm hover:bg-signal-blue/10"
           >
@@ -6546,79 +6573,70 @@ function DateRangeFilter({
       {open && (
         <div
           ref={popRef}
-          className={`jenz-date-pop absolute z-30 mt-1 ${alignRight ? "right-0" : "left-0"}`}
+          className="brt-dr-pop fixed z-50 rounded-2xl border border-mist-200 bg-white shadow-2xl shadow-slate-900/15"
+          style={{
+            top: pos?.top ?? -9999,
+            left: pos?.left ?? -9999,
+            maxWidth: "calc(100vw - 16px)",
+          }}
         >
-          <div className="flex w-[min(92vw,420px)] rounded-xl border border-mist-200 bg-white shadow-xl">
-            <div className="w-[130px] shrink-0 border-r border-mist-100 p-2">
+          <div className="flex items-center gap-2 border-b border-mist-100 px-4 py-3">
+            <div className="brt-dr-field flex h-10 min-w-[230px] items-center justify-between gap-3 rounded-lg px-3 text-[14px] font-medium text-ink-900">
+              <span className="tabular-nums">
+                {rs ? dmy(rs) : "DD/MM/YYYY"} -{" "}
+                {re && !anchor ? dmy(re) : anchor ? "…" : "DD/MM/YYYY"}
+              </span>
+              <Icons.CalendarDays size={16} className="text-[#C99A00]" />
+            </div>
+            <span className="text-[12px] text-ink-600/55">
+              {anchor ? "Now pick the end date" : "Click or drag across days"}
+            </span>
+          </div>
+          <div className="flex">
+            <div className="w-[150px] shrink-0 space-y-1 whitespace-nowrap border-r border-mist-100 p-2.5">
               {presets.map((pr) => (
                 <button
                   key={pr.key}
                   type="button"
-                  onClick={() => {
-                    onChange({ preset: pr.key, from: "", to: "" });
-                    closeAll();
-                  }}
-                  className={`block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-mist-50 ${
-                    val.preset === pr.key
-                      ? "text-signal-blue font-semibold bg-signal-blue/5"
-                      : "text-ink-800"
-                  }`}
+                  onClick={() => pickPreset(pr.key)}
+                  className={`brt-dr-preset block w-full rounded-md px-3 py-2 text-left text-[13px] ${draft.preset === pr.key ? "is-on" : ""}`}
                 >
                   {pr.label}
                 </button>
               ))}
-            </div>
-            <div className="min-w-0 flex-1 p-3">
-              <div className="mb-1.5 text-[11px] font-medium text-ink-600/60">
-                Custom date
-              </div>
               <button
                 type="button"
-                onClick={() => setCalOpen((v) => !v)}
-                className={`flex w-full items-center gap-1.5 rounded-lg border bg-white px-2.5 py-2 text-left ${
-                  calOpen
-                    ? "border-signal-blue ring-2 ring-signal-blue/15"
-                    : "border-mist-200 hover:border-mist-300"
-                }`}
+                onClick={() => {
+                  setDraft((d) => ({ ...d, preset: "" }));
+                }}
+                className={`brt-dr-preset block w-full rounded-md px-3 py-2 text-left text-[13px] ${isCustom ? "is-on" : ""}`}
               >
-                <Icons.CalendarDays
-                  size={15}
-                  className="shrink-0 text-ink-600/50"
-                />
-                {field(fmt(shownFrom), "Start date", !!draftStart)}
-                <span className="text-ink-600/40">–</span>
-                {field(fmt(shownTo), "End date", !!draftStart)}
+                Custom Range
               </button>
-              <p className="mt-2 text-[11px] text-ink-600/50">
-                {draftStart
-                  ? "Now pick the end date"
-                  : "Click or drag across days to pick a range"}
-              </p>
+            </div>
+            <div className="flex gap-6 px-4 pb-2 pt-3">
+              {renderMonth(month, true, !twoUp)}
+              {twoUp &&
+                renderMonth(
+                  new Date(month.getFullYear(), month.getMonth() + 1, 1),
+                  false,
+                  true,
+                )}
             </div>
           </div>
-          {calOpen && (
-            <div
-              ref={calRef}
-              className="fixed z-40 rounded-xl border border-mist-200 bg-white p-3 shadow-xl"
-              style={{
-                width: "max-content",
-                maxWidth: "calc(100vw - 16px)",
-                ...(calPos || { top: 8, left: 8 }),
-                visibility: calPos ? "visible" : "hidden",
-              }}
+          <div className="flex items-center justify-end gap-2 border-t border-mist-100 px-4 py-3">
+            <button type="button" onClick={close} className="cbx-btn h-9 px-4">
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!canApply}
+              onClick={apply}
+              className="brt-dr-apply h-9 rounded-lg px-6 text-[13.5px] font-semibold disabled:opacity-40"
             >
-              <div className="flex flex-col gap-4 sm:flex-row">
-                {renderMonth(month, true, false)}
-                <div className="hidden sm:block">
-                  {renderMonth(
-                    new Date(month.getFullYear(), month.getMonth() + 1, 1),
-                    false,
-                    true,
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
+              Apply
+            </button>
+          </div>
         </div>
       )}
     </div>
@@ -108969,19 +108987,33 @@ html:has(.jz-customer.cb-cust-dark),body:has(.jz-customer.cb-cust-dark){backgrou
 .jz-customer .jz-pf-stat-v{font-size:20px;line-height:1.2;font-weight:800;color:var(--jz-c-text,#14284b);}
 .jz-customer .jz-pf-stat-v.is-neg{color:#dc2626;}
 /* ===== Brathna Logistics skin (customer app): yellow #FFD43B + black ===== */
-html body .jz-customer .jz-chip-row[data-haptic-tabs] .jz-gt-ind{background:#111!important;border-color:#111!important;box-shadow:0 6px 14px -8px rgba(0,0,0,.55)!important;}
-html body .jz-customer .jz-chip-row[data-haptic-tabs]>button[aria-pressed="true"]{color:#FFD43B!important;}
-html body .jz-customer.cb-cust-dark .jz-chip-row[data-haptic-tabs] .jz-gt-ind{background:#FFD43B!important;border-color:#FFD43B!important;}
-html body .jz-customer.cb-cust-dark .jz-chip-row[data-haptic-tabs]>button[aria-pressed="true"]{color:#111!important;}
-html body .jz-customer .jz-chip-row:not([data-haptic-tabs])>button[aria-pressed="true"],html body .jz-customer .jz-chip-row.jz-sp-chips>button[aria-selected="true"]{background:#111!important;color:#FFD43B!important;border-color:#111!important;box-shadow:0 8px 16px -10px rgba(0,0,0,.55)!important;}
-html body .jz-customer.cb-cust-dark .jz-chip-row:not([data-haptic-tabs])>button[aria-pressed="true"],html body .jz-customer.cb-cust-dark .jz-chip-row.jz-sp-chips>button[aria-selected="true"]{background:#FFD43B!important;color:#111!important;border-color:#FFD43B!important;}
+html body .jz-customer .jz-chip-row[data-haptic-tabs]{background:var(--brt-glass-bar,rgba(255,255,255,.8))!important;backdrop-filter:blur(20px) saturate(180%)!important;-webkit-backdrop-filter:blur(20px) saturate(180%)!important;border:1px solid var(--brt-glass-edge,rgba(0,0,0,.1))!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 8px 22px -14px rgba(0,0,0,.25)!important;}
+html body .jz-customer.cb-cust-dark .jz-chip-row[data-haptic-tabs]{box-shadow:inset 0 1.5px 0 rgba(255,255,255,.3),0 14px 28px -18px rgba(0,0,0,.7)!important;}
+html body .jz-customer .jz-chip-row[data-haptic-tabs] .jz-gt-ind{background:var(--brt-tab-lens)!important;border:0!important;box-shadow:var(--brt-tab-lens-shadow)!important;}
+html body .jz-customer .jz-chip-row[data-haptic-tabs]>button{color:#1f2937!important;font-weight:500!important;}
+html body .jz-customer.cb-cust-dark .jz-chip-row[data-haptic-tabs]>button{color:#cbd5e1!important;}
+html body .jz-customer .jz-chip-row[data-haptic-tabs]>button[aria-pressed="true"]{color:#111!important;font-weight:700!important;}
+html body .jz-customer.cb-cust-dark .jz-chip-row[data-haptic-tabs]>button[aria-pressed="true"]{color:#fff!important;}
+html body .jz-customer .jz-chip-row:not([data-haptic-tabs])>button[aria-pressed="true"],html body .jz-customer .jz-chip-row.jz-sp-chips>button[aria-selected="true"]{background:var(--brt-tab-lens)!important;color:#111!important;border-color:rgba(0,0,0,.13)!important;box-shadow:var(--brt-tab-lens-shadow)!important;font-weight:700;}
 html body .jz-customer.cb-cust-dark .brt-refresh{background:#FFD43B!important;color:#111!important;}
 html body .jz-customer.cb-cust-dark .brt-txic{background:rgba(255,212,59,.14)!important;color:#FFD43B!important;}
 html body .jz-customer.cb-cust-dark .brt-ic{background:#FFD43B!important;color:#111!important;}
 html body .jz-customer.cb-cust-dark .brt-wallet-hero{box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)!important;}
-html body .jz-customer .jz-bottom-nav .jz-nav-pill{background:#111!important;box-shadow:0 8px 18px -10px rgba(0,0,0,.6)!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;}
-html body .jz-customer .jz-bottom-nav a[aria-current="page"],html body .jz-customer .jz-bottom-nav a.brt-nav-on{color:#FFD43B!important;font-weight:800;}
-html body .jz-customer .jz-bottom-nav{border-radius:26px;}
+/* iOS Liquid Glass: frosted dock + tabs, active item = a yellow glass lens */
+html body .jz-customer{--brt-glass-bar:linear-gradient(180deg,rgba(255,255,255,.86),rgba(250,250,252,.74));--brt-glass-edge:rgba(0,0,0,.10);
+ --brt-lens:rgba(120,120,128,.13);
+ --brt-lens-shadow:inset 0 1px 0 rgba(255,255,255,.9),inset 0 -1px 1px rgba(0,0,0,.03),0 0 0 .5px rgba(0,0,0,.04);
+ --brt-tab-lens:linear-gradient(180deg,rgba(255,255,255,.95),rgba(246,246,248,.85));
+ --brt-tab-lens-shadow:inset 0 0 0 1px rgba(0,0,0,.13),inset 0 1.5px 0 #fff,inset 0 -2px 4px rgba(0,0,0,.035),0 2px 6px -2px rgba(0,0,0,.12);}
+html body .jz-customer.cb-cust-dark{--brt-glass-bar:linear-gradient(180deg,rgba(40,40,42,.78),rgba(28,28,30,.66));--brt-glass-edge:rgba(255,255,255,.14);--brt-lens:rgba(255,255,255,.12);--brt-lens-shadow:inset 0 1px 0 rgba(255,255,255,.14);--brt-tab-lens:rgba(255,255,255,.14);--brt-tab-lens-shadow:inset 0 0 0 1px rgba(255,255,255,.18),inset 0 1px 0 rgba(255,255,255,.2);}
+html body .jz-customer .jz-bottom-nav{border-radius:999px!important;background:var(--brt-glass-bar)!important;backdrop-filter:blur(22px) saturate(190%) brightness(1.04)!important;-webkit-backdrop-filter:blur(22px) saturate(190%) brightness(1.04)!important;border:1px solid var(--brt-glass-edge)!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(0,0,0,.03),0 12px 30px -14px rgba(0,0,0,.28),0 1px 3px rgba(0,0,0,.06)!important;}
+html body .jz-customer.cb-cust-dark .jz-bottom-nav{box-shadow:inset 0 1.5px 0 rgba(255,255,255,.35),inset 0 -1px 1px rgba(255,255,255,.08),0 18px 40px -14px rgba(0,0,0,.75)!important;}
+html body .jz-customer .jz-bottom-nav .jz-nav-pill{top:5px!important;bottom:5px!important;border-radius:999px!important;background:var(--brt-lens)!important;box-shadow:var(--brt-lens-shadow)!important;backdrop-filter:blur(2px) saturate(180%)!important;-webkit-backdrop-filter:blur(2px) saturate(180%)!important;}
+html body .jz-customer .jz-bottom-nav a{color:#1b2740;}
+html body .jz-customer.cb-cust-dark .jz-bottom-nav a{color:#e8eef8;}
+html body .jz-customer .jz-bottom-nav a{color:#111;text-shadow:none!important;}
+html body .jz-customer .jz-bottom-nav a[aria-current="page"],html body .jz-customer .jz-bottom-nav a.brt-nav-on{color:#B88400!important;font-weight:700;text-shadow:none!important;}
+html body .jz-customer.cb-cust-dark .jz-bottom-nav a[aria-current="page"],html body .jz-customer.cb-cust-dark .jz-bottom-nav a.brt-nav-on{color:#FFD43B!important;}
 html body .jz-customer .jz-pf-hero{display:grid;grid-template-columns:88px minmax(0,1fr);column-gap:16px;align-items:center;text-align:left;border-radius:0 0 30px 30px;padding-bottom:22px;background:linear-gradient(160deg,#FFE45C 0%,#FFD43B 55%,#F7C500 100%)!important;}
 html body .jz-customer .jz-pf-ring{grid-column:1;grid-row:1 / span 3;width:88px!important;height:88px!important;margin:0!important;padding:3px;background:#111;box-shadow:0 12px 24px -12px rgba(0,0,0,.55);}
 html body .jz-customer .jz-pf-av{background:#111!important;color:#FFD43B!important;border:3px solid #FFD43B;}
@@ -109142,6 +109174,32 @@ html.cb-admin-dark .bg-ink-800,html.cb-admin-dark .bg-ink-700{background-color:#
 .cb-app main table tbody td :is(svg,.cb-hc-btn){font-size:inherit}
 .cb-app main table td{padding-top:16px;padding-bottom:16px;}
 .cb-app main table td :is(.rounded-full,.rounded-md,.rounded-sm){font-weight:500;padding:2px 10px;}
+/* Date range picker (presets + two months + Apply), Brathna yellow */
+@keyframes brtDrIn{from{opacity:0;transform:translateY(-6px) scale(.985)}to{opacity:1;transform:none}}
+.brt-dr-pop{animation:brtDrIn .16s cubic-bezier(.2,.8,.2,1);transform-origin:top left;}
+.brt-dr-field{background:#FFF8D6;border:1px solid #F2D56B;}
+.brt-dr-grid{touch-action:none;-webkit-user-select:none;user-select:none;}
+.brt-dr-day{color:#1f2937;border-radius:8px;transition:background-color .08s linear,color .08s linear;cursor:pointer;}
+.brt-dr-day>span{position:relative;z-index:1;}
+.brt-dr-day:hover:not(.is-edge):not(.is-in){background:#f1f5f9;}
+.brt-dr-day.is-in{background:#FFF1B8;border-radius:0;}
+.brt-dr-day.is-edge{background:#F5B800;color:#111;font-weight:700;border-radius:8px;box-shadow:0 4px 10px -6px rgba(180,130,0,.8);}
+.brt-dr-day.is-start{border-top-right-radius:0;border-bottom-right-radius:0;}
+.brt-dr-day.is-end{border-top-left-radius:0;border-bottom-left-radius:0;}
+.brt-dr-day.is-today{color:#B58500;font-weight:800;}
+.brt-dr-preset{color:#334155;transition:background-color .12s,color .12s;}
+.brt-dr-preset:hover{background:#f8fafc;}
+.brt-dr-preset.is-on{background:#F5B800;color:#111;font-weight:700;}
+.brt-dr-apply{background:#111;color:#FFD43B;transition:transform .1s,opacity .15s;}
+.brt-dr-apply:not(:disabled):active{transform:scale(.97);}
+html.cb-admin-dark .brt-dr-field{background:rgba(255,212,59,.1);border-color:rgba(255,212,59,.35);}
+html.cb-admin-dark .brt-dr-day{color:#e5e5e5;}
+html.cb-admin-dark .brt-dr-day:hover:not(.is-edge):not(.is-in){background:#262626;}
+html.cb-admin-dark .brt-dr-day.is-in{background:rgba(255,212,59,.16);}
+html.cb-admin-dark .brt-dr-day.is-today{color:#FFD43B;}
+html.cb-admin-dark .brt-dr-preset{color:#d4d4d4;}
+html.cb-admin-dark .brt-dr-preset:hover{background:#262626;}
+html.cb-admin-dark .brt-dr-apply{background:#FFD43B;color:#111;}
 
 `;
 
