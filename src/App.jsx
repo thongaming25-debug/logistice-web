@@ -3224,8 +3224,16 @@ const NAV_SECTIONS = [
         icon: "Package",
         path: "/packages",
       },
-      { label: "Inbound Origin", icon: "Building2", path: "/inbound-origin" },
-      { label: "Outbound Origin", icon: "Truck", path: "/outbound-origin" },
+      {
+        label: "Inbound Origin · CN / ID",
+        icon: "Building2",
+        path: "/inbound-origin",
+      },
+      {
+        label: "Outbound Origin · CN / ID",
+        icon: "Truck",
+        path: "/outbound-origin",
+      },
       { label: "Order Auditing", icon: "BadgeCheck", path: "/order-auditing" },
       { label: "AIR Orders", icon: "Plane", path: "/air-shipments" },
       {
@@ -4344,9 +4352,20 @@ const createdCol = (label = "Created") =>
 // ===== Package type — the ONE rule used everywhere =====
 //  Parse Link = we bought it for the customer (has cn_order_id)
 //  Shipment   = customer bought it themselves and sent it to us
-const PKG_TYPE = { SHIPMENT: "Shipment", PARSE_LINK: "Parse Link" };
+const PKG_TYPE = {
+  SHIPMENT: "Shipment",
+  PARSE_LINK: "Parse Link",
+  INDO: "Shipment Indonesia",
+  AIR: "Parse Link Indonesia",
+};
 const pkgType = (p) =>
-  p?.cn_order_id ? PKG_TYPE.PARSE_LINK : PKG_TYPE.SHIPMENT;
+  p?._air
+    ? PKG_TYPE.AIR
+    : p?.cn_order_id
+      ? PKG_TYPE.PARSE_LINK
+      : isIndoPkg(p)
+        ? PKG_TYPE.INDO
+        : PKG_TYPE.SHIPMENT;
 const isParseLinkPkg = (p) => pkgType(p) === PKG_TYPE.PARSE_LINK;
 // Where a Packages / TK row opens:
 //  Parse Link -> Parse Link Order detail (JZE...) ; Shipment -> Package (TK) detail
@@ -4484,7 +4503,7 @@ function PkgTypeTag({ row }) {
       className={`inline-flex items-center gap-1.5 text-xs font-medium text-ink-600/80`}
     >
       <span
-        className={`w-1.5 h-1.5 rounded-full ${pl ? "bg-violet-500" : "bg-sky-500"}`}
+        className={`w-1.5 h-1.5 rounded-full ${pl ? "bg-violet-500" : row?._air ? "bg-amber-500" : isIndoPkg(row) ? "bg-red-500" : "bg-sky-500"}`}
       />
       {pkgType(row)}
     </span>
@@ -4494,6 +4513,8 @@ const pkgRowHref = (row) => {
   const cnNo =
     row?.cn_order_no ||
     (row?.cn_order_id ? CN_ORDER_NO_BY_ID[row.cn_order_id] : "");
+  if (row?._air)
+    return `/air-shipments/${encodeURIComponent(row.order_no || "")}`;
   return isParseLinkPkg(row) && cnNo
     ? `/cn-orders/${encodeURIComponent(cnNo)}`
     : `/packages/${encodeURIComponent(row.tk)}`;
@@ -4681,7 +4702,12 @@ const MODULES = {
       col("dest_branch", "Receiving Branch"),
       col("inbound_status", "Inbound", { status: true }),
       col("status", "Status", {
-        render: (row) => <StatusBadge label={pkgDisplayStatus(row) || "—"} />,
+        render: (row) => (
+          <StatusBadge
+            label={pkgDisplayStatus(row) || "—"}
+            indo={isIndoPkg(row)}
+          />
+        ),
       }),
       col("shipping_fee", "Shipping Fee", {
         render: (row) => <ShippingFeeCell row={row} />,
@@ -4789,7 +4815,10 @@ const MODULES = {
       col("status", "Status", {
         render: (row) => (
           <div className="flex flex-col items-start gap-1">
-            <StatusBadge label={pkgDisplayStatus(row) || "—"} />
+            <StatusBadge
+              label={pkgDisplayStatus(row) || "—"}
+              indo={isIndoPkg(row)}
+            />
           </div>
         ),
       }),
@@ -4802,9 +4831,9 @@ const MODULES = {
   },
 
   "/inbound-origin": {
-    title: "Inbound Origin",
+    title: "Inbound Origin · China / Indonesia",
     subtitle:
-      "Receive goods at China Warehouse — scan Tracking Number, weight, dimensions and QC",
+      "Receive goods at China / Indonesia Warehouse — scan Tracking Number (Shipment, Parse Link, AIR Indonesia order), weight, dimensions and QC",
     primaryAction: "Scan Tracking Number",
     stats: [
       {
@@ -4856,9 +4885,9 @@ const MODULES = {
   },
 
   "/outbound-origin": {
-    title: "Outbound Origin",
+    title: "Outbound Origin · China / Indonesia",
     subtitle:
-      "Outbound processing from China Warehouse — scan Tracking Number to confirm loading",
+      "Outbound processing from China / Indonesia Warehouse — scan Tracking Number (Shipment, Parse Link, AIR Indonesia order) to confirm loading",
     // Same TK registry as Packages / TK and Inbound Origin (see
     // PackageTrackingContext) — a TK only appears here once it's been
     // scanned out, and its Status is the same shared Status shown
@@ -5355,6 +5384,77 @@ const VERIFY_GATED_STAGES = {
   },
 };
 
+// ---- Shipment Indonesia (sql/part36) ---------------------------------
+// A shipping-only service from an Indonesia warehouse: same TK / Order ID /
+// scans as China, Air only, priced by KG with the AIR Indonesia rate, and
+// fewer steps (no W.H Arrived, no Shipping To Branch): the TK is received
+// straight into the Cambodia warehouse (W.H Received) after it departs.
+const INDO_PACKAGE_STAGES = [
+  "Inbound Origin",
+  "Outbound Origin",
+  "Inbound Warehouse",
+  "Completed",
+];
+const INDO_STAGE_LABEL = {
+  "Inbound Origin": "Received at Indonesia Warehouse",
+  "Outbound Origin": "Departed Indonesia Warehouse",
+  "Arrived Destination": "Received at Cambodia Warehouse",
+  "Inbound Warehouse": "Received at Cambodia Warehouse",
+  Completed: "Completed",
+};
+// Filled from the warehouses table (fallback when origin_country is empty).
+const INDO_WH_CODES = new Set();
+function isIndoPkg(p) {
+  if (!p || p.cn_order_id) return false;
+  const oc = String(p.origin_country || "")
+    .trim()
+    .toLowerCase();
+  if (oc) return oc === "indonesia";
+  const c = String(p.origin_wh_code || p.warehouse || "")
+    .trim()
+    .toUpperCase();
+  return !!c && INDO_WH_CODES.has(c);
+}
+const pkgStagesOf = (p) =>
+  isIndoPkg(p) ? INDO_PACKAGE_STAGES : PACKAGE_STAGES;
+const pkgStageLabel = (p, status) =>
+  (isIndoPkg(p) && INDO_STAGE_LABEL[status]) || status;
+const INDO_VERIFY_GATED_STAGES = {
+  "Outbound Origin": {
+    nextLabel: "Inbound Warehouse",
+    note: "ទំនិញកំពុងដឹកពីឥណ្ឌូនេស៊ី — រង់ចាំ Scan ទទួលនៅ W.H Received (DT)",
+  },
+};
+const gatedStageOf = (p, status) =>
+  (isIndoPkg(p) ? INDO_VERIFY_GATED_STAGES : VERIFY_GATED_STAGES)[status];
+// Indonesia freight = max(KG, minimum KG) × AIR Indonesia rate (the same
+// setting as the AIR Indonesia buying service).
+function indoShipQuote(weight) {
+  const s = getSystemSettings().shipping || {};
+  const rate = Number(s.airIndoRatePerKg) || 0;
+  const minKg = Number(s.airIndoMinKg) || 0;
+  const kg = Number(weight);
+  const base = { rate, minKg, cbm: null, cargoType: null, packageType: null };
+  if (!(kg > 0))
+    return { ...base, ok: false, message: "Air freight needs a Weight (KG)" };
+  if (!(rate > 0))
+    return {
+      ...base,
+      ok: false,
+      message:
+        "AIR Indonesia rate per KG is not configured (Settings → Shipping & Pricing)",
+    };
+  const charged = Math.max(kg, minKg);
+  return {
+    ...base,
+    ok: true,
+    method: "Air Weight",
+    charged,
+    fee: Math.round(charged * rate * 100) / 100,
+    policyCurrency: s.currency || "USD",
+  };
+}
+
 const CONTAINER_STAGES = [
   "Created",
   "Booking Confirmed",
@@ -5635,7 +5735,9 @@ function calcFreight({
   height,
   weight,
   shippingMethod,
+  indo = false,
 }) {
+  if (indo) return indoShipQuote(weight);
   const cbm = computeCbm(length, width, height);
   const policy =
     getSystemSettings().shipping || DEFAULT_SYSTEM_SETTINGS.shipping;
@@ -5757,10 +5859,14 @@ const blankExtraParcel = () => ({
   weight_kg: "",
   qty: 1,
 });
-function calcExtraParcels(list, { cargoType, shippingMethod } = {}) {
+function calcExtraParcels(
+  list,
+  { cargoType, shippingMethod, indo = false } = {},
+) {
   const rows = (list || []).map((x) => {
     const c = calcFreight({
       shippingMethod,
+      indo,
       cargoType: cargoType || "Normal",
       packageType: x.package_type,
       sizeClass: x.size_class,
@@ -7509,7 +7615,12 @@ function blankWarehouse(type) {
     type,
     code: "",
     name: "",
-    country: type === "china" ? "China" : "Cambodia",
+    country:
+      type === "china"
+        ? "China"
+        : type === "indonesia"
+          ? "Indonesia"
+          : "Cambodia",
     province: "",
     district: "",
     commune: "",
@@ -7609,7 +7720,10 @@ function validateOrderRoute(china, kh, list, tr) {
       "Please select a Cambodia Receiving Branch",
     );
   if (list.length) {
-    if (!whIsActive(list, china, "china"))
+    if (
+      !whIsActive(list, china, "china") &&
+      !whIsActive(list, china, "indonesia")
+    )
       return T(
         `China Warehouse "${china}" is not Active`,
         `China Warehouse "${china}" is not Active`,
@@ -7649,6 +7763,14 @@ function useWarehouses() {
       return;
     }
     setTableReady(true);
+    data.forEach((w) => {
+      if (String(w.type || "").toLowerCase() === "indonesia")
+        INDO_WH_CODES.add(
+          String(w.code || "")
+            .trim()
+            .toUpperCase(),
+        );
+    });
     setRows(data);
   }, []);
 
@@ -7678,7 +7800,12 @@ function useWarehouses() {
       type,
       code,
       name,
-      country: type === "china" ? "China" : "Cambodia",
+      country:
+        type === "china"
+          ? "China"
+          : type === "indonesia"
+            ? "Indonesia"
+            : "Cambodia",
       province: t(values.province),
       district: t(values.district),
       commune: t(values.commune),
@@ -8717,6 +8844,7 @@ const PACKAGE_TABLE_COLUMNS = [
   "freight_overridden",
   "paid_amount",
   "origin_wh_code",
+  "origin_country", // "Indonesia" for Shipment Indonesia (sql/part36)
   "dest_branch_code",
   "inbound_status",
   "inbound_at",
@@ -8917,7 +9045,9 @@ function PackageTrackingProvider({ children }) {
           .toLowerCase() === key,
     );
     const dbStatus = String(dbPackage?.status || "").trim();
-    const statusIndex = PACKAGE_STAGES.indexOf(dbStatus);
+    // Shipment Indonesia has its own, shorter list of steps.
+    const stages = pkgStagesOf(dbPackage);
+    const statusIndex = stages.indexOf(dbStatus);
 
     if (statusIndex === -1) return localTimeline;
 
@@ -8933,8 +9063,11 @@ function PackageTrackingProvider({ children }) {
       }
       return null;
     };
-    return PACKAGE_STAGES.map((label, i) => {
-      const previous = localTimeline?.[i];
+    return stages.map((label, i) => {
+      const previous =
+        stages === PACKAGE_STAGES
+          ? localTimeline?.[i]
+          : localTimeline?.find?.((s) => s.label === label);
       const logged = stageEntry(label);
       const loggedTime = logged ? formatDbTimestamp(logged.created_at) : null;
       const loggedBy = logged?.created_by || null;
@@ -8949,7 +9082,7 @@ function PackageTrackingProvider({ children }) {
       if (i === statusIndex) {
         return {
           label,
-          state: statusIndex === PACKAGE_STAGES.length - 1 ? "done" : "active",
+          state: statusIndex === stages.length - 1 ? "done" : "active",
           time: loggedTime || previous?.time || now,
           // Who really processed THIS stage: the shared log entry first,
           // then the package's last editor. The per-browser cache is only a
@@ -9240,11 +9373,12 @@ function PackageTrackingProvider({ children }) {
   // timeline always matches the record's real status, regardless of how
   // it got there.
   function syncTimelineToStatus(tk, status, proceedBy, remark) {
-    const targetIndex = PACKAGE_STAGES.indexOf(status);
+    const stages = pkgStagesOf(findPackage(tk));
+    const targetIndex = stages.indexOf(status);
     if (targetIndex === -1) return;
     const current = getTimeline(tk);
     const now = formatNowTimestamp();
-    const next = PACKAGE_STAGES.map((label, i) => {
+    const next = stages.map((label, i) => {
       if (i < targetIndex) {
         const prev = current[i];
         return {
@@ -10661,6 +10795,69 @@ function cargoPolicyFor(type, shipping) {
 // Saves through the same upsertPackage used everywhere else, so the TK
 // shows up in Packages / TK, Inbound Origin, TK Detail and (once "Ready
 // for Shipment") Outbound Origin without any copying.
+// Shipment Indonesia: Weight (KG) + live fee (AIR Indonesia rate per KG).
+function IndoInboundWeight({ f, setF, calc, tr }) {
+  const row = (k, v, strong = false) => (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-ink-600/60">{k}</span>
+      <span
+        className={
+          strong ? "font-bold text-ink-900" : "font-semibold text-ink-900"
+        }
+      >
+        {v}
+      </span>
+    </div>
+  );
+  return (
+    <div className="space-y-3">
+      <div className="grid sm:grid-cols-2 gap-3">
+        <div>
+          <label className={LABEL_CLS}>
+            {tr("Weight (KG)", "ទម្ងន់ (KG)")}{" "}
+            <span className="text-signal-red">*</span>
+          </label>
+          <input
+            type="number"
+            min="0"
+            step="0.001"
+            inputMode="decimal"
+            value={f.weight}
+            onChange={(e) => setF((x) => ({ ...x, weight: e.target.value }))}
+            className={INPUT_CLS}
+          />
+        </div>
+        <div>
+          <label className={LABEL_CLS}>
+            {tr("Shipping Method", "វិធីដឹកជញ្ជូន")}
+          </label>
+          <div className="flex items-center gap-2 rounded-md border border-mist-200 bg-mist-50 px-3 py-2.5 text-sm font-semibold text-ink-900">
+            <Icons.Plane size={14} /> Air · Indonesia → Cambodia
+          </div>
+        </div>
+      </div>
+      <div className="rounded-lg border border-mist-200 bg-mist-50 px-4 py-3 text-sm space-y-1.5">
+        {row(
+          tr("Rate", "តម្លៃ"),
+          calc.rate > 0 ? `${money(calc.rate)} / KG` : "—",
+        )}
+        {calc.minKg > 0 && row(tr("Minimum", "អប្បបរមា"), `${calc.minKg} KG`)}
+        {row(
+          tr("Chargeable", "KG គិតថ្លៃ"),
+          calc.ok ? `${+Number(calc.charged).toFixed(3)} KG` : "—",
+        )}
+        <div className="border-t border-mist-200 pt-1.5">
+          {calc.ok ? (
+            row(tr("Shipping Fee", "ថ្លៃដឹក"), money(calc.fee), true)
+          ) : (
+            <p className="text-xs text-signal-red">{calc.message}</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function blankInboundForm(user) {
   return {
     tk: "",
@@ -10683,6 +10880,8 @@ function blankInboundForm(user) {
     height: "",
     weight: "",
     packageCount: "1",
+    // "china" | "indonesia" (Shipment Indonesia: Air by KG, sql/part36)
+    origin: "china",
     // Order ID is NEVER picked or typed: every inbound gets a brand-new
     // Order created at Save. Receiving location is resolved from the
     // customer's saved address; if none exists, the system creates one
@@ -10692,7 +10891,13 @@ function blankInboundForm(user) {
   };
 }
 
-function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
+function CreatePackageModal({
+  open,
+  onClose,
+  onCreated,
+  initialTk = "",
+  initialOrigin = "china",
+}) {
   const { upsertPackage, syncTimelineToStatus, findPackage, logStatus } =
     usePackageTracking();
   const { user } = useAuth();
@@ -10767,7 +10972,67 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
         // Freight must be priced with the Parse Link Order's own method (Land/Sea/Air)
         const m = normShipMethod(match?.shipping_method);
         if (m) setF((x) => ({ ...x, shippingMethod: m }));
+        // Parse Link orders always ship from China.
+        if (match)
+          setF((x) =>
+            x.origin === "indonesia" ? { ...x, origin: "china" } : x,
+          );
       }
+    }, 300);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [f.tk, open]);
+
+  // AIR Indonesia order (buying service, like Parse Link China): when its
+  // tracking number is scanned at the Indonesia warehouse, saving updates
+  // that AIR order to "Received at Indonesia Warehouse" instead of creating
+  // a new Tracking Number. The customer comes from the order (locked).
+  const [airMatch, setAirMatch] = useState(null);
+  useEffect(() => {
+    const key = String(f.tk || "").trim();
+    if (!open || !supabase || !AIR_ENABLED || key.length < 3) {
+      setAirMatch(null);
+      return;
+    }
+    let alive = true;
+    const t = setTimeout(async () => {
+      const safe = key.replace(/[%_\\,()]/g, "");
+      const { data } = await supabase
+        .from("air_orders")
+        .select(
+          "id,order_id,status,customer_id,customer,product_name,tk,weight_kg,ship_fee_usd,ship_paid_usd,kh_branch_code",
+        )
+        .ilike("tk", `%${safe}%`)
+        .limit(10);
+      const k = key.toUpperCase();
+      const match =
+        (data || []).find((r) =>
+          String(r.tk || "")
+            .toUpperCase()
+            .split(/[\s,;/]+/)
+            .includes(k),
+        ) || null;
+      let owner = null;
+      if (match?.customer_id) {
+        const { data: c } = await supabase
+          .from("customers")
+          .select("id, customer_code, name, phone")
+          .eq("id", match.customer_id)
+          .maybeSingle();
+        owner = c || null;
+      }
+      if (!alive) return;
+      setAirMatch(match ? { ...match, owner } : null);
+      if (match)
+        setF((x) => ({
+          ...x,
+          origin: "indonesia",
+          shippingMethod: "Air",
+          ...(owner ? { customer: owner } : {}),
+          ...(match.kh_branch_code ? { khBranch: match.kh_branch_code } : {}),
+        }));
     }, 300);
     return () => {
       alive = false;
@@ -10799,7 +11064,10 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
       setF((x) => ({
         ...x,
         khBranch: whIsActive(whList, d.kh, "cambodia") ? d.kh : x.khBranch,
-        warehouse: whIsActive(whList, d.china, "china") ? d.china : x.warehouse,
+        warehouse:
+          x.origin !== "indonesia" && whIsActive(whList, d.china, "china")
+            ? d.china
+            : x.warehouse,
       }));
     });
     return () => {
@@ -10811,7 +11079,13 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
   useEffect(() => {
     if (open) {
       setFormKey((k) => k + 1);
-      setF({ ...blankInboundForm(user), tk: initialTk || "" });
+      setF({
+        ...blankInboundForm(user),
+        tk: initialTk || "",
+        ...(initialOrigin === "indonesia"
+          ? { origin: "indonesia", warehouse: "", shippingMethod: "Air" }
+          : {}),
+      });
       setCnCustomer(null);
       cnCustomerPrev.current = null;
       setPhotos([]);
@@ -10827,23 +11101,32 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
   // the live table, switch to the first Active China warehouse.
   useEffect(() => {
     if (!open) return;
+    const originType = f.origin === "indonesia" ? "indonesia" : "china";
     const active = whList.filter(
       (w) =>
-        String(w.type || "").toLowerCase() === "china" &&
+        String(w.type || "").toLowerCase() === originType &&
         String(w.status || "").toLowerCase() === "active",
     );
     if (!active.length) return;
     setF((x) =>
-      whIsActive(whList, x.warehouse, "china")
+      whIsActive(whList, x.warehouse, originType)
         ? x
         : { ...x, warehouse: active[0].code },
     );
-  }, [open, whList, f.warehouse]);
+  }, [open, whList, f.warehouse, f.origin]);
 
   if (!open) return null;
 
-  const calc = calcFreight(f);
-  const isAirNow = normShipMethod(f.shippingMethod) === "Air";
+  // Shipment Indonesia (never for a Parse Link TK).
+  const isIndo = f.origin === "indonesia" && !cnMatch;
+  const originType = isIndo ? "indonesia" : "china";
+  const hasIndoWh = whList.some(
+    (w) =>
+      String(w.type || "").toLowerCase() === "indonesia" &&
+      String(w.status || "").toLowerCase() === "active",
+  );
+  const calc = isIndo ? indoShipQuote(f.weight) : calcFreight(f);
+  const isAirNow = isIndo || normShipMethod(f.shippingMethod) === "Air";
   const extraRes = calcExtraParcels(isAirNow ? [] : extras, {
     cargoType: f.cargoType,
     shippingMethod: f.shippingMethod,
@@ -10865,9 +11148,88 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
   // The scanned TK belongs to a Parse Link Order → ALWAYS reuse that order's ID
   // (BRTKH…), never create a new Order — even if the customer lookup failed.
   const cnOrderNo = !duplicateTk ? cnMatch?.order_id || "" : "";
+  const airMode = !!airMatch && !duplicateTk && !cnMatch;
+
+  // Scan-in of an AIR Indonesia order's tracking number (see airMatch).
+  async function submitAir() {
+    const st = canonicalAirStatus(airMatch.status);
+    if (st !== "In Transit")
+      return setError(
+        ["Order Processing", "Waiting Order Payment"].includes(st)
+          ? `AIR Order ${airMatch.order_id} is not In Transit yet (Status: ${st}).`
+          : `AIR Order ${airMatch.order_id} is already "${st}".`,
+      );
+    if (f.weight !== "" && !(Number(f.weight) > 0))
+      return setError(
+        tr("Weight must be a positive number", "ទម្ងន់ត្រូវតែជាលេខវិជ្ជមាន"),
+      );
+    const by = user?.email || user?.name || "Admin";
+    setSaving(true);
+    try {
+      if (Number(f.weight) > 0 && !(Number(airMatch.ship_paid_usd) > 0)) {
+        const { error: wErr } = await supabase.rpc("set_air_shipping_weight", {
+          p_air_id: airMatch.id,
+          p_weight_kg: Number(f.weight),
+          p_reason: null,
+        });
+        if (wErr) throw wErr;
+      }
+      const { error: uErr } = await supabase
+        .from("air_orders")
+        .update({
+          status: "Received at Indonesia Warehouse",
+          updated_by: by,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", airMatch.id);
+      if (uErr) throw uErr;
+      await supabase.from("air_order_history").insert({
+        air_order_id: airMatch.id,
+        status: "Received at Indonesia Warehouse",
+        tk: airMatch.tk,
+        created_by: by,
+        note: "Inbound scan",
+      });
+      let photoWarning = "";
+      if (photos.length) {
+        try {
+          const files = await Promise.all(
+            photos.map(
+              async (p) =>
+                new File(
+                  [await (await fetch(p.dataUrl)).blob()],
+                  `${p.id || makeId()}.jpg`,
+                  { type: "image/jpeg" },
+                ),
+            ),
+          );
+          const res = await uploadAirImages(airMatch.id, files, user);
+          if (res.failed.length) photoWarning = res.failed.join(" · ");
+        } catch (e) {
+          photoWarning = e.message || "Photos were not saved";
+        }
+      }
+      emitCBToast(
+        "ok",
+        "AIR Order received",
+        `${airMatch.order_id} → Received at Indonesia Warehouse`,
+      );
+      setDone({ air: airMatch, photoWarning });
+      window.dispatchEvent(new Event("cb-air-scanned"));
+    } catch (err) {
+      setError(err.message || "Unable to update the AIR Order");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   function resetForNext() {
-    setF({ ...blankInboundForm(user), warehouse: f.warehouse });
+    setF({
+      ...blankInboundForm(user),
+      warehouse: f.warehouse,
+      origin: f.origin,
+      shippingMethod: f.origin === "indonesia" ? "Air" : "Sea",
+    });
     setCnCustomer(null);
     cnCustomerPrev.current = null;
     setFormKey((k) => k + 1); // → a NEW Order ID preview, never the last one
@@ -10896,6 +11258,7 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
           `Tracking Number "${tkTrim}" already exists in the system`,
         ),
       );
+    if (airMode) return submitAir();
     if (!f.customer)
       return setError(
         tr(
@@ -10910,11 +11273,31 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
           `Tracking Number belongs to ${fmtCustomerId(cnCustomer.customer_code)} (Assisted Purchase) — cannot be changed to another customer`,
         ),
       );
+    // Shipment Indonesia: weight, product name and real photos are required
+    // when the goods enter the Indonesia warehouse (priced right away).
+    if (isIndo) {
+      if (!f.product.trim())
+        return setError(
+          tr("Please enter the Product Name", "សូមបញ្ចូលឈ្មោះទំនិញ"),
+        );
+      if (!(Number(f.weight) > 0))
+        return setError(
+          tr("Please enter the Weight (KG)", "សូមបញ្ចូលទម្ងន់ (KG)"),
+        );
+      if (!photos.length)
+        return setError(
+          tr(
+            "Please add at least one real photo of the goods",
+            "សូមបញ្ចូលរូបភាពទំនិញជាក់ស្តែងយ៉ាងហោចណាស់ 1",
+          ),
+        );
+      if (!calc.ok) return setError(trCalcMessage(tr, calc.message));
+    }
     // Photos and Size/Freight are OPTIONAL at Inbound — staff can enter them
     // later when the TK is scanned at Arrive (Cambodia). "cargoBlank" = the
     // person chose no size / entered no dimensions, so nothing is priced yet.
     const blank = (v) => String(v ?? "").trim() === "";
-    const isAirMethod = normShipMethod(f.shippingMethod) === "Air";
+    const isAirMethod = isIndo || normShipMethod(f.shippingMethod) === "Air";
     const cargoBlank = isAirMethod
       ? !(Number(f.weight) > 0) // Air is priced by KG → needs a weight
       : !f.packageType ||
@@ -11006,7 +11389,7 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
     );
     if (routeProblem) return setError(routeProblem);
 
-    const userName = user?.name || "Admin";
+    const userName = user?.email || user?.name || "Admin";
     const nowIso = new Date().toISOString();
     setSaving(true);
     let newOrder = null;
@@ -11044,7 +11427,10 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
         // Parse Link Order TKs inherit the method from their Parse Link Order.
         shipping_method: cnMode
           ? null
-          : normShipMethod(f.shippingMethod) || null,
+          : isIndo
+            ? "Air"
+            : normShipMethod(f.shippingMethod) || null,
+        ...(isIndo ? { origin_country: "Indonesia" } : {}),
         cargo_type:
           !skipCargo && !isAirMethod && f.packageType === "dimension_based"
             ? f.cargoType
@@ -11150,6 +11536,76 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
       (typeof document !== "undefined" && document.querySelector(".cb-app")) ||
         document.body,
     );
+
+  if (done?.air) {
+    return shell(
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white sm:rounded-md shadow-lg w-full max-w-md self-center"
+      >
+        <div className="px-5 py-4 border-b border-mist-200 flex items-center gap-2">
+          <span className="w-7 h-7 rounded-full bg-signal-teal/10 text-signal-teal flex items-center justify-center">
+            <Check size={15} strokeWidth={3} />
+          </span>
+          <h3 className="font-display font-bold text-base text-ink-900">
+            {tr("AIR Order received", "AIR Order ចូលឃ្លាំងហើយ")}
+          </h3>
+        </div>
+        <div className="p-5 space-y-4">
+          {done.photoWarning && (
+            <div className="text-sm text-[#B87415] bg-signal-amber/15 rounded-md px-3 py-2">
+              {done.photoWarning}
+            </div>
+          )}
+          <InfoGrid
+            items={[
+              {
+                label: tr("AIR Order ID", "AIR Order ID"),
+                value: done.air.order_id,
+              },
+              {
+                label: tr("Tracking Number", "លេខ Tracking Number"),
+                value: tkTrim || done.air.tk,
+              },
+              {
+                label: tr("Customer", "អតិថិជន"),
+                value: f.customer
+                  ? `${fmtCustomerId(f.customer.customer_code)} · ${f.customer.name}`
+                  : done.air.customer || "—",
+                span: true,
+              },
+              {
+                label: tr("Status", "ស្ថានភាព"),
+                value: "Received at Indonesia Warehouse",
+                span: true,
+              },
+            ]}
+          />
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2 px-5 py-4 border-t border-mist-200">
+          <button
+            type="button"
+            onClick={resetForNext}
+            className="text-sm font-medium bg-white border border-mist-200 text-ink-700 px-3.5 py-2.5 rounded-md hover:bg-mist-50"
+          >
+            {tr("Scan Tracking Number Next", "ស្កែន Tracking Number បន្ទាប់")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              navigate(
+                `/air-shipments/${encodeURIComponent(done.air.order_id)}`,
+              );
+            }}
+            className="text-sm font-medium bg-signal-blue text-white px-3.5 py-2.5 rounded-md hover:bg-signal-blue/90"
+          >
+            {tr("View AIR Order", "មើល AIR Order")}
+          </button>
+        </div>
+      </div>,
+    );
+  }
 
   if (done) {
     return shell(
@@ -11305,6 +11761,21 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
                 )}
               </div>
             )}
+            {airMode && (
+              <div className="mt-2 rounded-md bg-sky-50 text-sky-800 px-3 py-2 text-xs">
+                {tr(
+                  "This Tracking Number belongs to AIR Order ",
+                  "Tracking Number នេះជារបស់ AIR Order ",
+                )}
+                <b>{airMatch.order_id}</b> (AIR Indonesia
+                {airMatch.customer ? ` · ${airMatch.customer}` : ""} ·{" "}
+                {canonicalAirStatus(airMatch.status)}).{" "}
+                {tr(
+                  "Saving moves this AIR Order to Received at Indonesia Warehouse — no new Tracking Number is created. Weight (KG) and photos are optional and are saved on the AIR Order.",
+                  "ពេល Save AIR Order នេះនឹងទៅ Received at Indonesia Warehouse ដោយមិនបង្កើត Tracking Number ថ្មីទេ។ ទម្ងន់ (KG) និងរូបភាព មិនបង្ខំ ហើយរក្សាទុកក្នុង AIR Order។",
+                )}
+              </div>
+            )}
             {duplicateTk && (
               <p className="text-xs text-signal-red mt-1">
                 {tr(
@@ -11334,14 +11805,14 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
             strict
             label={tr("Customer ID", "លេខអតិថិជន (Customer ID)")}
             value={f.customer}
-            locked={!!cnCustomer}
+            locked={!!cnCustomer || airMode}
             onChange={(c) => setF((x) => ({ ...x, customer: c }))}
           />
           <div>
             <label className={LABEL_CLS}>{tr("Order ID", "លេខ Order")}</label>
             <div className="flex items-center justify-between gap-2 border border-mist-200 rounded-md px-3 py-2.5 bg-mist-50">
               <span className="font-display font-bold text-sm text-ink-900">
-                {cnOrderNo || orderPreview || "…"}
+                {airMode ? airMatch.order_id : cnOrderNo || orderPreview || "…"}
               </span>
               <span className="flex items-center gap-1 text-[11px] font-medium text-ink-600/60">
                 <Icons.Lock size={12} />
@@ -11391,10 +11862,56 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
           <h4 className="text-base font-bold text-slate-900">
             {tr("Goods & Warehouse", "ទំនិញ និងឃ្លាំង")}
           </h4>
+          {hasIndoWh && !cnMatch && (
+            <div>
+              <label className={LABEL_CLS}>{tr("Ship From", "ដឹកពី")}</label>
+              <div className="inline-flex gap-1 rounded-lg border border-mist-200 bg-mist-50 p-1">
+                {[
+                  ["china", tr("China", "ចិន")],
+                  ["indonesia", tr("Indonesia (Air)", "ឥណ្ឌូនេស៊ី (Air)")],
+                ].map(([k, l]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() =>
+                      setF((x) =>
+                        x.origin === k
+                          ? x
+                          : {
+                              ...x,
+                              origin: k,
+                              warehouse: "",
+                              shippingMethod: k === "indonesia" ? "Air" : "Sea",
+                            },
+                      )
+                    }
+                    className={`rounded-md px-3.5 py-1.5 text-sm font-semibold ${
+                      f.origin === k
+                        ? "bg-signal-blue text-white"
+                        : "text-ink-600 hover:bg-white"
+                    }`}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+              {isIndo && (
+                <p className="text-[11px] text-ink-600/55 mt-1">
+                  {tr(
+                    "Shipment Indonesia: Air, priced by KG with the AIR Indonesia rate. Weight, product name and real photos are required.",
+                    "Shipment Indonesia៖ ដឹកតាម Air គិតតាម KG តាមតម្លៃ AIR Indonesia។ ត្រូវបញ្ចូលទម្ងន់ ឈ្មោះទំនិញ និងរូបភាពជាក់ស្តែង។",
+                  )}
+                </p>
+              )}
+            </div>
+          )}
           {!cnMode && (
             <div>
               <label className={LABEL_CLS}>
                 {tr("Product Name", "ឈ្មោះទំនិញ")}
+                {isIndo && !airMode && (
+                  <span className="text-signal-red"> *</span>
+                )}
               </label>
               <input
                 value={f.product}
@@ -11436,20 +11953,28 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
               <label className={LABEL_CLS}>
-                {tr("China Warehouse", "ឃ្លាំងនៅចិន")}
+                {isIndo
+                  ? tr("Indonesia Warehouse", "ឃ្លាំងនៅឥណ្ឌូនេស៊ី")
+                  : tr("China Warehouse", "ឃ្លាំងនៅចិន")}
               </label>
               <ModalSelect
                 value={f.warehouse}
                 onChange={(v) => setF((x) => ({ ...x, warehouse: v }))}
                 placeholder={tr("— Select —", "— Select —")}
-                searchLabel={tr("China Warehouse", "ឃ្លាំងនៅចិន")}
-                options={(whList.filter((w) => w.type === "china").length
+                searchLabel={
+                  isIndo
+                    ? tr("Indonesia Warehouse", "ឃ្លាំងនៅឥណ្ឌូនេស៊ី")
+                    : tr("China Warehouse", "ឃ្លាំងនៅចិន")
+                }
+                options={(whList.filter((w) => w.type === originType).length
                   ? whList.filter(
                       (w) =>
-                        w.type === "china" &&
+                        w.type === originType &&
                         (w.status === "Active" || w.code === f.warehouse),
                     )
-                  : CHINA_WAREHOUSES
+                  : isIndo
+                    ? []
+                    : CHINA_WAREHOUSES
                 ).map((w) => ({
                   value: w.code,
                   label: `${w.code} · ${w.name}`,
@@ -11478,39 +12003,53 @@ function CreatePackageModal({ open, onClose, onCreated, initialTk = "" }) {
             <section className="space-y-4 border-t border-slate-100 pt-6">
               <h4 className="text-base font-bold text-slate-900">
                 {tr("Product Photos", "រូបភាពទំនិញ")}{" "}
-                <span className="text-ink-600/45 font-normal text-xs">
-                  {tr("(optional)", "(optional)")}
-                </span>
+                {isIndo ? (
+                  <span className="text-signal-red">*</span>
+                ) : (
+                  <span className="text-ink-600/45 font-normal text-xs">
+                    {tr("(optional)", "(optional)")}
+                  </span>
+                )}
               </h4>
               <PhotoUploader
                 photos={photos}
                 setPhotos={setPhotos}
-                emptyHint={tr(
-                  "No images yet — optional",
-                  "No photos yet — optional",
-                )}
+                emptyHint={
+                  isIndo
+                    ? tr(
+                        "Add real photos of the goods (required)",
+                        "បញ្ចូលរូបភាពទំនិញជាក់ស្តែង (ចាំបាច់)",
+                      )
+                    : tr("No images yet — optional", "No photos yet — optional")
+                }
               />
             </section>
 
             <section className="space-y-4 border-t border-slate-100 pt-6">
               <h4 className="text-base font-bold text-slate-900">
                 {tr("Cargo & Freight", "ទំនិញ និងថ្លៃដឹក")}{" "}
-                <span className="text-ink-600/45 font-normal text-xs">
+                <span
+                  className={`text-ink-600/45 font-normal text-xs${isIndo ? " hidden" : ""}`}
+                >
                   {tr(
                     "(optional — can be entered at Scan Arrive)",
                     "(optional — can be entered at Scan Arrive)",
                   )}
                 </span>
               </h4>
-              <CargoCalculator
-                form={f}
-                setForm={setF}
-                calc={calc}
-                finalFee={finalFee}
-                canOverride={canOverride}
-                override={override}
-                setOverride={setOverride}
-              />
+              {isIndo ? (
+                <IndoInboundWeight f={f} setF={setF} calc={calc} tr={tr} />
+              ) : (
+                <CargoCalculator
+                  form={f}
+                  setForm={setF}
+                  calc={calc}
+                  finalFee={finalFee}
+                  canOverride={canOverride}
+                  override={override}
+                  setOverride={setOverride}
+                />
+              )}
               {!isAirNow && (
                 <ExtraParcelsEditor
                   value={extras}
@@ -11919,6 +12458,7 @@ function VerifyScanModal({
   const calc = edit
     ? calcFreight({
         shippingMethod: shipMethod,
+        indo: isIndoPkg(pkg),
         cargoType: dims.cargoType,
         packageType: dims.packageType,
         sizeClass: dims.sizeClass,
@@ -11939,7 +12479,7 @@ function VerifyScanModal({
   };
   async function handleConfirm() {
     setError("");
-    const userName = user?.name || "Admin";
+    const userName = user?.email || user?.name || "Admin";
     // Size / weight was not provided by the China warehouse: it must be entered
     // before the arrival can be confirmed.
     if (missingSize && !edit) {
@@ -12108,7 +12648,10 @@ function VerifyScanModal({
       { label: "Customer", value: pkg.customer || "—" },
     ],
     [
-      { label: "Status", value: <StatusBadge label={pkg.status || "—"} /> },
+      {
+        label: "Status",
+        value: <StatusBadge label={pkg.status || "—"} indo={isIndoPkg(pkg)} />,
+      },
       {
         label: "Shipping Method",
         value: (
@@ -12527,7 +13070,10 @@ function VerifyScanModal({
                 <div>
                   <div className="text-xs text-ink-600/55">Status</div>
                   <div className="mt-0.5">
-                    <StatusBadge label={pkg.status || "—"} />
+                    <StatusBadge
+                      label={pkg.status || "—"}
+                      indo={isIndoPkg(pkg)}
+                    />
                   </div>
                 </div>
               </div>
@@ -14606,6 +15152,15 @@ function ScanConfirmPage({
       scan.fail(`Tracking Number not found "${trimmed}"`);
       return;
     }
+    if (
+      isIndoPkg(pkg) &&
+      (toStatus === "Arrived Destination" || toStatus === "Shipping To Branch")
+    ) {
+      scan.fail(
+        `Tracking Number "${trimmed}" is a Shipment Indonesia — receive it at W.H Received (DT).`,
+      );
+      return;
+    }
     if (pkg.status !== fromStatus) {
       scan.fail(
         pkg.status === toStatus
@@ -15050,7 +15605,11 @@ function WarehouseFormModal({ open, type, existing, onClose, onSave }) {
       title={
         <>
           {existing ? "Edit" : "Create"}{" "}
-          {isKh ? "Cambodia Branch" : "China Warehouse"}
+          {isKh
+            ? "Cambodia Branch"
+            : type === "indonesia"
+              ? "Indonesia Warehouse"
+              : "China Warehouse"}
         </>
       }
       maxW="max-w-lg"
@@ -16327,11 +16886,11 @@ function WarehouseManagementPage() {
   const columns = [
     {
       key: "code",
-      label: tab === "china" ? "Warehouse Code" : "Branch Code",
+      label: tab !== "cambodia" ? "Warehouse Code" : "Branch Code",
       strong: true,
     },
     { key: "name", label: "Name" },
-    tab === "china"
+    tab !== "cambodia"
       ? {
           key: "province",
           label: "Province / City",
@@ -16411,8 +16970,8 @@ function WarehouseManagementPage() {
             Warehouse Management
           </h1>
           <p className="text-sm text-ink-600/55 mt-0.5">
-            China Warehouse = where the Supplier sends goods · Cambodia Branch =
-            where the Customer receives goods
+            China / Indonesia Warehouse = where the Supplier sends goods ·
+            Cambodia Branch = where the Customer receives goods
           </p>
         </div>
         {canManage && (
@@ -16422,7 +16981,11 @@ function WarehouseManagementPage() {
             className="flex items-center gap-1.5 bg-signal-blue text-white text-sm font-medium px-3.5 py-2 rounded-md hover:bg-signal-blue/90"
           >
             <Plus size={14} />
-            {tab === "china" ? "China New Warehouse" : "New Cambodia Branch"}
+            {tab === "china"
+              ? "China New Warehouse"
+              : tab === "indonesia"
+                ? "New Indonesia Warehouse"
+                : "New Cambodia Branch"}
           </button>
         )}
       </div>
@@ -16450,6 +17013,7 @@ function WarehouseManagementPage() {
           <div className="flex gap-1">
             {[
               ["china", "China Warehouses"],
+              ["indonesia", "Indonesia Warehouses"],
               ["cambodia", "Cambodia Branches"],
             ].map(([key, label]) => (
               <button
@@ -16825,16 +17389,45 @@ function WHReceivedPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // AIR Indonesia orders received here (scan) are listed too.
+  const [airRows, setAirRows] = useState([]);
+  const [airNonce, setAirNonce] = useState(0);
+  useEffect(() => {
+    if (!supabase || !AIR_ENABLED) return undefined;
+    let alive = true;
+    supabase
+      .from("air_orders")
+      .select(
+        "id,order_id,customer,tk,status,product_name,weight_kg,ship_fee_usd,ship_paid_usd,kh_branch_code,shelf_number,updated_by,created_by,created_at,updated_at",
+      )
+      .eq("status", "Received at Cambodia Warehouse")
+      .order("updated_at", { ascending: false })
+      .limit(500)
+      .then(({ data }) => {
+        if (alive) setAirRows((data || []).map(airAsPackageRow));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [airNonce]);
+  useEffect(() => {
+    const bump = () => setAirNonce((n) => n + 1);
+    window.addEventListener("cb-air-scanned", bump);
+    return () => window.removeEventListener("cb-air-scanned", bump);
+  }, []);
   const rows = useMemo(
     () =>
-      (packages || [])
-        .filter((p) => String(p.status || "").trim() === WHR_STATUS)
-        .sort(
-          (a, b) =>
-            new Date(b.updated_at || b.created_at || 0) -
-            new Date(a.updated_at || a.created_at || 0),
+      [
+        ...airRows,
+        ...(packages || []).filter(
+          (p) => String(p.status || "").trim() === WHR_STATUS,
         ),
-    [packages],
+      ].sort(
+        (a, b) =>
+          new Date(b.updated_at || b.created_at || 0) -
+          new Date(a.updated_at || a.created_at || 0),
+      ),
+    [packages, airRows],
   );
   const warehouses = useMemo(
     () =>
@@ -16902,18 +17495,28 @@ function WHReceivedPage() {
     }
     setShelfEdit((m) => ({ ...m, saving: true, error: "" }));
     try {
-      const { data, error } = await supabase
-        .from("packages")
-        .update({
-          shelf_number: code || null,
-          updated_by: user?.name || user?.email || "System",
-        })
-        .eq("id", shelfEdit.r.id)
-        .select("id");
+      const { data, error } = shelfEdit.r._air
+        ? await supabase
+            .from("air_orders")
+            .update({
+              shelf_number: code || null,
+              updated_by: user?.email || user?.name || "System",
+            })
+            .eq("id", shelfEdit.r._airId)
+            .select("id")
+        : await supabase
+            .from("packages")
+            .update({
+              shelf_number: code || null,
+              updated_by: user?.name || user?.email || "System",
+            })
+            .eq("id", shelfEdit.r.id)
+            .select("id");
       if (error) throw error;
       if (!data?.length)
         throw new Error("Could not save the shelf (no access).");
-      await refetch?.();
+      if (shelfEdit.r._air) setAirNonce((n) => n + 1);
+      else await refetch?.();
       emitCBToast(
         "ok",
         "Shelf updated",
@@ -16965,8 +17568,39 @@ function WHReceivedPage() {
     scan.begin();
     const pkg = findPackage(value);
     if (!pkg) {
-      scan.fail(`Tracking Number "${value}" was not found.`);
-      noteResult(false, `${value} not found`);
+      // Not a TK → maybe an AIR Indonesia order's tracking number.
+      setBusy(true);
+      try {
+        const air = await scanAirOrderStep(
+          value,
+          "Departed Indonesia Warehouse",
+          "Received at Cambodia Warehouse",
+          user,
+          code ? `W.H Received · shelf ${code}` : "W.H Received scan",
+          code ? { shelf_number: code } : {},
+        );
+        if (!air) {
+          scan.fail(`Tracking Number "${value}" was not found.`);
+          noteResult(false, `${value} not found`);
+          return;
+        }
+        setTkInput("");
+        scan.succeed(
+          air.shelfOnly
+            ? `AIR Order ${air.order_id} → shelf ${code}`
+            : `AIR Order ${air.order_id} → Received at Cambodia Warehouse${code ? ` · shelf ${code}` : ""}`,
+        );
+        noteResult(
+          true,
+          `AIR ${air.order_id}${code ? ` · ${code}` : ""}`,
+          value,
+        );
+      } catch (e) {
+        scan.fail(e.message || "Unable to update the AIR Order.");
+        noteResult(false, e.message || "Failed");
+      } finally {
+        setBusy(false);
+      }
       return;
     }
     const status = String(pkg.status || "").trim();
@@ -16997,7 +17631,13 @@ function WHReceivedPage() {
         noteResult(true, `Shelf ${code}`, pkg.tk);
         return;
       }
-      if (status !== "Shipping To Branch") {
+      if (
+        status !== "Shipping To Branch" &&
+        !(
+          isIndoPkg(pkg) &&
+          (status === "Outbound Origin" || status === "Arrived Destination")
+        )
+      ) {
         scan.fail(
           `Tracking Number "${pkg.tk}" cannot be received from the current status: ${status || "Unknown"}.`,
         );
@@ -17319,6 +17959,7 @@ function WHReceivedPage() {
                 type="button"
                 onClick={async () => {
                   setSpin(true);
+                  setAirNonce((n) => n + 1);
                   try {
                     await jzSoftRefresh("pkg", refetch, [
                       "packages",
@@ -17429,10 +18070,11 @@ function WHReceivedPage() {
               </div>
             </div>
             <p className="mt-3 text-xs text-ink-600/60">
-              Scan a Tracking Number that is at <b>Shipping To Branch</b> to
-              receive it into the warehouse (status → Inbound Warehouse) and put
-              it on the shelf above. Scan a Tracking Number that is already
-              received together with a shelf number to move it to another shelf.
+              Scan a Tracking Number that is at <b>Shipping To Branch</b> (or a
+              Shipment Indonesia at <b>Outbound Origin</b>) to receive it into
+              the warehouse (status → Inbound Warehouse) and put it on the shelf
+              above. Scan a Tracking Number that is already received together
+              with a shelf number to move it to another shelf.
             </p>
           </div>
           {recent.length > 0 && (
@@ -17765,13 +18407,21 @@ function statusToneHex(label) {
 
 // Display-only: the TK stage that customers/Parse Link orders call "Arrive Destination".
 const TK_STAGE_DISPLAY = { "Arrived Destination": "Arrive Destination" };
-function StatusBadge({ label }) {
-  const cls = statusToneClass(label) || TONE_CLASS[toneFor(label)];
+function StatusBadge({ label, indo = false }) {
+  const shownLabel =
+    (indo && INDO_STAGE_LABEL[label]) || TK_STAGE_DISPLAY[label] || label;
+  // AIR orders and Shipment Indonesia share the AIR colours
+  // (Received at Cambodia Warehouse = red, like an AIR order).
+  const airTone =
+    shownLabel !== "Completed" && AIR_ORDER_STATUS_FLOW.includes(shownLabel)
+      ? airStatusTone(shownLabel)
+      : null;
+  const cls = airTone || statusToneClass(label) || TONE_CLASS[toneFor(label)];
   return (
     <span
       className={`inline-flex items-center rounded-md px-2.5 py-1 text-[13px] font-semibold leading-tight whitespace-nowrap ${cls}`}
     >
-      {TK_STAGE_DISPLAY[label] || label}
+      {shownLabel}
     </span>
   );
 }
@@ -18055,7 +18705,10 @@ function DataTable({
                         <span>{fmtCustomerText(row[col.key])}</span>
                       </span>
                     ) : col.status ? (
-                      <StatusBadge label={row[col.key]} />
+                      <StatusBadge
+                        label={row[col.key]}
+                        indo={col.key === "status" && isIndoPkg(row)}
+                      />
                     ) : col.linkTo ? (
                       <Link
                         to={col.linkTo(row)}
@@ -18538,7 +19191,7 @@ function _staffEmailReady() {
   return !!_staffEmailMap || !supabase;
 }
 
-function Timeline({ steps }) {
+function Timeline({ steps, indo = false }) {
   const emailOf = useStaffEmailOf();
   return (
     <div>
@@ -18573,7 +19226,7 @@ function Timeline({ steps }) {
               <p
                 className={`text-[15px] font-medium leading-6 ${active ? "text-blue-700" : done ? "text-slate-900" : "text-slate-400"}`}
               >
-                {step.label}
+                {(indo && INDO_STAGE_LABEL[step.label]) || step.label}
               </p>
               {(done || active) && (meta || active) && (
                 <p className="mt-0.5 text-sm text-slate-600">{meta || "—"}</p>
@@ -19059,6 +19712,10 @@ const ADMIN_KM = {
   "Process Tracking": "តាមដានដំណើរការ",
   "Exception Center": "មជ្ឈមណ្ឌលករណីលើកលែង",
   "Inbound Origin": "ចូលក្នុងឃ្លាំង (ក្រៅស្រុក)",
+  "Inbound Origin · CN / ID": "ចូលឃ្លាំងដើម · ចិន / ឥណ្ឌូ",
+  "Outbound Origin · CN / ID": "ចេញពីឃ្លាំងដើម · ចិន / ឥណ្ឌូ",
+  "Inbound Origin · China / Indonesia": "ចូលឃ្លាំងដើម · ចិន / ឥណ្ឌូនេស៊ី",
+  "Outbound Origin · China / Indonesia": "ចេញពីឃ្លាំងដើម · ចិន / ឥណ្ឌូនេស៊ី",
   "Outbound Origin": "ចេញពីឃ្លាំង (ក្រៅស្រុក)",
   Containers: "កុងតេន័រ",
   "Shipment Lookup": "ស្វែងរកការដឹកជញ្ជូន",
@@ -25077,6 +25734,47 @@ const LINKED_TK_PATHS = [
 // package's own status advancing has no single row on those pages to
 // move into. Wiring them the same way would mean redesigning each of
 // those pages into a per-TK list first.
+const AIR_STAGE_LIST_PAGES = {
+  "/inbound-origin": "Received at Indonesia Warehouse",
+  "/outbound-origin": "Departed Indonesia Warehouse",
+};
+// AIR order → the row shape the Packages / TK tables read.
+function airAsPackageRow(r) {
+  const tks = String(r.tk || "")
+    .split(/[\s,;/]+/)
+    .filter(Boolean);
+  const row = decoratePackageRow({
+    id: `air-${r.id}`,
+    tk: tks[0] || "—",
+    customer: r.customer || "",
+    order_no: r.order_id,
+    product_name: r.product_name || "",
+    shipping_method: "Air",
+    weight_kg: r.weight_kg,
+    weight: r.weight_kg,
+    freight_fee: r.ship_fee_usd,
+    paid_amount: r.ship_paid_usd,
+    dest_branch_code: r.kh_branch_code || "",
+    shelf_number: r.shelf_number || "",
+    status: r.status,
+    created_by: r.created_by || "",
+    updated_by: r.updated_by || "",
+    inbound_at: r.updated_at,
+    outboundAt: r.updated_at,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  });
+  return {
+    ...row,
+    _air: true,
+    _airId: r.id,
+    type: PKG_TYPE.AIR,
+    ship_method: "Air",
+    cargo: r.product_name || "Parse Link Indonesia",
+    warehouse: "Indonesia",
+  };
+}
+
 const STAGE_LIST_PAGES = {
   "/inbound-origin": "Inbound Origin",
   "/outbound-origin": "Outbound Origin",
@@ -25319,7 +26017,8 @@ function QuickInboundScan({ focusKey = 0, onNeedForm }) {
           <div className="hidden lg:flex items-center justify-center min-h-[6rem] rounded-md border border-dashed border-mist-200 text-xs text-ink-600/45 text-center px-6">
             Scan Tracking Number → opens the full Inbound form. A Parse Link
             Order Tracking Number uses its original Order ID and freight can be
-            set
+            set. Ship From China or Indonesia; an AIR Indonesia order Tracking
+            Number updates that AIR Order.
           </div>
         )}
       </div>
@@ -25332,6 +26031,7 @@ function QuickOutboundScan({ addRow, initialTk = "", focusKey = 0 }) {
   // Outbound Origin immediately (same write path as before: stage row +
   // package status + timeline), with no Container step.
   const { packages } = usePackageTracking();
+  const { user } = useAuth();
   const scan = useScanFeedback();
   const [value, setValue] = useState(initialTk);
   const [busy, setBusy] = useState(false);
@@ -25352,8 +26052,47 @@ function QuickOutboundScan({ addRow, initialTk = "", focusKey = 0 }) {
     const pkg = packages.find((p) => tkKey(p.tk) === key);
 
     // Validation (same rules as before, minus everything about containers)
-    if (!pkg)
-      return scan.fail(`Tracking Number not found "${trimmed}" in the system`);
+    if (!pkg) {
+      // Not a TK → maybe an AIR Indonesia order's tracking number.
+      busyRef.current = true;
+      setBusy(true);
+      scan.begin();
+      try {
+        const air = await scanAirOrderStep(
+          trimmed,
+          "Received at Indonesia Warehouse",
+          "Departed Indonesia Warehouse",
+          user,
+          "Outbound scan",
+        );
+        if (!air)
+          return scan.fail(
+            `Tracking Number not found "${trimmed}" in the system`,
+          );
+        setLast({
+          tk: trimmed,
+          customer: air.customer || "AIR Indonesia",
+          order_no: air.order_id,
+          at: formatNowTimestamp(),
+        });
+        setValue("");
+        scan.succeed(
+          `AIR Order ${air.order_id} → Departed Indonesia Warehouse`,
+        );
+        emitCBToast(
+          "ok",
+          "AIR Order departed",
+          `${air.order_id} → Departed Indonesia Warehouse`,
+        );
+        scan.focusInput(false);
+        return;
+      } catch (e) {
+        return scan.fail(e?.message || "Unable to update the AIR Order");
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
     if (pkg.status === "Outbound Origin")
       return scan.fail(`Tracking Number ${pkg.tk} is already Outbound Origin`);
     if (tkCustomerParts(pkg).id === "—")
@@ -25377,7 +26116,7 @@ function QuickOutboundScan({ addRow, initialTk = "", focusKey = 0 }) {
     setBusy(true);
     scan.begin();
     try {
-      await addRow({ tk: pkg.tk, method: "Sea" });
+      await addRow({ tk: pkg.tk, method: isIndoPkg(pkg) ? "Air" : "Sea" });
       const info = tkCustomerParts(pkg);
       setLast({
         tk: pkg.tk,
@@ -26781,6 +27520,17 @@ const EXTRA_FILTERS = [
       })),
   },
   {
+    key: "origin",
+    label: "Ship From",
+    icon: "Globe",
+    field: "origin",
+    active: (a) => !!a.origin,
+    options: () => [
+      { value: "China", label: "China" },
+      { value: "Indonesia", label: "Indonesia" },
+    ],
+  },
+  {
     key: "cwh",
     label: "China Warehouse",
     icon: "Building2",
@@ -27484,6 +28234,36 @@ function ListPage({
   const [pkgError, setPkgError] = useState("");
   const [pkgCounts, setPkgCounts] = useState(null);
   const [pkgNonce, setPkgNonce] = useState(0);
+  // AIR Indonesia orders at the matching warehouse step are listed on the
+  // Inbound / Outbound Origin tables too (tag "AIR Order", opens AIR detail).
+  const airStageOfPage = AIR_STAGE_LIST_PAGES[path] || "";
+  const [airStageRows, setAirStageRows] = useState([]);
+  useEffect(() => {
+    if (!airStageOfPage || !supabase || !AIR_ENABLED) {
+      setAirStageRows([]);
+      return undefined;
+    }
+    let alive = true;
+    supabase
+      .from("air_orders")
+      .select(
+        "id,order_id,customer,tk,status,product_name,weight_kg,ship_fee_usd,ship_paid_usd,kh_branch_code,updated_by,created_by,created_at,updated_at",
+      )
+      .eq("status", airStageOfPage)
+      .order("updated_at", { ascending: false })
+      .limit(300)
+      .then(({ data }) => {
+        if (alive) setAirStageRows((data || []).map(airAsPackageRow));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [airStageOfPage, pkgNonce]);
+  useEffect(() => {
+    const bump = () => setPkgNonce((n) => n + 1);
+    window.addEventListener("cb-air-scanned", bump);
+    return () => window.removeEventListener("cb-air-scanned", bump);
+  }, []);
   const pkgSilent = useRef(false); // background refresh: no skeleton flash
   useEffect(() => {
     if (!pkgServerMode) return undefined;
@@ -27869,6 +28649,8 @@ function ListPage({
       (!adv.inbound || row.inbound_status === adv.inbound) &&
       (!adv.outbound || outboundStatusOf(row) === adv.outbound) &&
       (!adv.cargo || row.cargo_type === adv.cargo) &&
+      (!adv.origin ||
+        (isIndoPkg(row) ? "Indonesia" : "China") === adv.origin) &&
       (!adv.size || row.size_class === adv.size) &&
       (!adv.warehouse || row.warehouse === adv.warehouse) &&
       (!adv.method || row.ship_method === adv.method) &&
@@ -27887,12 +28669,31 @@ function ListPage({
   const listTotalRows = pkgServerMode ? pkgTotal : filteredRows.length;
   const totalPages = Math.max(1, Math.ceil(listTotalRows / pageSize));
   const currentPage = Math.min(page, totalPages - 1);
-  const pagedRows = pkgServerMode
+  const airNeedle = String(search || "")
+    .trim()
+    .toLowerCase();
+  const airShownRows =
+    currentPage === 0 && !statusFilter
+      ? airStageRows.filter(
+          (r) =>
+            (!adv.type || adv.type === PKG_TYPE.AIR) &&
+            (!adv.origin || adv.origin === "Indonesia") &&
+            (!airNeedle ||
+              [r.tk, r.order_no, r.customer]
+                .join(" ")
+                .toLowerCase()
+                .includes(airNeedle)),
+        )
+      : [];
+  const pagedRowsBase = pkgServerMode
     ? pkgRows
     : filteredRows.slice(
         currentPage * pageSize,
         currentPage * pageSize + pageSize,
       );
+  const pagedRows = airShownRows.length
+    ? [...airShownRows, ...pagedRowsBase]
+    : pagedRowsBase;
 
   // Only warehouse/admin roles create TKs and outbound scans; Customer
   // Service, Customer and the rest get the list read-only.
@@ -28362,6 +29163,11 @@ function ListPage({
                   label="Type"
                   options={[
                     { value: "Shipment", label: "Shipment" },
+                    {
+                      value: "Shipment Indonesia",
+                      label: "Shipment Indonesia",
+                    },
+                    { value: PKG_TYPE.AIR, label: PKG_TYPE.AIR },
                     { value: "Parse Link", label: "Parse Link" },
                   ]}
                 />
@@ -28524,6 +29330,7 @@ function ListPage({
         <DataTable
           columns={tableColumns || columns}
           rows={pagedRows}
+          rowKey={(r, i) => r.id || r.tk || i}
           loading={listLoading}
           skeletonRows={8}
           caption={title}
@@ -28581,37 +29388,38 @@ function ListPage({
             (canEditRows || canDeleteRows || canResetPassword || canResetPin) &&
             !isExceptionsModule &&
             !isTransferModule
-              ? (row) => (
-                  <div className="inline-flex items-center gap-1">
-                    {canResetPassword && (
-                      <RowAction
-                        label="Reset Password"
-                        subject={row.id}
-                        icon="KeyRound"
-                        tone="warn"
-                        onClick={() => setResetPwRow(row)}
-                      />
-                    )}
-                    {canResetPin && (
-                      <RowAction
-                        label="Reset PIN"
-                        subject={row.id}
-                        icon="ShieldCheck"
-                        tone="warn"
-                        onClick={() => setResetPinRow(row)}
-                      />
-                    )}
-                    {canDeleteRows && (
-                      <RowAction
-                        label="Delete"
-                        subject={isLinkedTk ? row.tk : (row.id ?? row.name)}
-                        icon="Trash2"
-                        tone="danger"
-                        onClick={() => setDeletingRow(row)}
-                      />
-                    )}
-                  </div>
-                )
+              ? (row) =>
+                  row._air ? null : (
+                    <div className="inline-flex items-center gap-1">
+                      {canResetPassword && (
+                        <RowAction
+                          label="Reset Password"
+                          subject={row.id}
+                          icon="KeyRound"
+                          tone="warn"
+                          onClick={() => setResetPwRow(row)}
+                        />
+                      )}
+                      {canResetPin && (
+                        <RowAction
+                          label="Reset PIN"
+                          subject={row.id}
+                          icon="ShieldCheck"
+                          tone="warn"
+                          onClick={() => setResetPinRow(row)}
+                        />
+                      )}
+                      {canDeleteRows && (
+                        <RowAction
+                          label="Delete"
+                          subject={isLinkedTk ? row.tk : (row.id ?? row.name)}
+                          icon="Trash2"
+                          tone="danger"
+                          onClick={() => setDeletingRow(row)}
+                        />
+                      )}
+                    </div>
+                  )
               : undefined
           }
         />
@@ -28714,7 +29522,7 @@ function ListPage({
             page={currentPage}
             pageCount={totalPages}
             total={listTotalRows}
-            shown={pagedRows.length}
+            shown={pagedRows.length - airShownRows.length}
             onPage={setPage}
             pageSize={pageSize}
             onPageSize={(n) => {
@@ -33787,6 +34595,7 @@ function UpdatePackageDrawer({
   const cbm = computeCbm(f.length, f.width, f.height);
   const calc = calcFreight({
     shippingMethod: pkgShippingMethod(pkg),
+    indo: isIndoPkg(pkg),
     cargoType: f.cargo_type,
     packageType: f.package_type,
     sizeClass: f.size_class,
@@ -33850,6 +34659,7 @@ function UpdatePackageDrawer({
           {
             cargoType: pkg.cargo_type === "Sensitive" ? "Sensitive" : "Normal",
             shippingMethod: pkgShippingMethod(pkg),
+            indo: isIndoPkg(pkg),
           },
         ),
       )[0];
@@ -34414,6 +35224,50 @@ function EditPackageModal({ open, pkg, onClose }) {
     if (!hasPermission(user, "tk.edit")) return;
     setError("");
     const isAirEdit = pkgShippingMethod(pkg) === "Air";
+    if (isAirEdit) {
+      // Air goods: weight / fee are changed from Package → Update.
+      if (!String(f.reason).trim())
+        return setError("Please enter the Reason for adjustment");
+      setSaving(true);
+      try {
+        await upsertPackage({
+          tk: pkg.tk,
+          product_name: String(f.product_name || "").trim() || null,
+          updated_by: user?.email || user?.name || "Admin",
+          updated_at: new Date().toISOString(),
+        });
+        if (origPhotos) {
+          const photoWarning = await syncPackagePhotos(
+            {
+              tk: pkg.tk,
+              package_id: pkg.id || null,
+              customer_id: pkg.customer_id ?? null,
+              order_no: pkg.order_no || null,
+            },
+            origPhotos,
+            photos,
+          );
+          if (photoWarning) emitCBToast("err", "Photo update", photoWarning);
+        }
+        logStatus(
+          pkg.tk,
+          pkg.status || "Edited",
+          user?.email || user?.name || "Admin",
+          `Package edited · Reason: ${String(f.reason).trim()}`,
+        );
+        emitCBToast(
+          "ok",
+          "Package updated",
+          `${pkg.tk} has been updated successfully.`,
+        );
+        onClose();
+      } catch (err) {
+        setError(err.message || "Could not save");
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     if (f.weight !== "" && !(Number(f.weight) > 0))
       return setError("Weight must be a positive number");
     if (
@@ -34465,6 +35319,7 @@ function EditPackageModal({ open, pkg, onClose }) {
     };
     const calc = calcFreight({
       shippingMethod: pkgShippingMethod(pkg),
+      indo: isIndoPkg(pkg),
       cargoType: f.cargo_type,
       packageType: f.package_type,
       sizeClass: f.size_class,
@@ -34552,6 +35407,7 @@ function EditPackageModal({ open, pkg, onClose }) {
   const liveIsAir = pkgShippingMethod(pkg) === "Air";
   const liveCalc = calcFreight({
     shippingMethod: pkgShippingMethod(pkg),
+    indo: isIndoPkg(pkg),
     cargoType: f.cargo_type,
     packageType: f.package_type,
     sizeClass: f.size_class,
@@ -34570,7 +35426,11 @@ function EditPackageModal({ open, pkg, onClose }) {
   return (
     <AppModal
       title={`Edit Package · ${pkg.tk}`}
-      subtitle="Super Admin edit — a reason is required and saved to the Tracking Number history."
+      subtitle={
+        liveIsAir
+          ? "Air package — edit the product name and photos. Weight is changed from Package → Update."
+          : "Super Admin edit — a reason is required and saved to the Tracking Number history."
+      }
       maxW="max-w-2xl"
       onClose={onClose}
       onSubmit={save}
@@ -34579,15 +35439,7 @@ function EditPackageModal({ open, pkg, onClose }) {
       submitLabel="Save"
       busyLabel="Saving..."
     >
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className={LABEL_CLS}>Order Number</label>
-          <input
-            className={INPUT_CLS}
-            value={f.order_no ?? ""}
-            onChange={set("order_no")}
-          />
-        </div>
+      {liveIsAir ? (
         <div>
           <label className={LABEL_CLS}>Product Name</label>
           <input
@@ -34596,70 +35448,89 @@ function EditPackageModal({ open, pkg, onClose }) {
             onChange={set("product_name")}
           />
         </div>
-        <div className="col-span-2">
-          <label className={LABEL_CLS}>Cargo Type</label>
-          <CargoPicker
-            value={f.cargo_type ?? ""}
-            onChange={(c) => setF((x) => ({ ...x, cargo_type: c }))}
-          />
-        </div>
-        <div className="col-span-2">
-          <label className={LABEL_CLS}>Package Type</label>
-          <TypePicker value={curPkgType} onChange={changePackageType} />
-        </div>
-        <div className="col-span-2">
-          <label className={LABEL_CLS}>Package Size</label>
-          {curPkgType === "dimension_based" ? (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-500">
-              Dimension Based (&gt; L) — enter Length / Width / Height below
-            </div>
-          ) : (
-            <SizePicker
-              value={f.size_class}
-              onChange={(c) => setF((x) => ({ ...x, size_class: c }))}
+      ) : (
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className={LABEL_CLS}>Order Number</label>
+            <input
+              className={INPUT_CLS}
+              value={f.order_no ?? ""}
+              onChange={set("order_no")}
             />
-          )}
-        </div>
-        <div>
-          <label className={LABEL_CLS}>Weight (KG)</label>
-          <input
-            className={INPUT_CLS}
-            type="number"
-            step="any"
-            value={f.weight ?? ""}
-            onChange={set("weight")}
-          />
-        </div>
-        <div className="col-span-2">
-          <label className={LABEL_CLS}>Package Quantity</label>
-          <input
-            className={INPUT_CLS}
-            type="number"
-            min="1"
-            step="1"
-            value={f.package_count ?? 1}
-            onChange={set("package_count")}
-          />
-        </div>
-        {f.package_type === "dimension_based" &&
-          [
-            ["length", "Length (cm)"],
-            ["width", "Width (cm)"],
-            ["height", "Height (cm)"],
-          ].map(([k, label]) => (
-            <div key={k}>
-              <label className={LABEL_CLS}>{label} *</label>
-              <input
-                className={INPUT_CLS}
-                type="number"
-                min="0"
-                step="any"
-                value={f[k] ?? ""}
-                onChange={set(k)}
+          </div>
+          <div>
+            <label className={LABEL_CLS}>Product Name</label>
+            <input
+              className={INPUT_CLS}
+              value={f.product_name ?? ""}
+              onChange={set("product_name")}
+            />
+          </div>
+          <div className="col-span-2">
+            <label className={LABEL_CLS}>Cargo Type</label>
+            <CargoPicker
+              value={f.cargo_type ?? ""}
+              onChange={(c) => setF((x) => ({ ...x, cargo_type: c }))}
+            />
+          </div>
+          <div className="col-span-2">
+            <label className={LABEL_CLS}>Package Type</label>
+            <TypePicker value={curPkgType} onChange={changePackageType} />
+          </div>
+          <div className="col-span-2">
+            <label className={LABEL_CLS}>Package Size</label>
+            {curPkgType === "dimension_based" ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-500">
+                Dimension Based (&gt; L) — enter Length / Width / Height below
+              </div>
+            ) : (
+              <SizePicker
+                value={f.size_class}
+                onChange={(c) => setF((x) => ({ ...x, size_class: c }))}
               />
-            </div>
-          ))}
-      </div>
+            )}
+          </div>
+          <div>
+            <label className={LABEL_CLS}>Weight (KG)</label>
+            <input
+              className={INPUT_CLS}
+              type="number"
+              step="any"
+              value={f.weight ?? ""}
+              onChange={set("weight")}
+            />
+          </div>
+          <div className="col-span-2">
+            <label className={LABEL_CLS}>Package Quantity</label>
+            <input
+              className={INPUT_CLS}
+              type="number"
+              min="1"
+              step="1"
+              value={f.package_count ?? 1}
+              onChange={set("package_count")}
+            />
+          </div>
+          {f.package_type === "dimension_based" &&
+            [
+              ["length", "Length (cm)"],
+              ["width", "Width (cm)"],
+              ["height", "Height (cm)"],
+            ].map(([k, label]) => (
+              <div key={k}>
+                <label className={LABEL_CLS}>{label} *</label>
+                <input
+                  className={INPUT_CLS}
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={f[k] ?? ""}
+                  onChange={set(k)}
+                />
+              </div>
+            ))}
+        </div>
+      )}
       {!liveIsAir && curPkgType === "dimension_based" && (
         <div className="rounded-xl border border-blue-100 bg-blue-50/50 px-4 py-3 text-sm text-ink-700 space-y-1">
           <div className="text-xs font-bold uppercase tracking-wide text-blue-700">
@@ -34985,13 +35856,13 @@ function TrackingDrawerShell({
 // (opened from the "Tracking History" button) instead of always being
 // shown inline on the page — same Timeline component/data, just a
 // cleaner default view of the page with the full history one click away.
-function TrackingHistoryModal({ open, onClose, steps, status }) {
+function TrackingHistoryModal({ open, onClose, steps, status, indo = false }) {
   if (!open) return null;
   const current =
     status || steps?.find((x) => x.state === "active")?.label || null;
   return (
     <TrackingDrawerShell status={current} onClose={onClose}>
-      <Timeline steps={steps || []} />
+      <Timeline steps={steps || []} indo={indo} />
     </TrackingDrawerShell>
   );
 }
@@ -35362,7 +36233,8 @@ function PrintLabelModal({
           }
         : labelMeasure(x)),
       ...(x.label_measure && !part ? x.label_measure : {}),
-      routeSub: x.label_route_sub || "",
+      routeSub:
+        x.label_route_sub || (isIndoPkg(x) ? "Indonesia → Cambodia" : ""),
       extraCell: x.label_extra || null,
       // Only when the method is really known (Parse Link order / TK); never guessed.
       shipMethod:
@@ -36353,7 +37225,7 @@ function DetailTypeBadge({ type }) {
   const parse = type === PKG_TYPE.PARSE_LINK;
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${parse ? "bg-violet-50 text-violet-700" : "bg-sky-50 text-sky-700"}`}
+      className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${parse ? "bg-violet-50 text-violet-700" : type === PKG_TYPE.INDO ? "bg-red-50 text-red-700" : "bg-sky-50 text-sky-700"}`}
     >
       {type}
     </span>
@@ -37052,6 +37924,88 @@ const DETAIL_PKG_GROUPS = [
     stages: ["Completed"],
   },
 ];
+
+// Shipment Indonesia: KG parcels, same look as the AIR order Package tab.
+const INDO_PKG_GROUPS = [
+  {
+    id: "pending",
+    label: "Pending",
+    icon: Icons.Clock,
+    stages: ["Inbound Origin"],
+  },
+  {
+    id: "progress",
+    label: "In-Progress",
+    icon: Icons.Plane,
+    stages: ["Outbound Origin", "Arrived Destination", "Inbound Warehouse"],
+  },
+  {
+    id: "completed",
+    label: "Completed",
+    icon: CircleCheck,
+    stages: ["Completed"],
+  },
+];
+function indoKgNode(kg) {
+  return (
+    <span className="inline-flex items-center gap-2">
+      <Icons.Scale size={16} className="text-slate-400" />
+      {+Number(kg).toFixed(3)} kg
+    </span>
+  );
+}
+function indoCostingText(kg, rate) {
+  const q = indoShipQuote(kg);
+  const r = Number(rate) > 0 ? Number(rate) : q.rate;
+  if (!(Number(kg) > 0) || !(r > 0)) return null;
+  return `${+Math.max(Number(kg), q.minKg || 0).toFixed(3)} KG × ${money(r)}`;
+}
+function indoPackageRow(p, { index = 1, tracking, status, actions } = {}) {
+  const row = detailPackageRow(p, { index, tracking, status, actions });
+  const raw = p?.weight_kg ?? String(p?.weight || "").replace(/[^\d.]/g, "");
+  const kg = Number(raw) > 0 ? Number(raw) : null;
+  const fee = shippingFeeOf(p);
+  const extraFee = extraPartsOf(p).reduce(
+    (a, x) => a + (Number(x.fee) || 0),
+    0,
+  );
+  return {
+    ...row,
+    typeLabel: "KG package",
+    hasSize: kg != null && fee.state !== "none",
+    needLabel: kg == null ? "Needs check" : "Rate not set",
+    dims: null,
+    box: null,
+    sizeNode: kg != null ? indoKgNode(kg) : null,
+    costing:
+      kg != null
+        ? indoCostingText(
+            kg,
+            p?.pricing_method === "Air Weight" ? p?.rate : null,
+          )
+        : null,
+    price:
+      kg != null && fee.state !== "none"
+        ? Math.round((fee.total - extraFee) * 100) / 100
+        : null,
+  };
+}
+function indoExtraRows(p, opts = {}) {
+  const parts = extraPartsOf(p);
+  return detailExtraRows(p, opts).map((row, i) => {
+    const kg = Number(parts[i]?.weight_kg) || 0;
+    return {
+      ...row,
+      typeLabel: "KG package",
+      hasSize: kg > 0,
+      needLabel: "Needs check",
+      dims: null,
+      box: null,
+      sizeNode: kg > 0 ? indoKgNode(kg) : null,
+      costing: kg > 0 ? indoCostingText(kg) : null,
+    };
+  });
+}
 
 // Normalise any package-like record (packages row / CN parcel merged with its
 // TK) into one table row.
@@ -37885,8 +38839,35 @@ function DetailPackageTab({
   sizeLabel = "Size",
   measuredLabel = "measured",
   emptyText = "No packages yet. They appear here once the tracking number is scanned at Inbound Origin.",
+  photoOf, // (row) => Promise<[{id,url,name}]>; default = warehouse photos of the row's TK
 }) {
   const [sel, setSel] = useState(null);
+  const [photoView, setPhotoView] = useState(null); // { images, start }
+  const [photoBusy, setPhotoBusy] = useState("");
+  async function openPhotos(r) {
+    if (photoBusy) return;
+    setPhotoBusy(r.key);
+    try {
+      const imgs = photoOf
+        ? await photoOf(r)
+        : (await loadPhotos(r.source?.tk || r.tracking)).map((p) => ({
+            id: p.id,
+            url: p.dataUrl,
+            name: p.category,
+          }));
+      if (imgs?.length) setPhotoView({ images: imgs, start: 0 });
+      else
+        emitCBToast(
+          "err",
+          "No photos",
+          "No warehouse photos for this parcel yet.",
+        );
+    } catch (err) {
+      emitCBToast("err", "Could not load photos", err?.message || "");
+    } finally {
+      setPhotoBusy("");
+    }
+  }
   const knownStages = groupDefs.flatMap((g) => g.stages);
   const stageOf = (r) => (knownStages.includes(r.status) ? r.status : "");
   const groups = groupDefs.map((g) => ({
@@ -37975,6 +38956,7 @@ function DetailPackageTab({
                   <th className="px-4 py-3">Parcel number</th>
                   <th className="px-3 py-3">Status</th>
                   <th className="px-3 py-3">Tracking number</th>
+                  <th className="px-3 py-3">Photo</th>
                   <th className="px-3 py-3">Quantity</th>
                   <th className="px-3 py-3">{sizeLabel}</th>
                   <th className="px-3 py-3">Costing</th>
@@ -38025,6 +39007,7 @@ function DetailPackageTab({
                           label={tkUnifiedLabel(
                             pkgDisplayStatus({ ...r.source, status: r.status }),
                           )}
+                          indo={isIndoPkg(r.source)}
                         />
                       ) : (
                         <span className="text-slate-300">—</span>
@@ -38047,6 +39030,21 @@ function DetailPackageTab({
                           </button>
                         )}
                       </span>
+                    </td>
+                    <td className="border-t border-slate-100 px-3 py-4">
+                      <button
+                        type="button"
+                        onClick={() => openPhotos(r)}
+                        aria-label={`View photos of Parcel #${r.index}`}
+                        title="View photos"
+                        className="grid h-8 w-8 place-items-center rounded-lg text-blue-600 hover:bg-blue-50"
+                      >
+                        {photoBusy === r.key ? (
+                          <Icons.Loader2 size={17} className="animate-spin" />
+                        ) : (
+                          <Icons.Image size={18} />
+                        )}
+                      </button>
                     </td>
                     <td className="border-t border-slate-100 px-3 py-4">
                       {r.qty != null ? (
@@ -38098,6 +39096,13 @@ function DetailPackageTab({
             </table>
           </div>
         </>
+      )}
+      {photoView && (
+        <AirImageViewer
+          images={photoView.images}
+          start={photoView.start}
+          onClose={() => setPhotoView(null)}
+        />
       )}
     </section>
   );
@@ -38247,7 +39252,7 @@ function PackageDetail() {
   const currentStep =
     timeline.find((s) => s.label === currentStage) || timeline[0];
   const isComplete = timeline[timeline.length - 1].state === "done";
-  const gatedStage = VERIFY_GATED_STAGES[currentStage];
+  const gatedStage = gatedStageOf(data, currentStage);
   // Processing a TK's status forward is a Super Admin–only action — every
   // other role (China/Cambodia Warehouse Staff, Customs, Customer Service,
   // Customer...) can see this Tracking Timeline but must not be able to
@@ -38941,7 +39946,6 @@ function PackageDetail() {
           onChange={setDetailTab}
           tabs={[
             { id: "overview", label: "Order Details" },
-            { id: "info", label: "Order Information" },
             { id: "details", label: "Package", count: 1 },
           ]}
         />
@@ -39008,6 +40012,7 @@ function PackageDetail() {
                           label={tkUnifiedLabel(
                             pkgDisplayStatus({ ...data, status: currentStage }),
                           )}
+                          indo={isIndoPkg(data)}
                         />
                       </dd>
                     </div>
@@ -39129,112 +40134,71 @@ function PackageDetail() {
               </>
             )}
 
-            {detailTab === "info" && (
-              <>
-                {/* Order Information tab: package info (left) + product images (right) */}
-                <div className="cn-detail-top">
-                  <div className={`${CARD} cn-detail-block`}>
-                    <h2 className="flex items-center gap-2 font-display font-bold text-sm text-signal-blue mb-3">
-                      <Package size={16} />
-                      Package Information
-                    </h2>
-                    <dl className="shipment-package-info">
-                      <div>
-                        <KV k="Tracking Number" v={data.tk} />
-                        <KV k="Order Number" v={data.order_no || data.order} />
-                        <KV
-                          k="Customer"
-                          v={
-                            custId && custId !== "—"
-                              ? `${custName} (${fmtCustomerId(custId)})`
-                              : custName
-                          }
-                        />
-                        <KV k="Created At" v={createdAt} />
-                        <KV
-                          k="Current Status"
-                          v={
-                            <StatusBadge
-                              label={pkgDisplayStatus({
-                                ...data,
-                                status: currentStage,
-                              })}
-                            />
-                          }
-                        />
-                      </div>
-                      <div>
-                        <KV k="Product Name" v={data.product_name} />
-                        <KV k="Category" v={data.cargo_type} />
-                        <KV k="Weight" v={weightValue} />
-                        <KV k="Size" v={sizeLabel(data.size_class)} />
-                        <KV k="CBM" v={data.cbm} />
-                        <KV k="Dimensions" v={dimensionText} />
-                        <KV k="Supplier" v={data.supplier} />
-                        <KV k="Packages" v={packageCountValue} />
-                        <KV k="Container" v={containerNo || "Not Assigned"} />
-                        <KV k="Destination" v={destinationValue} />
-                      </div>
-                    </dl>
-                  </div>
-                  <div className="min-w-0">
-                    <PhotoGallery tk={data.tk} />
-                  </div>
-                </div>
-              </>
-            )}
-
             {detailTab === "details" && (
               <>
                 <DetailPackageTab
                   rows={[
                     ...[
-                      detailPackageRow(data, {
-                        index: 1,
+                      (isIndoPkg(data) ? indoPackageRow : detailPackageRow)(
+                        data,
+                        {
+                          index: 1,
+                          tracking: data.tk,
+                          status: currentStage,
+                          qty: packageCountValue,
+                          actions: [
+                            ...(canPrintLabel
+                              ? [
+                                  {
+                                    key: "print",
+                                    label: "Print",
+                                    icon: Icons.Printer,
+                                    onClick: () => setShowLabel(true),
+                                  },
+                                ]
+                              : []),
+                            ...(canEditSize
+                              ? [
+                                  {
+                                    key: "update",
+                                    label: "Update",
+                                    icon: Icons.Pencil,
+                                    tone: "blue",
+                                    onClick: () => setShowUpdatePkg(true),
+                                  },
+                                ]
+                              : []),
+                          ],
+                        },
+                      ),
+                    ],
+                    ...(isIndoPkg(data) ? indoExtraRows : detailExtraRows)(
+                      data,
+                      {
                         tracking: data.tk,
                         status: currentStage,
-                        qty: packageCountValue,
-                        actions: [
-                          ...(canPrintLabel
-                            ? [
-                                {
-                                  key: "print",
-                                  label: "Print",
-                                  icon: Icons.Printer,
-                                  onClick: () => setShowLabel(true),
-                                },
-                              ]
-                            : []),
-                          ...(canEditSize
-                            ? [
-                                {
-                                  key: "update",
-                                  label: "Update",
-                                  icon: Icons.Pencil,
-                                  tone: "blue",
-                                  onClick: () => setShowUpdatePkg(true),
-                                },
-                              ]
-                            : []),
-                        ],
-                      }),
-                    ],
-                    ...detailExtraRows(data, {
-                      tracking: data.tk,
-                      status: currentStage,
-                      onUpdate: canEditSize
-                        ? (k) => setShowUpdatePkg({ mode: "extra", idx: k })
-                        : undefined,
-                      onDelete: canEditSize
-                        ? (k) => setDelParcel(k)
-                        : undefined,
-                    }),
+                        onUpdate: canEditSize
+                          ? (k) => setShowUpdatePkg({ mode: "extra", idx: k })
+                          : undefined,
+                        onDelete: canEditSize
+                          ? (k) => setDelParcel(k)
+                          : undefined,
+                      },
+                    ),
                   ]}
                   onAddParcel={
-                    canEditSize && pkgShippingMethod(data) !== "Air"
+                    canEditSize &&
+                    (pkgShippingMethod(data) !== "Air" || isIndoPkg(data))
                       ? () => setShowUpdatePkg({ mode: "add" })
                       : undefined
                   }
+                  {...(isIndoPkg(data)
+                    ? {
+                        groupDefs: INDO_PKG_GROUPS,
+                        sizeLabel: "Weight",
+                        measuredLabel: "weighed",
+                      }
+                    : {})}
                   shippingMethod={pkgShippingMethod(data)}
                   onCopy={async (v) => {
                     const ok = await cnCopyText(v);
@@ -39441,6 +40405,7 @@ function PackageDetail() {
         onClose={() => setShowTrackingHistory(false)}
         steps={timeline}
         status={data.status}
+        indo={isIndoPkg(data)}
       />
       {showCompleteShipmentBtn && (
         <CompleteOrderModal
@@ -39634,7 +40599,7 @@ function OrderDetail() {
           </div>
         </div>
         <div className="flex items-center gap-2.5">
-          <StatusBadge label={data.status} />
+          <StatusBadge label={data.status} indo={isIndoPkg(data)} />
           <button
             type="button"
             onClick={() => setShowTransfer(true)}
@@ -42853,6 +43818,18 @@ const CustomerApp = (() => {
     "Arrive Destination": ["Arrive Destination", "មកដល់ប្រទេសគោលដៅ"],
     Delivery: ["Delivery", "កំពុងដឹកជញ្ជូនទៅប្រគល់"],
     Completed: ["Completed", "បានប្រគល់រួចរាល់"],
+    "Received at Indonesia Warehouse": [
+      "Received at Indonesia Warehouse",
+      "ចូលឃ្លាំងឥណ្ឌូនេស៊ី",
+    ],
+    "Departed Indonesia Warehouse": [
+      "Departed Indonesia Warehouse",
+      "ចេញពីឃ្លាំងឥណ្ឌូនេស៊ី",
+    ],
+    "Received at Cambodia Warehouse": [
+      "Received at Cambodia Warehouse",
+      "មកដល់ឃ្លាំងកម្ពុជា",
+    ],
     Processing: ["Processing", "កំពុងរៀបចំ"],
     Refund: ["Refund", "សងប្រាក់វិញ"],
     "Waiting Payment": ["Waiting Payment", "រង់ចាំបង់ប្រាក់"],
@@ -42879,6 +43856,22 @@ const CustomerApp = (() => {
   ];
   // Canonical customer-facing shipment timeline aligned with Parse Link Order Table.
   // The internal TK stages remain unchanged; legacy stages map to these labels.
+  // Shipment Indonesia: no Arrive Destination / Shipping to Branch step.
+  // [en, km, key in the reached-at map]
+  const INDO_TRACKING_STEPS = [
+    [
+      "Received at Indonesia Warehouse",
+      "ចូលឃ្លាំងឥណ្ឌូនេស៊ី",
+      "Inbound Origin",
+    ],
+    [
+      "Departed Indonesia Warehouse",
+      "ចេញពីឃ្លាំងឥណ្ឌូនេស៊ី",
+      "Outbound Origin",
+    ],
+    ["Received at Cambodia Warehouse", "មកដល់ឃ្លាំងកម្ពុជា", "Delivery"],
+    ["Completed", "បានប្រគល់រួចរាល់", "Completed"],
+  ];
   const CUSTOMER_TRACKING_STEPS = [
     ["Inbound Origin", "ទទួលចូលនៅឃ្លាំងដើម"],
     ["Outbound Origin", "ចេញពីឃ្លាំងដើម"],
@@ -43317,6 +44310,20 @@ const CustomerApp = (() => {
       const shopOf = Object.fromEntries(
         (ords || []).map((o) => [o.order_no, o.platform]),
       );
+      // Shipment Indonesia TKs (sql/part36) → their own, shorter steps.
+      let indoSet = new Set();
+      try {
+        const { data: it, error: itErr } =
+          await supabase.rpc("customer_indo_tks");
+        if (!itErr)
+          indoSet = new Set(
+            (it || []).map((r) =>
+              typeof r === "string" ? r : r?.customer_indo_tks || r?.tk,
+            ),
+          );
+      } catch (_e) {
+        /* optional */
+      }
       // "Request Shipping Payment" flag (needs cn-ship-pay-request.sql;
       // ignored while the column does not exist yet).
       let reqOf = {};
@@ -43349,6 +44356,7 @@ const CustomerApp = (() => {
             shop: shopOf[p.order_no] || p.cargo_type || "—",
             desc: p.product_name || "—",
             step: stepOf(p.status),
+            indo: indoSet.has(p.tk),
             rawStatus: String(p.status || ""),
             createdAt: p.created_at,
             // The fee is SHOWN from Inbound on. It is only PAYABLE once staff
@@ -44361,7 +45369,15 @@ const CustomerApp = (() => {
       </span>
     );
   };
-  const Badge = ({ n }) => {
+  // Shipment Indonesia step names (customer step 0/1/3/4; 2 is never used).
+  const INDO_CUST_STEP = [
+    "Received at Indonesia Warehouse",
+    "Departed Indonesia Warehouse",
+    "Received at Cambodia Warehouse",
+    "Received at Cambodia Warehouse",
+    "Completed",
+  ];
+  const Badge = ({ n, indo = false }) => {
     // Always the physical stage (Inbound Origin … Delivery … Completed), the
     // same process labels as a Parse Link Order. Payment is never a status: the
     // customer pays from the Shipping Fee block in the detail page.
@@ -44371,7 +45387,9 @@ const CustomerApp = (() => {
       <span
         className={`text-[11px] font-semibold px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 ${c}`}
       >
-        {pickTx(lang, STATUS_TX[l] || [l, l])}
+        {indo && n >= 0
+          ? pickTx(lang, TAB_TX[INDO_CUST_STEP[Math.min(n, 4)]])
+          : pickTx(lang, STATUS_TX[l] || [l, l])}
       </span>
     );
   };
@@ -46375,7 +47393,7 @@ const CustomerApp = (() => {
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <b className="text-[15px] truncate">{s.tk}</b>
-            <Badge n={s.step} />
+            <Badge n={s.step} indo={s.indo} />
           </div>
           {s.orderNo && (
             <p className="text-xs font-semibold text-blue-600 truncate">
@@ -46860,10 +47878,36 @@ const CustomerApp = (() => {
     useQuietRefreshOnOpen(refreshMoney);
     const [shipRefreshing, setShipRefreshing] = useState(false);
     const [t, setT] = useState("All");
+    const hasIndo = ships.some((s) => s.indo);
+    // Default tab = where this customer ships from (newest shipment wins
+    // when they use both); a tap on the switch overrides it.
+    const defaultOrigin = (() => {
+      if (!hasIndo) return "china";
+      if (!ships.some((s) => !s.indo)) return "indonesia";
+      const newest = ships.reduce((a, s) =>
+        String(s.createdAt || "") > String(a.createdAt || "") ? s : a,
+      );
+      return newest.indo ? "indonesia" : "china";
+    })();
+    const [originRaw, setOrigin] = useState(null);
+    const origin = hasIndo ? originRaw || defaultOrigin : "china";
     const tabBusy = useTabFetch("ships", t, refreshMoney);
     // Customer shipment filters use the same customer-facing status names as
     // Parse Link Order Table / TK tracking. The underlying numeric TK step stays intact.
-    const tabs = {
+    const toPay = (n, s) =>
+      n < 4 &&
+      s.fee?.state === "due" &&
+      s.fee.total > 0 &&
+      (n === 3 || !!s.fee.payable);
+    const indoTabs = {
+      All: (n) => n < 4,
+      "Received at Indonesia Warehouse": (n) => n === 0,
+      "Departed Indonesia Warehouse": (n) => n === 1,
+      "Received at Cambodia Warehouse": (n) => n === 2 || n === 3,
+      "To Pay": toPay,
+      Completed: (n) => n === 4,
+    };
+    const chinaTabs = {
       All: (n) => n < 4, // finished shipments only show under "Completed"
       "Inbound Origin": (n) => n === 0,
       "Outbound Origin": (n) => n === 1,
@@ -46876,8 +47920,10 @@ const CustomerApp = (() => {
         (n === 3 || !!s.fee.payable),
       Completed: (n) => n === 4,
     };
-    const list = ships.filter((s) => tabs[t](s.step, s));
-    const toPayN = ships.filter((s) => tabs["To Pay"](s.step, s)).length;
+    const tabs = origin === "indonesia" ? indoTabs : chinaTabs;
+    const pool = ships.filter((s) => !!s.indo === (origin === "indonesia"));
+    const list = pool.filter((s) => (tabs[t] || tabs.All)(s.step, s));
+    const toPayN = pool.filter((s) => tabs["To Pay"](s.step, s)).length;
     const [covers, setCovers] = useState(() =>
       peekCustomerTkCovers(list.map((x) => x.tk)),
     );
@@ -46907,6 +47953,27 @@ const CustomerApp = (() => {
       <>
         <Top title={tr("My Shipments", "ការដឹកជញ្ជូនរបស់ខ្ញុំ")} />
         <div className="px-4 pt-4 space-y-3">
+          {hasIndo && (
+            <div className="brt-origin-seg grid grid-cols-2 gap-1 rounded-2xl p-1 bg-slate-100">
+              {[
+                ["china", tr("From China", "ពីចិន")],
+                ["indonesia", tr("From Indonesia", "ពីឥណ្ឌូនេស៊ី")],
+              ].map(([k, l]) => (
+                <button
+                  key={k}
+                  type="button"
+                  aria-pressed={origin === k}
+                  onClick={() => {
+                    setOrigin(k);
+                    setT("All");
+                  }}
+                  className={`h-10 rounded-xl text-[14px] font-bold ${origin === k ? "bg-[#111] text-[#FFD43B] shadow-sm" : "text-slate-500"}`}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
+          )}
           <div
             data-haptic-tabs
             className="jz-chip-row flex gap-2 overflow-x-auto pb-1"
@@ -46918,7 +47985,7 @@ const CustomerApp = (() => {
                 aria-pressed={t === k}
                 className={`shrink-0 px-4 h-9 rounded-full text-[13px] font-semibold whitespace-nowrap ${t === k ? "bg-blue-600 text-white" : "bg-white text-slate-600"}`}
               >
-                {tr(...TAB_TX[k])}
+                {tr(...(TAB_TX[k] || [k, k]))}
                 {k === "To Pay" && toPayN > 0 && (
                   <span className="ml-2 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[11px] font-bold leading-none align-middle">
                     {toPayN}
@@ -46943,7 +48010,7 @@ const CustomerApp = (() => {
                 {tr("No Data Available", "មិនមានទិន្នន័យទេ")}
               </p>
               <p className="text-sm text-slate-400 mt-1">
-                {!ships.length
+                {!pool.length
                   ? tr(
                       "Your shipments will appear here.",
                       "ការដឹកជញ្ជូនរបស់អ្នកនឹងបង្ហាញនៅទីនេះ",
@@ -48354,6 +49421,14 @@ const CustomerApp = (() => {
     // Same check as the Parse Link Order shipping-fee block.
     const canPayShip =
       Number(wallet?.balance || 0) + 0.005 >= Number(s.fee?.due || 0);
+    const trackSteps = s.indo ? INDO_TRACKING_STEPS : CUSTOMER_TRACKING_STEPS;
+    const trackStep = s.indo
+      ? s.step <= 1
+        ? s.step
+        : s.step >= 4
+          ? 3
+          : 2
+      : s.step;
     return (
       <>
         <div className="px-4 pt-5 space-y-4">
@@ -48370,7 +49445,9 @@ const CustomerApp = (() => {
                 {s.orderNo || s.tk}
               </h1>
               <p className="text-xs text-slate-500">
-                {tr("Shipment", "ការដឹកជញ្ជូន")}
+                {s.indo
+                  ? tr("Shipment Indonesia", "ដឹកជញ្ជូនពីឥណ្ឌូនេស៊ី")
+                  : tr("Shipment", "ការដឹកជញ្ជូន")}
                 {s.orderNo ? ` · TK ${s.tk}` : ""}
               </p>
             </div>
@@ -48394,7 +49471,7 @@ const CustomerApp = (() => {
               },
               {
                 label: tr("Status", "ស្ថានភាព"),
-                node: <Badge n={s.step} />,
+                node: <Badge n={s.step} indo={s.indo} />,
               },
               {
                 label: tr("Tracking Number", "លេខតាមដាន"),
@@ -48496,11 +49573,9 @@ const CustomerApp = (() => {
             <h2 className="font-bold mb-4">
               {tr("Tracking Status", "ស្ថានភាពតាមដាន")}
             </h2>
-            {CUSTOMER_TRACKING_STEPS.map(([en, km], i) => {
-              const done =
-                  i < s.step || s.step === CUSTOMER_TRACKING_STEPS.length - 1,
-                cur =
-                  i === s.step && s.step < CUSTOMER_TRACKING_STEPS.length - 1;
+            {trackSteps.map(([en, km, rk], i) => {
+              const done = i < trackStep || trackStep === trackSteps.length - 1,
+                cur = i === trackStep && trackStep < trackSteps.length - 1;
               return (
                 <div
                   key={en}
@@ -48520,7 +49595,7 @@ const CustomerApp = (() => {
                     >
                       {done && <Check size={16} strokeWidth={3} />}
                     </span>
-                    {i < CUSTOMER_TRACKING_STEPS.length - 1 && (
+                    {i < trackSteps.length - 1 && (
                       <span
                         className={`cb-anim w-0.5 flex-1 min-h-[28px] ${done ? "bg-green-400" : "bg-slate-200"}`}
                         style={{
@@ -48538,9 +49613,9 @@ const CustomerApp = (() => {
                     </p>
                     <p className="text-xs text-slate-500">
                       {reached
-                        ? fmtStamp(reached[en]) === "—"
+                        ? fmtStamp(reached[rk || en]) === "—"
                           ? tr("Pending", "កំពុងរង់ចាំ")
-                          : fmtStamp(reached[en])
+                          : fmtStamp(reached[rk || en])
                         : "..."}
                     </p>
                   </div>
@@ -59434,13 +60509,13 @@ function ScanCenterPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, initialTk]);
 
-  const stageIndex = (status) => PACKAGE_STAGES.indexOf(status);
   const nextStageFor = (pkg) => {
     if (!pkg) return null;
+    const stages = pkgStagesOf(pkg);
     const current = pkg.status || "Inbound Origin";
-    const idx = stageIndex(current);
-    if (idx < 0 || idx >= PACKAGE_STAGES.length - 1) return null;
-    return PACKAGE_STAGES[idx + 1];
+    const idx = stages.indexOf(current);
+    if (idx < 0 || idx >= stages.length - 1) return null;
+    return stages[idx + 1];
   };
 
   const actionMeta = (pkg) => {
@@ -59458,12 +60533,12 @@ function ScanCenterPage() {
         };
       }
     }
-    if (VERIFY_GATED_STAGES[pkg.status]) {
+    if (gatedStageOf(pkg, pkg.status)) {
       return {
         label: next,
         tone: "waiting",
         disabled: true,
-        note: VERIFY_GATED_STAGES[pkg.status].note,
+        note: gatedStageOf(pkg, pkg.status).note,
       };
     }
     return { label: next, tone: "ready", disabled: false };
@@ -61160,8 +62235,8 @@ function airExtraPackageRows(r, { onUpdate, onDelete, onPrint } = {}) {
           ? [
               {
                 key: "update",
-                label: "Update weight",
-                icon: Icons.Scale,
+                label: "Update",
+                icon: Icons.Pencil,
                 tone: "blue",
                 onClick: () => onUpdate(k),
               },
@@ -61171,7 +62246,7 @@ function airExtraPackageRows(r, { onUpdate, onDelete, onPrint } = {}) {
           ? [
               {
                 key: "delete",
-                label: "Delete parcel",
+                label: "Delete",
                 icon: Icons.Trash2,
                 tone: "red",
                 onClick: () => onDelete(k),
@@ -62188,6 +63263,191 @@ function AirImageViewerFull({ images, start = 0, onClose }) {
 // Edit AIR order — same form as "Edit Parse Link Order". Prices lock once the
 // order is paid or has moved past Order Processing (the payment total follows
 // unit_price in the database, so a paid order's money must not change).
+// AIR order → Actions → Edit Package: product name + package photos only
+// (same idea as Edit Package of an Air shipment).
+function AirEditPackageModal({ row, onClose, onSaved }) {
+  const { user } = useAuth();
+  const [name, setName] = useState(row.product_name || "");
+  const [reason, setReason] = useState("");
+  const [images, setImages] = useState([]);
+  const [imgBusy, setImgBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const fileRef = useRef(null);
+  const refresh = React.useCallback(async () => {
+    if (row?.id) setImages(await loadAirImages(row.id));
+  }, [row?.id]);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+  async function addFiles(list) {
+    const files = Array.from(list || []);
+    if (fileRef.current) fileRef.current.value = "";
+    if (!files.length) return;
+    if (images.length + files.length > AIR_IMG_MAX_COUNT)
+      return emitCBToast(
+        "err",
+        "Too many images",
+        `Maximum ${AIR_IMG_MAX_COUNT} images.`,
+      );
+    setImgBusy(true);
+    try {
+      const { ok, failed } = await uploadAirImages(row.id, files, user);
+      if (ok) emitCBToast("ok", "Image uploaded", `${ok} image(s) saved.`);
+      if (failed.length) emitCBToast("err", "Upload failed", failed[0]);
+      await refresh();
+    } catch (err) {
+      emitCBToast("err", "Upload failed", err.message || "Not allowed.");
+    } finally {
+      setImgBusy(false);
+    }
+  }
+  async function remove(img) {
+    const ok = await confirmDialog({
+      title: "Delete image?",
+      message: "This image will be removed from the package.",
+      confirmText: "Delete",
+    });
+    if (!ok) return;
+    setImgBusy(true);
+    try {
+      await deleteAirImage(img, user);
+      await refresh();
+    } catch (err) {
+      emitCBToast("err", "Delete failed", err.message || "Not allowed.");
+    } finally {
+      setImgBusy(false);
+    }
+  }
+  async function save(e) {
+    e?.preventDefault?.();
+    setError("");
+    const n = name.trim();
+    if (!n) return setError("Product name is required.");
+    if (!reason.trim()) return setError("Please enter the Reason.");
+    setBusy(true);
+    try {
+      requirePermission(user, "air_order.edit");
+      const by = user?.email || user?.name || "Admin";
+      const items = airItemsOf(row);
+      const patch = {
+        product_name: n,
+        ...(items.length === 1
+          ? { items: [{ ...items[0], product_name: n }] }
+          : {}),
+        updated_at: new Date().toISOString(),
+        updated_by: by,
+      };
+      const { data, error: err } = await supabase
+        .from("air_orders")
+        .update(patch)
+        .eq("id", row.id)
+        .select("*")
+        .single();
+      if (err) throw err;
+      await supabase.from("air_order_history").insert({
+        air_order_id: row.id,
+        status: "Package Edited",
+        tk: row.tk || null,
+        created_by: by,
+        note: `Package edited · Reason: ${reason.trim()}`,
+      });
+      emitCBToast("ok", "Package updated", row.order_id);
+      onSaved(normalizeAirRow(data));
+      onClose();
+    } catch (err) {
+      setError(err.message || "Unable to update the package.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <CnModalShell
+      title="Edit Package"
+      subtitle={`${row.order_id}${row.tk ? ` · ${row.tk}` : ""}`}
+      maxW="max-w-2xl"
+      onClose={onClose}
+      onSubmit={save}
+      error={error}
+      busy={busy}
+      submitLabel="Save"
+      busyLabel="Saving…"
+    >
+      <div>
+        <label className={WIDE_LABEL_CLS}>
+          Product Name<span className="text-red-500">*</span>
+        </label>
+        <input
+          className={WIDE_FIELD_CLS}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </div>
+      <div>
+        <label className={WIDE_LABEL_CLS}>Package Photos</label>
+        <div className="flex flex-wrap gap-2">
+          {images.map((im) => (
+            <div key={im.id} className="relative w-20 h-20">
+              <AirImg
+                src={im.url}
+                className="w-20 h-20 rounded-xl border border-slate-200"
+                fallbackSize={18}
+              />
+              <button
+                type="button"
+                aria-label="Delete image"
+                disabled={imgBusy}
+                onClick={() => remove(im)}
+                className="absolute -right-1.5 -top-1.5 w-5 h-5 rounded-full bg-red-600 text-white grid place-items-center"
+              >
+                <Icons.Trash2 size={11} />
+              </button>
+            </div>
+          ))}
+          {images.length < AIR_IMG_MAX_COUNT && (
+            <button
+              type="button"
+              disabled={imgBusy}
+              onClick={() => fileRef.current?.click()}
+              className="w-20 h-20 rounded-xl border-2 border-dashed border-slate-300 text-slate-400 grid place-items-center hover:border-blue-400 hover:text-blue-500 disabled:opacity-50"
+            >
+              {imgBusy ? (
+                <Icons.Loader2 size={18} className="animate-spin" />
+              ) : (
+                <span className="text-center text-[11px] font-semibold">
+                  <Icons.Plus size={18} className="mx-auto" />
+                  Upload
+                </span>
+              )}
+            </button>
+          )}
+        </div>
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          accept="image/jpeg,image/png,image/webp"
+          className="hidden"
+          onChange={(e) => addFiles(e.target.files)}
+        />
+        <p className="text-[11px] text-slate-400 mt-1.5">
+          Photo changes are saved immediately.
+        </p>
+      </div>
+      <div>
+        <label className={WIDE_LABEL_CLS}>
+          Reason<span className="text-red-500">*</span>
+        </label>
+        <input
+          className={WIDE_FIELD_CLS}
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </div>
+    </CnModalShell>
+  );
+}
+
 function AirProductEditModal({ open, row, onClose, onSaved }) {
   const { user } = useAuth();
   const [items, setItems] = useState(() => [airEmptyItem()]);
@@ -63131,6 +64391,24 @@ function AirWeighFields({ kg, setKg, autoFocus, optional }) {
   );
 }
 
+// Warehouse steps of an AIR order are done by scanning its Tracking Number
+// on the shared scan pages (like a Shipment), not with the Update button.
+// The AIR detail has no button for these steps (like Parse Link China).
+const AIR_SCAN_STEP_PAGE = {
+  "Received at Indonesia Warehouse": {
+    path: "/inbound-origin",
+    label: "Inbound Origin",
+  },
+  "Departed Indonesia Warehouse": {
+    path: "/outbound-origin",
+    label: "Outbound Origin",
+  },
+  "Received at Cambodia Warehouse": {
+    path: "/wh-received",
+    label: "W.H Received",
+  },
+};
+
 function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
   const { user } = useAuth();
   const [tk, setTk] = useState("");
@@ -63953,6 +65231,279 @@ function AirParcelModal({ row, idx, onClose, onSaved }) {
         </div>
       )}
     </CnModalShell>
+  );
+}
+
+// "Update Package" drawer for AIR orders: same form as the Shipment
+// Update Package drawer (Parcel #1 = mode main, #2+ = extra, new = add).
+function AirUpdatePackageDrawer({
+  row,
+  mode = "main",
+  idx = null,
+  onClose,
+  onSaved,
+}) {
+  const extras = airExtraParcels(row);
+  const cur = mode === "extra" ? extras[idx] : null;
+  const startKg =
+    mode === "main"
+      ? row.weight_kg != null
+        ? String(Number(row.weight_kg))
+        : ""
+      : cur
+        ? String(Number(cur.weight_kg))
+        : "";
+  const [kg, setKg] = useState(startKg);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const closeRef = useRef(null);
+  const n =
+    mode === "main" ? 1 : mode === "extra" ? idx + 2 : extras.length + 2;
+  const changing =
+    mode === "extra" || (mode === "main" && row.weight_kg != null);
+  const cfg = airShipSettings();
+  const rate = row.ship_rate_usd != null ? Number(row.ship_rate_usd) : cfg.rate;
+  const k = Number(kg);
+  const charged = k > 0 ? Math.max(k, cfg.minKg) : null;
+  const fee =
+    charged != null && rate > 0 ? Math.round(charged * rate * 100) / 100 : null;
+  const total = row.ship_fee_usd != null ? Number(row.ship_fee_usd) : null;
+  const paid = Number(row.ship_paid_usd) > 0;
+
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    closeRef.current?.focus();
+    const onKey = (e) => e.key === "Escape" && !busy && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [busy]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function save(e) {
+    e?.preventDefault?.();
+    if (busy) return;
+    if (!(k > 0)) return setError("Weight must be a positive number");
+    if (changing && !reason.trim())
+      return setError("Please enter the Reason for adjustment");
+    setBusy(true);
+    setError("");
+    try {
+      const { data, error: err } =
+        mode === "main"
+          ? await supabase.rpc("set_air_shipping_weight", {
+              p_air_id: row.id,
+              p_weight_kg: k,
+              p_reason: reason.trim() || null,
+            })
+          : await supabase.rpc("set_air_extra_parcel", {
+              p_air_id: row.id,
+              p_idx: mode === "extra" ? idx : null,
+              p_weight_kg: k,
+              p_reason: reason.trim() || null,
+            });
+      if (err) throw err;
+      emitCBToast(
+        "ok",
+        mode === "add" ? "Parcel added" : "Package updated",
+        `Parcel #${n} · ${k} KG · Shipping fee ${data?.ship_fee_usd != null ? money(data.ship_fee_usd) : "Need check"}`,
+      );
+      onSaved(normalizeAirRow(data));
+      onClose();
+    } catch (err2) {
+      setError(err2.message || "Could not save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const DLABEL = "mb-1.5 block text-sm font-semibold text-slate-800";
+  const DINPUT =
+    "h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-[15px] font-medium text-slate-900 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50 disabled:text-slate-700";
+  return createPortal(
+    <div className="fixed inset-0 z-[100]" role="presentation">
+      <style>{`.cb-drawer-panel{font-family:Inter,"Noto Sans Khmer","Kantumruy Pro",system-ui,sans-serif;-webkit-font-smoothing:antialiased}.cb-drawer-panel :is(input,button){font-family:inherit}@media (prefers-reduced-motion:no-preference){.cb-drawer-panel{animation:cb-drawer-in .22s ease-out}}@keyframes cb-drawer-in{from{transform:translateX(28px);opacity:0}to{transform:none;opacity:1}}`}</style>
+      <div
+        className="absolute inset-0 bg-slate-900/40"
+        onClick={() => !busy && onClose()}
+      />
+      <form
+        onSubmit={save}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="air-update-pkg-title"
+        className="cb-drawer-panel absolute right-0 top-0 flex h-full w-full max-w-[560px] flex-col bg-white shadow-2xl"
+      >
+        <header className="flex items-start gap-3 border-b border-slate-100 bg-slate-50/60 px-6 py-4">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-blue-100 text-blue-600">
+            <Icons.Package size={20} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2
+              id="air-update-pkg-title"
+              className="text-lg font-bold text-slate-900"
+            >
+              {mode === "add" ? "Add Parcel" : `Update Package ${n}`}
+            </h2>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+              <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-slate-700">
+                Parcel Number {n}
+              </span>
+              <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-slate-700">
+                Air
+              </span>
+              <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-emerald-700">
+                {mode === "add" ? "Add" : "Update"}
+              </span>
+            </div>
+          </div>
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            aria-label="Close"
+            className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+          >
+            <Icons.X size={14} />
+          </button>
+        </header>
+
+        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+          {total != null && total > 0 && (
+            <section className="overflow-hidden rounded-xl border border-slate-200">
+              <div className="flex items-center gap-3 bg-slate-50/70 px-4 py-3">
+                <span className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500">
+                  <Icons.CreditCard size={16} />
+                </span>
+                <div>
+                  <div className="text-base font-bold text-slate-900">
+                    Payments
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    Shipping payment detail for this order
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-blue-100 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                    <Icons.Plane size={12} /> Shipping Fee
+                  </span>
+                  <DetailFeeBadge state={paid ? "paid" : "requested"} />
+                </div>
+                <b className="text-lg tabular-nums text-slate-900">
+                  {money(total)}
+                </b>
+              </div>
+            </section>
+          )}
+
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className={DLABEL}>
+                Weight (KG)<span className="text-red-500"> *</span>
+              </label>
+              <input
+                className={DINPUT}
+                type="number"
+                step="any"
+                min="0"
+                inputMode="decimal"
+                autoFocus
+                value={kg}
+                onChange={(e) => setKg(e.target.value)}
+                placeholder="0.00"
+              />
+            </div>
+            <div>
+              <label className={DLABEL}>Rate</label>
+              <input
+                className={DINPUT}
+                value={rate > 0 ? `${money(rate)} / KG` : "Not set"}
+                disabled
+                readOnly
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-blue-100 bg-blue-50/50 px-4 py-3 text-sm text-slate-700">
+            <div className="text-[11px] font-bold uppercase tracking-wide text-blue-700">
+              Estimated shipping fee
+            </div>
+            {fee != null ? (
+              <div className="mt-0.5 flex items-center justify-between">
+                <span className="text-sm text-slate-600">
+                  {`${+charged.toFixed(3)} KG × ${money(rate)}`}
+                  {mode === "main"
+                    ? " · this parcel, recalculated on save"
+                    : " · this parcel, added to the total on save"}
+                </span>
+                <b className="text-lg tabular-nums text-blue-700">
+                  {money(fee)}
+                </b>
+              </div>
+            ) : (
+              <div className="mt-0.5 text-xs text-slate-500">
+                {!(rate > 0)
+                  ? "Rate per KG is not set yet (Settings → Shipping & Pricing)."
+                  : "Enter the weight to calculate the fee."}
+              </div>
+            )}
+            {cfg.minKg > 0 && (
+              <div className="mt-1 text-xs text-slate-500">
+                Minimum {cfg.minKg} KG.
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className={DLABEL}>
+              Reason{changing && <span className="text-red-500"> *</span>}
+            </label>
+            <input
+              className={DINPUT}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Why is this package being updated?"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Saved to the order history.
+            </p>
+          </div>
+          {error && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+            >
+              {error}
+            </div>
+          )}
+        </div>
+
+        <footer className="flex items-center justify-end gap-3 border-t border-slate-100 bg-white px-6 py-3">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            className="h-11 rounded-xl border border-slate-200 bg-white px-5 text-[15px] font-bold text-slate-700 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={busy}
+            className="h-11 rounded-xl bg-blue-600 px-6 text-[15px] font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+          >
+            {busy ? "Saving..." : "Save"}
+          </button>
+        </footer>
+      </form>
+    </div>,
+    document.body,
   );
 }
 
@@ -64963,6 +66514,7 @@ function AirShipmentDetailPage() {
     hasPermission(user, "shipping_fee.rollback") ||
     hasPermission(user, "air_order.refund");
   const [weightOpen, setWeightOpen] = useState(false);
+  const [pkgEditOpen, setPkgEditOpen] = useState(false);
   const [shipPayOpen, setShipPayOpen] = useState(false);
   const [labelOpen, setLabelOpen] = useState(false);
   const [labelStart, setLabelStart] = useState(0);
@@ -65382,7 +66934,8 @@ function AirShipmentDetailPage() {
             {canProcess &&
               next &&
               airStatusCanAdvance(status) &&
-              !shipBlocked && (
+              !shipBlocked &&
+              !AIR_SCAN_STEP_PAGE[next] && (
                 <button
                   type="button"
                   onClick={() => setUpdateOpen(true)}
@@ -65446,6 +66999,16 @@ function AirShipmentDetailPage() {
                         <Icons.Pencil size={18} /> Edit Order
                       </button>
                     )}
+                    {canEdit && !terminal && row.tk && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={pick(() => setPkgEditOpen(true))}
+                        className={menuItemCls}
+                      >
+                        <Icons.Package size={18} /> Edit Package
+                      </button>
+                    )}
                     {airLabelReady(row) && (
                       <button
                         type="button"
@@ -65479,22 +67042,6 @@ function AirShipmentDetailPage() {
                         <Icons.ScanLine size={18} /> Change Tracking Number
                       </button>
                     )}
-                    {(canProcess || canEdit) &&
-                      !terminal &&
-                      airShipStepReached(row) &&
-                      !(Number(row.ship_paid_usd) > 0) && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={pick(() => setWeightOpen(true))}
-                          className={menuItemCls}
-                        >
-                          <Icons.Scale size={18} />{" "}
-                          {row.weight_kg != null
-                            ? "Change Weight"
-                            : "Set Weight"}
-                        </button>
-                      )}
                     {canShipRollback &&
                       Number(row.ship_paid_usd) > 0 &&
                       status !== "Complete Order" && (
@@ -66016,11 +67563,8 @@ function AirShipmentDetailPage() {
                             ? [
                                 {
                                   key: "weight",
-                                  label:
-                                    row.weight_kg != null
-                                      ? "Update weight"
-                                      : "Set weight",
-                                  icon: Icons.Scale,
+                                  label: "Update",
+                                  icon: Icons.Pencil,
                                   tone: "blue",
                                   onClick: () => setWeightOpen(true),
                                 },
@@ -66059,28 +67603,10 @@ function AirShipmentDetailPage() {
               emptyText="No package yet. It appears here once the tracking number is entered at In Transit."
               shippingMethod="Air"
               onCopy={(v) => copyDetailText(v, "Tracking number")}
+              photoOf={async () => images}
             />
           )}
           {detailTab === "package" && airFinancePanel}
-          {detailTab === "package" && images.length > 0 && (
-            <section className="cb-surface overflow-hidden">
-              <div className="px-5 py-4">
-                <div className="mb-3 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  Product / Package images ({images.length})
-                </div>
-                <div className="flex flex-wrap gap-3">
-                  {images.map((im, k) => (
-                    <AirImg
-                      key={im.id}
-                      src={im.url}
-                      onClick={() => setViewer(k)}
-                      className="w-24 h-24 rounded-xl border border-slate-200"
-                    />
-                  ))}
-                </div>
-              </div>
-            </section>
-          )}
         </div>
       </div>
       {viewer >= 0 && (
@@ -66177,8 +67703,9 @@ function AirShipmentDetailPage() {
         />
       )}
       {parcelEdit && (
-        <AirParcelModal
+        <AirUpdatePackageDrawer
           row={row}
+          mode={parcelEdit.idx != null ? "extra" : "add"}
           idx={parcelEdit.idx}
           onClose={() => setParcelEdit(null)}
           onSaved={(r) => {
@@ -66214,9 +67741,20 @@ function AirShipmentDetailPage() {
           loadHistory(row.id);
         }}
       />
-      {weightOpen && (
-        <AirWeightModal
+      {pkgEditOpen && (
+        <AirEditPackageModal
           row={row}
+          onClose={() => setPkgEditOpen(false)}
+          onSaved={async (r) => {
+            afterChange(r);
+            setImages(await loadAirImages(r.id));
+          }}
+        />
+      )}
+      {weightOpen && (
+        <AirUpdatePackageDrawer
+          row={row}
+          mode="main"
           onClose={() => setWeightOpen(false)}
           onSaved={(r) => afterChange(r)}
         />
@@ -90562,7 +92100,9 @@ function CustomerDetailPage() {
       key: "status",
       label: "Status",
       search: (r) => pkgDisplayStatus(r),
-      render: (r) => <StatusBadge label={pkgDisplayStatus(r) || "—"} />,
+      render: (r) => (
+        <StatusBadge label={pkgDisplayStatus(r) || "—"} indo={isIndoPkg(r)} />
+      ),
     },
   ];
   const cnOrderCols = [
@@ -101735,6 +103275,78 @@ async function fetchAirReadyForDelivery(customerUuid, customerCode) {
   }
 }
 
+// AIR Indonesia order scanned on the shared scan pages (Outbound Origin,
+// W.H Received). Returns null when the TK is not an AIR order; throws a
+// readable error when this step is not allowed from its current status.
+async function scanAirOrderStep(
+  tk,
+  fromStatus,
+  toStatus,
+  user,
+  note,
+  extra = {},
+) {
+  if (!AIR_ENABLED || !supabase) return null;
+  const key = String(tk || "").trim();
+  if (key.length < 3) return null;
+  const safe = key.replace(/[%_\\,()]/g, "");
+  const { data, error } = await supabase
+    .from("air_orders")
+    .select("id,order_id,status,tk,customer")
+    .ilike("tk", `%${safe}%`)
+    .limit(10);
+  if (error) throw error;
+  const k = key.toUpperCase();
+  const row = (data || []).find((r) =>
+    String(r.tk || "")
+      .toUpperCase()
+      .split(/[\s,;/]+/)
+      .includes(k),
+  );
+  if (!row) return null;
+  const st = canonicalAirStatus(row.status);
+  const by0 = user?.email || user?.name || "Admin";
+  // Already there + a shelf given → only move it to that shelf.
+  if (st === toStatus && extra.shelf_number) {
+    const { error: sErr } = await supabase
+      .from("air_orders")
+      .update({ shelf_number: extra.shelf_number, updated_by: by0 })
+      .eq("id", row.id);
+    if (sErr) throw sErr;
+    return { ...row, shelfOnly: true };
+  }
+  if (st === toStatus)
+    throw new Error(`AIR Order ${row.order_id} is already "${toStatus}".`);
+  if (st !== fromStatus)
+    throw new Error(
+      `AIR Order ${row.order_id} cannot move to "${toStatus}" (current status: ${st}).`,
+    );
+  const by = user?.email || user?.name || "Admin";
+  const { error: uErr } = await supabase
+    .from("air_orders")
+    .update({
+      status: toStatus,
+      updated_by: by,
+      updated_at: new Date().toISOString(),
+      ...extra,
+    })
+    .eq("id", row.id);
+  if (uErr) throw uErr;
+  await supabase.from("air_order_history").insert({
+    air_order_id: row.id,
+    status: toStatus,
+    tk: row.tk,
+    created_by: by,
+    note: note || null,
+  });
+  try {
+    window.dispatchEvent(new Event("cb-air-scanned"));
+  } catch (_e) {
+    /* no window */
+  }
+  return row;
+}
+
 async function completeAirOrderByDelivery(orderId, by, note) {
   if (!AIR_ENABLED) return;
   const now = new Date().toISOString();
@@ -108020,7 +109632,9 @@ function DeletedAccountsPage() {
       key: "status",
       label: "Status",
       search: (r) => pkgDisplayStatus(r),
-      render: (r) => <StatusBadge label={pkgDisplayStatus(r) || "—"} />,
+      render: (r) => (
+        <StatusBadge label={pkgDisplayStatus(r) || "—"} indo={isIndoPkg(r)} />
+      ),
     },
   ];
   const airCols = [
