@@ -5589,7 +5589,7 @@ function normalizeLegacyStamp(v, refIso) {
 }
 
 // ------------------------------------------------------------
-// lib/cargo.js — freight pricing, CBM, Order ID (BRTKHYYMMDD###), photos
+// lib/cargo.js — freight pricing, CBM, Order ID (BTKHYYMMDD###), photos
 // ------------------------------------------------------------
 // Shared by the New TK / Inbound Origin form, TK Detail, the list filters
 // and Outbound Origin so every module reads the same rules.
@@ -7379,7 +7379,7 @@ function decoratePackageRow(p) {
   };
 }
 
-// ---- Order ID (BRTKH261031001, BRTKH261031002, ...) -------------------
+// ---- Order ID (BTKH261031001, BTKH261031002, ...) -------------------
 // Live database: orders.order_no gets its value from a sequence default
 // (see migration above), so two staff creating orders at the same moment
 // can never receive the same number. UI-only mode keeps a local registry.
@@ -7401,10 +7401,10 @@ function writeLocalOrders(rows) {
   }
 }
 
-// Shipment Order ID = BRTKH + YYMMDD + 3-digit daily sequence (BRTKH261031001).
+// Shipment Order ID = BTKH + YYMMDD + 3-digit daily sequence (BTKH261031001).
 // The live number is assigned by the database trigger (orders_order_no_brtkh.sql).
 // Old THN###### orders stay as they are.
-const ORDER_ID_PREFIX = "BRTKH";
+const ORDER_ID_PREFIX = "BTKH";
 function orderDayPrefix(d = new Date()) {
   const z = (n) => String(n).padStart(2, "0");
   return `${ORDER_ID_PREFIX}${z(d.getFullYear() % 100)}${z(d.getMonth() + 1)}${z(d.getDate())}`;
@@ -9839,7 +9839,7 @@ function orderLabel(o) {
 }
 
 // Lets the Package creation form pick an existing Order for the selected
-// Customer, or create a new one inline. The Order ID (BRTKHYYMMDD###) is
+// Customer, or create a new one inline. The Order ID (BTKHYYMMDD###) is
 // generated automatically and can't be typed or edited — an Order always
 // belongs to exactly one Customer and one Customer can have many Orders.
 function OrderPicker({ customer, value, onChange }) {
@@ -9950,7 +9950,7 @@ function OrderPicker({ customer, value, onChange }) {
         <div className="border border-mist-200 rounded-md p-3 space-y-2">
           {error && <p className="text-xs text-signal-red">{error}</p>}
           <p className="text-xs text-ink-600/50">
-            Order ID (BRTKHYYMMDD###) will be generated automatically
+            Order ID (BTKHYYMMDD###) will be generated automatically
           </p>
           <input
             value={platform}
@@ -10790,7 +10790,7 @@ function cargoPolicyFor(type, shipping) {
 // ------------------------------------------------------------
 // New TK / Inbound Origin — used by both "Packages / TK" (New TK) and
 // "Inbound Origin" (Scan TK). Flow: scan/enter TK → verify Customer ID
-// (must already exist) → pick/create Order (BRTKHYYMMDD###) → product +
+// (must already exist) → pick/create Order (BTKHYYMMDD###) → product +
 // photos → cargo type & size or CBM → automatic freight → Save Inbound.
 // Saves through the same upsertPackage used everywhere else, so the TK
 // shows up in Packages / TK, Inbound Origin, TK Detail and (once "Ready
@@ -11146,7 +11146,7 @@ function CreatePackageModal({
   // (customer buys directly) is unchanged.
   const cnMode = !!cnCustomer && !duplicateTk;
   // The scanned TK belongs to a Parse Link Order → ALWAYS reuse that order's ID
-  // (BRTKH…), never create a new Order — even if the customer lookup failed.
+  // (BTKH…), never create a new Order — even if the customer lookup failed.
   const cnOrderNo = !duplicateTk ? cnMatch?.order_id || "" : "";
   const airMode = !!airMatch && !duplicateTk && !cnMatch;
 
@@ -11395,7 +11395,7 @@ function CreatePackageModal({
     let newOrder = null;
     let saved = null;
     try {
-      // EVERY new inbound creates its own brand-new Order (BRTKHYYMMDD###) here,
+      // EVERY new inbound creates its own brand-new Order (BTKHYYMMDD###) here,
       // through the existing sequence / local registry — never reused.
       const route = {
         china: f.warehouse,
@@ -32983,7 +32983,7 @@ const LOOKUP_FIELDS = [
 function inferLookupField(q) {
   const v = String(q || "").trim();
   if (/^KH-/i.test(v) || /^\d{1,6}$/.test(v)) return "customer_id";
-  if (/^(BRTKH|THN|CN|JZE|AIR)/i.test(v)) return "order_id";
+  if (/^(BRTKH|BTKH|THN|CN|JZE|AIR)/i.test(v)) return "order_id";
   return "tk";
 }
 
@@ -58500,7 +58500,7 @@ function AnnouncePhonePreview({ os, title, body, thumb }) {
     >
       <div className="flex items-start gap-2.5 p-3">
         <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white text-[9px] font-black tracking-tight text-indigo-700 shadow-sm ring-1 ring-slate-200">
-          BRTKH
+          BTKH
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
@@ -64092,7 +64092,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
       const now = new Date().toISOString(),
         by = user?.email || user?.name || "Admin";
       // order_id is left out on purpose: the database gives every new
-      // order the shared BRTKHYYMMDD### number (same counter as Shipment
+      // order the shared BTKHYYMMDD### number (same counter as Shipment
       // and Parse Link orders).
       const row = {
         customer_id: customer.id,
@@ -78455,7 +78455,7 @@ function FixDuplicateOrderIdPage() {
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="e.g. BRTKH261122001"
+                    placeholder="e.g. BTKH261122001"
                     autoFocus
                     className="h-10 w-full rounded-xl border border-slate-200 pl-9 pr-3 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
                   />
@@ -95581,7 +95581,8 @@ async function payLoadOrphans() {
     const ref = String(r.reference || "").trim();
     if (!ref) continue;
     if (/^cn_order/.test(r.type)) {
-      if (PAY_UUID.test(ref) || /^(JZE|BRTKH)\d+$/i.test(ref)) cnRefs.add(ref);
+      if (PAY_UUID.test(ref) || /^(JZE|BRTKH|BTKH)\d+$/i.test(ref))
+        cnRefs.add(ref);
     } else if (/^shop_order/.test(r.type)) {
       if (PAY_UUID.test(ref)) shopRefs.add(ref);
     }
@@ -95749,7 +95750,7 @@ async function enrichPaymentRows(list) {
   // Related records are optional lookups: a failure only means a plainer row.
   const refOf = (r) =>
     String(r.reference || "").trim() ||
-    (String(r.note || "").match(/(?:JZE|BRTKH)\d{9}/) || [""])[0];
+    (String(r.note || "").match(/(?:JZE|BRTKH|BTKH)\d{9}/) || [""])[0];
   const isShip = (r) => /^shipping_payment/.test(r.type);
   const isCn = (r) => /^cn_order/.test(r.type);
   const isShop = (r) => /^shop_order/.test(r.type);
@@ -95853,7 +95854,7 @@ async function enrichPaymentRows(list) {
       const no = c?.order_id || ref;
       order = {
         main: no || "—",
-        to: /^(JZE|BRTKH)/i.test(no || "") ? cnTo(no) : null,
+        to: /^(JZE|BRTKH|BTKH)/i.test(no || "") ? cnTo(no) : null,
         tks: c ? tksOfCn[String(c.id)] || [] : [],
       };
     } else if (isShop(r)) {
