@@ -36021,6 +36021,19 @@ const LABEL_CSS = `
   .ft{display:flex;justify-content:space-between;font-size:1.9mm;letter-spacing:.4mm;color:#444;font-weight:700;text-transform:uppercase}
 `;
 
+function indoLabelMeasure(weight, pkg) {
+  const kg = Number(String(weight ?? "").replace(/[^\d.]/g, ""));
+  const q = indoShipQuote(kg);
+  const rate =
+    pkg?.pricing_method === "Air Weight" && Number(pkg?.rate) > 0
+      ? Number(pkg.rate)
+      : q.rate;
+  return {
+    measureCap: "Chargeable",
+    measureVal: kg > 0 ? `${+Math.max(kg, q.minKg || 0).toFixed(3)} KG` : "—",
+    measureSub: rate > 0 ? `× ${money(rate)} / KG` : "By Weight",
+  };
+}
 function labelPageHtml(d, codes, brand = {}) {
   const e = htmlEsc;
   const cell = (cap, val, sub, cls = "", vcls = "") =>
@@ -36234,9 +36247,18 @@ function PrintLabelModal({
           }
         : labelMeasure(x)),
       ...(x.label_measure && !part ? x.label_measure : {}),
+      // Shipment Indonesia is always Air: show the chargeable KG instead of a
+      // second "AIR" cell (the Shipping cell already says AIR).
+      ...(!x.label_measure && isIndoPkg(x)
+        ? indoLabelMeasure(part ? part.weight : (x.weight_kg ?? x.weight), x)
+        : {}),
       routeSub:
         x.label_route_sub || (isIndoPkg(x) ? "Indonesia → Cambodia" : ""),
-      extraCell: x.label_extra || null,
+      extraCell:
+        x.label_extra ||
+        (isIndoPkg(x)
+          ? { cap: "Order Type", val: "SHIPMENT", sub: "Shipment Indonesia" }
+          : null),
       // Only when the method is really known (Parse Link order / TK); never guessed.
       shipMethod:
         normShipMethod(x.cn_order_id && CN_SHIP_METHOD_BY_ID[x.cn_order_id]) ||
@@ -40042,7 +40064,7 @@ function PackageDetail() {
                           <span className="text-[11px] text-ink-600/50">
                             from Parse Link Order
                           </span>
-                        ) : canChangeShipMethodBase ? (
+                        ) : isIndoPkg(data) ? null : canChangeShipMethodBase ? (
                           <EditIconButton
                             onClick={() => setShowShipMethod(true)}
                             title="Update Shipping method"
@@ -43359,6 +43381,9 @@ const CustomerApp = (() => {
     "My Shipments": "我的货件",
     "No shipments in this status.": "此状态下暂无货件。",
     "AIR Shipments": "空运货件",
+    "AIR Orders": "空运订单",
+    "AIR Order": "空运订单",
+    "AIR order not found": "未找到空运订单",
     "Independent AIR tracking with a dedicated Indonesia → Cambodia workflow.":
       "独立的空运跟踪，专属印度尼西亚 → 柬埔寨流程。",
     "No AIR shipments in this status.": "此状态下暂无空运货件。",
@@ -48130,11 +48155,24 @@ const CustomerApp = (() => {
       ["Received at Indonesia Warehouse", "Received at Indonesia Warehouse"],
       ["Departed Indonesia Warehouse", "Departed Indonesia Warehouse"],
       ["Received at Cambodia Warehouse", "Received at Cambodia Warehouse"],
+      ["To Pay", "__to_pay"],
       ["Complete Order", "Complete Order"],
       ["Refund", AIR_ORDER_TERMINAL],
     ];
     const inTab = (r, st) => {
       const shown = airDisplayStatus(r);
+      // To Pay = shipping fee the customer can pay now (goods arrived in
+      // Cambodia, or staff requested it), same idea as Shipments → To Pay.
+      if (st === "__to_pay")
+        return (
+          airShipDue(r) > 0.005 &&
+          shown !== AIR_ORDER_TERMINAL &&
+          shown !== AIR_CANCELLED &&
+          (!!r.ship_pay_requested_at ||
+            ["Received at Cambodia Warehouse", "Complete Order"].includes(
+              canonicalAirStatus(r.status),
+            ))
+        );
       if (!st)
         return (
           shown !== "Complete Order" &&
@@ -48159,7 +48197,7 @@ const CustomerApp = (() => {
     const tabLabel = (k) => (TAB_TX[k] ? tr(...TAB_TX[k]) : airTx(lang, k));
     return (
       <>
-        <Top title={tr("AIR Shipments", "ដឹកជញ្ជូនផ្លូវអាកាស")} />
+        <Top title={tr("AIR Orders", "AIR Order")} />
         <div className="px-4 pt-4 space-y-3">
           <div
             data-haptic-tabs
@@ -48176,7 +48214,7 @@ const CustomerApp = (() => {
                   className={`shrink-0 px-4 h-9 rounded-full text-[13px] font-semibold whitespace-nowrap ${t === k ? "bg-blue-600 text-white" : "bg-white text-slate-600"}`}
                 >
                   {tabLabel(k)}
-                  {k === "Waiting Payment"
+                  {k === "Waiting Payment" || k === "To Pay"
                     ? n > 0 && (
                         <span className="ml-2 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[11px] font-bold leading-none align-middle">
                           {n}
@@ -49788,16 +49826,16 @@ const CustomerApp = (() => {
     if (loadingAir)
       return (
         <>
-          <Top title={tr("AIR Shipment", "ការដឹកជញ្ជូនផ្លូវអាកាស")} back />
+          <Top title={tr("AIR Order", "AIR Order")} back />
           <CustomerAirSkeleton detail />
         </>
       );
     if (!row)
       return (
         <>
-          <Top title={tr("AIR Shipment", "ការដឹកជញ្ជូនផ្លូវអាកាស")} back />
+          <Top title={tr("AIR Order", "AIR Order")} back />
           <p className="text-center text-slate-400 py-16">
-            {tr("AIR shipment not found", "រកមិនឃើញការដឹកជញ្ជូនផ្លូវអាកាសទេ")}
+            {tr("AIR order not found", "រកមិនឃើញ AIR Order ទេ")}
           </p>
         </>
       );
@@ -66494,6 +66532,7 @@ function AirPrintLabelModal({
   custName,
   onClose,
   start = 0,
+  branchCode = "",
 }) {
   const arrived = (history || []).find(
     (h) => canonicalAirStatus(h.status) === "Received at Cambodia Warehouse",
@@ -66530,8 +66569,8 @@ function AirPrintLabelModal({
       ? [part(kg, mainFee), ...extras.map((x) => part(x.weight_kg, x.fee))]
       : null,
     customer_id: row.customer_id,
-    dest_branch_code: row.kh_branch_code || "",
-    origin_wh_code: "ID",
+    dest_branch_code: row.kh_branch_code || branchCode || "",
+    origin_wh_code: [...INDO_WH_CODES][0] || "ID-WH-01",
     weight_kg: kg,
     freight_fee: row.ship_fee_usd,
     shipping_method: "Air",
@@ -67361,32 +67400,26 @@ function AirShipmentDetailPage() {
                     </dd>
                   </div>
                   <div>
-                    <dt>Shelf number</dt>
-                    <dd>
-                      <span className="inline-flex items-center gap-2">
-                        {row.shelf_number ? (
-                          <span className="rounded-lg border-2 border-blue-600 px-2.5 py-0.5 text-sm font-bold text-blue-700">
-                            {row.shelf_number}
-                          </span>
-                        ) : (
-                          "—"
-                        )}
-                        {(canProcess || canEdit) && !terminal && row.tk && (
-                          <button
-                            type="button"
-                            className="cn-detail-copy"
-                            aria-label="Edit shelf number"
-                            title="Edit shelf number"
-                            onClick={() => {
-                              setShelfVal(row.shelf_number || "");
-                              setShelfErr("");
-                              setShelfOpen(true);
-                            }}
-                          >
-                            <Icons.Pencil size={14} />
-                          </button>
-                        )}
-                      </span>
+                    <dt>Shelf Number</dt>
+                    <dd className="flex flex-wrap items-center gap-3">
+                      {row.shelf_number ? (
+                        <ShelfList shelves={[row.shelf_number]} />
+                      ) : (
+                        "—"
+                      )}
+                      {(canProcess || canEdit) && !terminal && row.tk && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShelfVal(row.shelf_number || "");
+                            setShelfErr("");
+                            setShelfOpen(true);
+                          }}
+                          className="text-sm font-semibold text-blue-600 hover:text-blue-700 hover:underline"
+                        >
+                          {row.shelf_number ? "Update" : "Assign"}
+                        </button>
+                      )}
                     </dd>
                   </div>
                   {row.payment_status && (
@@ -67949,6 +67982,7 @@ function AirShipmentDetailPage() {
       {labelOpen && (
         <AirPrintLabelModal
           row={row}
+          branchCode={airLocation?.address?.kh_branch_code || ""}
           history={history}
           start={labelStart}
           custId={customerCode}
