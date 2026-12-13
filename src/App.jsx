@@ -83958,12 +83958,22 @@ const boOrderCell = (r) => (
       </HoverCopy>
       <span
         className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
-          r.is_parse_link
-            ? "bg-violet-50 text-violet-700"
-            : "bg-emerald-50 text-emerald-700"
+          r.kind === "air"
+            ? "bg-amber-50 text-amber-700"
+            : r.kind === "indo"
+              ? "bg-red-50 text-red-600"
+              : r.is_parse_link
+                ? "bg-violet-50 text-violet-700"
+                : "bg-emerald-50 text-emerald-700"
         }`}
       >
-        {r.is_parse_link ? "Parse Link" : "Shipment"}
+        {r.kind === "air"
+          ? PKG_TYPE.AIR
+          : r.kind === "indo"
+            ? PKG_TYPE.INDO
+            : r.is_parse_link
+              ? "Parse Link"
+              : "Shipment"}
       </span>
     </div>
     {r.order_no && r.tracking && (
@@ -84001,9 +84011,11 @@ const boDaysCell = (r) => {
 };
 // Parse Link -> Parse Link detail, Shipment -> Package detail.
 const boOrderHref = (r) =>
-  r.is_parse_link && r.order_no
-    ? `/cn-orders/${encodeURIComponent(r.order_no)}`
-    : `/packages/${encodeURIComponent(r.tracking)}`;
+  r.kind === "air" && r.order_no
+    ? `/air-shipments/${encodeURIComponent(r.order_no)}`
+    : r.is_parse_link && r.order_no
+      ? `/cn-orders/${encodeURIComponent(r.order_no)}`
+      : `/packages/${encodeURIComponent(r.tracking)}`;
 const BO_AGE_OPTIONS = [
   { value: "3", label: "3+ days" },
   { value: "7", label: "7+ days" },
@@ -84040,6 +84052,16 @@ const BO_LIST_CFG = {
         clearLabel: "Any time",
         options: BO_AGE_OPTIONS,
       },
+      {
+        key: "origin",
+        param: "p_origin",
+        placeholder: "Ship From",
+        clearLabel: "China & Indonesia",
+        options: [
+          { value: "China", label: "China" },
+          { value: "Indonesia", label: "Indonesia" },
+        ],
+      },
     ],
     stats: (st, total) => [
       {
@@ -84069,7 +84091,12 @@ const BO_LIST_CFG = {
       {
         key: "status",
         label: "Status",
-        render: (r) => <StatusBadge label={r.status} />,
+        render: (r) =>
+          r.kind === "air" ? (
+            <AirStatusBadge status={canonicalAirStatus(r.status)} />
+          ) : (
+            <StatusBadge label={r.status} indo={r.kind === "indo"} />
+          ),
       },
       { key: "days", label: "Waiting", render: boDaysCell },
       {
@@ -84111,13 +84138,19 @@ const BO_LIST_CFG = {
     csvRow: (r) => {
       const c = tkCustomerParts(r);
       return [
-        r.is_parse_link ? "Parse Link" : "Shipment",
+        r.kind === "air"
+          ? PKG_TYPE.AIR
+          : r.kind === "indo"
+            ? PKG_TYPE.INDO
+            : r.is_parse_link
+              ? "Parse Link"
+              : "Shipment",
         r.order_no,
         r.tracking,
         fmtCustomerId(c.id),
         c.name,
         r.shipping_method,
-        r.status,
+        r.kind === "indo" ? INDO_STAGE_LABEL[r.status] || r.status : r.status,
         r.days,
         fmtIsoDayTime(r.since),
         boN(r.fee),
@@ -84346,7 +84379,12 @@ const BO_LIST_CFG = {
       {
         key: "status",
         label: "Stage",
-        render: (r) => <StatusBadge label={r.status} />,
+        render: (r) =>
+          r.kind === "air" ? (
+            <AirStatusBadge status={canonicalAirStatus(r.status)} />
+          ) : (
+            <StatusBadge label={r.status} indo={r.kind === "indo"} />
+          ),
       },
       { key: "days", label: "Waiting", render: boDaysCell },
     ],
