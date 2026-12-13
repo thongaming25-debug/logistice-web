@@ -34139,6 +34139,7 @@ function ShipmentLookup() {
                             ) : (
                               // Shipment: the TK's real stage, same as Packages / TK
                               <StatusBadge
+                                indo={isIndoPkg(row)}
                                 label={
                                   done
                                     ? "Completed"
@@ -44235,7 +44236,7 @@ const CustomerApp = (() => {
       const { data, error } = await supabase
         .from("air_orders")
         .select(
-          "id,order_id,customer_id,customer,shop_name,product_name,variant,quantity,items,tk,status,unit_price,total_due_usd,amount_paid_usd,payment_status,weight_kg,ship_fee_usd,ship_paid_usd,created_at,updated_at",
+          "id,order_id,customer_id,customer,shop_name,product_name,variant,quantity,items,tk,status,unit_price,total_due_usd,amount_paid_usd,payment_status,weight_kg,ship_fee_usd,ship_paid_usd,ship_pay_requested_at,created_at,updated_at",
         )
         .order("created_at", { ascending: false });
       if (!error) {
@@ -45381,8 +45382,13 @@ const CustomerApp = (() => {
     // Always the physical stage (Inbound Origin … Delivery … Completed), the
     // same process labels as a Parse Link Order. Payment is never a status: the
     // customer pays from the Shipping Fee block in the detail page.
-    const [l, c] = statusOf(n);
+    const [l, c0] = statusOf(n);
     const { lang } = useApp();
+    // Shipment Indonesia uses the AIR status colours (same as AIR Shipments).
+    const c =
+      indo && n >= 0
+        ? airStatusTone(n >= 4 ? "Complete Order" : INDO_CUST_STEP[n])
+        : c0;
     return (
       <span
         className={`text-[11px] font-semibold px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 ${c}`}
@@ -49800,6 +49806,11 @@ const CustomerApp = (() => {
     const walletCanPay = Number(wallet?.balance || 0) + 0.005 >= outstanding;
     const shipDue = airShipDue(row);
     const shipCanPay = Number(wallet?.balance || 0) + 0.005 >= shipDue;
+    const shipPayable =
+      !!row.ship_pay_requested_at ||
+      ["Received at Cambodia Warehouse", "Complete Order"].includes(
+        canonicalAirStatus(row.status),
+      );
     const lines = airItemsOf(row);
     const qtyTotal =
       lines.reduce((n, it) => n + (Number(it.quantity) || 0), 0) ||
@@ -50151,7 +50162,17 @@ const CustomerApp = (() => {
             </Card>
           )}
         </div>
-        {!waiting && shipDue > 0.005 && !refunded && (
+        {!waiting && shipDue > 0.005 && !refunded && !shipPayable && (
+          <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30">
+            <p className="rounded-xl bg-amber-50 text-amber-800 text-xs font-semibold px-3 py-2.5 text-center">
+              {tr(
+                `Shipping fee ${money(shipDue)} — you can pay once our staff request it or the goods arrive in Cambodia.`,
+                `ថ្លៃដឹក ${money(shipDue)} — អាចបង់បាននៅពេលបុគ្គលិកស្នើ ឬទំនិញមកដល់កម្ពុជា។`,
+              )}
+            </p>
+          </div>
+        )}
+        {!waiting && shipDue > 0.005 && !refunded && shipPayable && (
           <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30">
             <Btn
               data-haptic
@@ -63361,90 +63382,178 @@ function AirEditPackageModal({ row, onClose, onSaved }) {
       setBusy(false);
     }
   }
-  return (
-    <CnModalShell
-      title="Edit Package"
-      subtitle={`${row.order_id}${row.tk ? ` · ${row.tk}` : ""}`}
-      maxW="max-w-2xl"
-      onClose={onClose}
-      onSubmit={save}
-      error={error}
-      busy={busy}
-      submitLabel="Save"
-      busyLabel="Saving…"
-    >
-      <div>
-        <label className={WIDE_LABEL_CLS}>
-          Product Name<span className="text-red-500">*</span>
-        </label>
-        <input
-          className={WIDE_FIELD_CLS}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-      </div>
-      <div>
-        <label className={WIDE_LABEL_CLS}>Package Photos</label>
-        <div className="flex flex-wrap gap-2">
-          {images.map((im) => (
-            <div key={im.id} className="relative w-20 h-20">
-              <AirImg
-                src={im.url}
-                className="w-20 h-20 rounded-xl border border-slate-200"
-                fallbackSize={18}
-              />
-              <button
-                type="button"
-                aria-label="Delete image"
-                disabled={imgBusy}
-                onClick={() => remove(im)}
-                className="absolute -right-1.5 -top-1.5 w-5 h-5 rounded-full bg-red-600 text-white grid place-items-center"
-              >
-                <Icons.Trash2 size={11} />
-              </button>
-            </div>
-          ))}
-          {images.length < AIR_IMG_MAX_COUNT && (
-            <button
-              type="button"
-              disabled={imgBusy}
-              onClick={() => fileRef.current?.click()}
-              className="w-20 h-20 rounded-xl border-2 border-dashed border-slate-300 text-slate-400 grid place-items-center hover:border-blue-400 hover:text-blue-500 disabled:opacity-50"
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e) => e.key === "Escape" && !busy && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [busy]); // eslint-disable-line react-hooks/exhaustive-deps
+  const DLABEL = "mb-1.5 block text-sm font-semibold text-slate-800";
+  const DINPUT =
+    "h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-[15px] font-medium text-slate-900 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100";
+  return createPortal(
+    <div className="fixed inset-0 z-[100]" role="presentation">
+      <style>{`.cb-drawer-panel{font-family:Inter,"Noto Sans Khmer","Kantumruy Pro",system-ui,sans-serif;-webkit-font-smoothing:antialiased}.cb-drawer-panel :is(input,button){font-family:inherit}@media (prefers-reduced-motion:no-preference){.cb-drawer-panel{animation:cb-drawer-in .22s ease-out}}@keyframes cb-drawer-in{from{transform:translateX(28px);opacity:0}to{transform:none;opacity:1}}`}</style>
+      <div
+        className="absolute inset-0 bg-slate-900/40"
+        onClick={() => !busy && onClose()}
+      />
+      <form
+        onSubmit={save}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="air-edit-pkg-title"
+        className="cb-drawer-panel absolute right-0 top-0 flex h-full w-full max-w-[560px] flex-col bg-white shadow-2xl"
+      >
+        <header className="flex items-start gap-3 border-b border-slate-100 bg-slate-50/60 px-6 py-4">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-blue-100 text-blue-600">
+            <Icons.Package size={20} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2
+              id="air-edit-pkg-title"
+              className="text-lg font-bold text-slate-900"
             >
-              {imgBusy ? (
-                <Icons.Loader2 size={18} className="animate-spin" />
-              ) : (
-                <span className="text-center text-[11px] font-semibold">
-                  <Icons.Plus size={18} className="mx-auto" />
-                  Upload
+              Edit Package
+            </h2>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+              <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-slate-700">
+                {row.order_id}
+              </span>
+              {row.tk && (
+                <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-slate-700">
+                  {row.tk}
                 </span>
               )}
-            </button>
+              <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-slate-700">
+                Air
+              </span>
+              <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-emerald-700">
+                Edit
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            aria-label="Close"
+            className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"
+          >
+            <Icons.X size={14} />
+          </button>
+        </header>
+
+        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+          <div>
+            <label className={DLABEL}>
+              Product Name<span className="text-red-500"> *</span>
+            </label>
+            <input
+              className={DINPUT}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className={DLABEL}>Package Photos</label>
+            <div className="flex flex-wrap gap-2">
+              {images.map((im) => (
+                <div key={im.id} className="relative w-20 h-20">
+                  <AirImg
+                    src={im.url}
+                    className="w-20 h-20 rounded-xl border border-slate-200"
+                    fallbackSize={18}
+                  />
+                  <button
+                    type="button"
+                    aria-label="Delete image"
+                    disabled={imgBusy}
+                    onClick={() => remove(im)}
+                    className="absolute -right-1.5 -top-1.5 w-5 h-5 rounded-full bg-red-600 text-white grid place-items-center"
+                  >
+                    <Icons.Trash2 size={11} />
+                  </button>
+                </div>
+              ))}
+              {images.length < AIR_IMG_MAX_COUNT && (
+                <button
+                  type="button"
+                  disabled={imgBusy}
+                  onClick={() => fileRef.current?.click()}
+                  className="w-20 h-20 rounded-xl border-2 border-dashed border-slate-300 text-slate-400 grid place-items-center hover:border-blue-400 hover:text-blue-500 disabled:opacity-50"
+                >
+                  {imgBusy ? (
+                    <Icons.Loader2 size={18} className="animate-spin" />
+                  ) : (
+                    <span className="text-center text-[11px] font-semibold">
+                      <Icons.Plus size={18} className="mx-auto" />
+                      Upload
+                    </span>
+                  )}
+                </button>
+              )}
+            </div>
+            <input
+              ref={fileRef}
+              type="file"
+              multiple
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(e) => addFiles(e.target.files)}
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Photo changes are saved immediately.
+            </p>
+          </div>
+          <div>
+            <label className={DLABEL}>
+              Reason<span className="text-red-500"> *</span>
+            </label>
+            <input
+              className={DINPUT}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Why is this package being updated?"
+            />
+            <p className="mt-1 text-xs text-slate-500">
+              Saved to the order history.
+            </p>
+          </div>
+          {error && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+            >
+              {error}
+            </div>
           )}
         </div>
-        <input
-          ref={fileRef}
-          type="file"
-          multiple
-          accept="image/jpeg,image/png,image/webp"
-          className="hidden"
-          onChange={(e) => addFiles(e.target.files)}
-        />
-        <p className="text-[11px] text-slate-400 mt-1.5">
-          Photo changes are saved immediately.
-        </p>
-      </div>
-      <div>
-        <label className={WIDE_LABEL_CLS}>
-          Reason<span className="text-red-500">*</span>
-        </label>
-        <input
-          className={WIDE_FIELD_CLS}
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-        />
-      </div>
-    </CnModalShell>
+
+        <footer className="flex items-center justify-end gap-3 border-t border-slate-100 bg-white px-6 py-3">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            className="h-11 rounded-xl border border-slate-200 bg-white px-5 text-[15px] font-bold text-slate-700 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={busy}
+            className="h-11 rounded-xl bg-blue-600 px-6 text-[15px] font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+          >
+            {busy ? "Saving..." : "Save"}
+          </button>
+        </footer>
+      </form>
+    </div>,
+    document.body,
   );
 }
 
@@ -66515,6 +66624,13 @@ function AirShipmentDetailPage() {
     hasPermission(user, "air_order.refund");
   const [weightOpen, setWeightOpen] = useState(false);
   const [pkgEditOpen, setPkgEditOpen] = useState(false);
+  const [shelfOpen, setShelfOpen] = useState(false);
+  const [shelfVal, setShelfVal] = useState("");
+  const [shelfErr, setShelfErr] = useState("");
+  const [shelfBusy, setShelfBusy] = useState(false);
+  const [shipReq, setShipReq] = useState(null); // "request" | "cancel"
+  const [shipReqBusy, setShipReqBusy] = useState(false);
+  const [shipReqErr, setShipReqErr] = useState("");
   const [shipPayOpen, setShipPayOpen] = useState(false);
   const [labelOpen, setLabelOpen] = useState(false);
   const [labelStart, setLabelStart] = useState(0);
@@ -66654,6 +66770,22 @@ function AirShipmentDetailPage() {
   const shipBlocked =
     next === "Complete Order" &&
     (airShipDue(row) > 0.005 || airShipNeedsCheck(row));
+  // Shipping fee request (same rule as a Shipment TK): before the goods reach
+  // Cambodia the customer can pay only after staff requested it.
+  const canReqShip = canPay || hasPermission(user, "payment.manage");
+  const shipReached = [
+    "Received at Cambodia Warehouse",
+    "Complete Order",
+  ].includes(status);
+  const shipRequested = !!row.ship_pay_requested_at;
+  const showReqShip =
+    canReqShip && !terminal && !shipReached && airShipDue(row) > 0.005;
+  const airShipFeeState =
+    airShipDue(row) <= 0.005
+      ? "paid"
+      : shipRequested || shipReached
+        ? "requested"
+        : "pending";
   const payNowItems = [
     ...(needsPay && canPay
       ? [
@@ -66666,7 +66798,9 @@ function AirShipmentDetailPage() {
           },
         ]
       : []),
-    ...((canShipWallet || canShipCash) && airShipDue(row) > 0.005
+    ...((canShipWallet || canShipCash) &&
+    airShipDue(row) > 0.005 &&
+    (shipRequested || shipReached)
       ? [
           {
             key: "ship",
@@ -66759,9 +66893,7 @@ function AirShipmentDetailPage() {
                     ) : undefined,
                   badge:
                     row.ship_fee_usd == null ? null : (
-                      <DetailFeeBadge
-                        state={airShipDue(row) > 0.005 ? "pending" : "paid"}
-                      />
+                      <DetailFeeBadge state={airShipFeeState} />
                     ),
                 },
               ]),
@@ -66931,6 +67063,18 @@ function AirShipmentDetailPage() {
                 Pay Now
               </button>
             )}
+            {showReqShip && !shipRequested && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShipReqErr("");
+                  setShipReq("request");
+                }}
+                className="h-10 px-3.5 rounded-xl bg-blue-600 text-white text-sm font-bold inline-flex items-center justify-center gap-1.5 hover:bg-blue-500"
+              >
+                <Icons.Send size={15} /> Request Shipping Fee Payment
+              </button>
+            )}
             {canProcess &&
               next &&
               airStatusCanAdvance(status) &&
@@ -66999,16 +67143,20 @@ function AirShipmentDetailPage() {
                         <Icons.Pencil size={18} /> Edit Order
                       </button>
                     )}
-                    {canEdit && !terminal && row.tk && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={pick(() => setPkgEditOpen(true))}
-                        className={menuItemCls}
-                      >
-                        <Icons.Package size={18} /> Edit Package
-                      </button>
-                    )}
+                    {(canProcess || canEdit) &&
+                      !terminal &&
+                      row.tk &&
+                      airShipStepReached(row) &&
+                      !(Number(row.ship_paid_usd) > 0) && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={pick(() => setWeightOpen(true))}
+                          className={menuItemCls}
+                        >
+                          <Icons.Package size={18} /> Edit Package
+                        </button>
+                      )}
                     {airLabelReady(row) && (
                       <button
                         type="button"
@@ -67040,6 +67188,19 @@ function AirShipmentDetailPage() {
                         className={menuItemCls}
                       >
                         <Icons.ScanLine size={18} /> Change Tracking Number
+                      </button>
+                    )}
+                    {showReqShip && shipRequested && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={pick(() => setShipReq("cancel"))}
+                        className="w-full flex items-center gap-3 whitespace-nowrap px-4 py-3 text-sm font-semibold text-red-600 hover:bg-red-50 text-left border-t border-slate-100"
+                      >
+                        {React.createElement(Icons.CreditCardOff || Icons.Ban, {
+                          size: 18,
+                        })}
+                        Cancel Shipping Payment
                       </button>
                     )}
                     {canShipRollback &&
@@ -67197,6 +67358,35 @@ function AirShipmentDetailPage() {
                     <dt>Status</dt>
                     <dd>
                       <AirStatusBadge status={shownStatus} />
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Shelf number</dt>
+                    <dd>
+                      <span className="inline-flex items-center gap-2">
+                        {row.shelf_number ? (
+                          <span className="rounded-lg border-2 border-blue-600 px-2.5 py-0.5 text-sm font-bold text-blue-700">
+                            {row.shelf_number}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                        {(canProcess || canEdit) && !terminal && row.tk && (
+                          <button
+                            type="button"
+                            className="cn-detail-copy"
+                            aria-label="Edit shelf number"
+                            title="Edit shelf number"
+                            onClick={() => {
+                              setShelfVal(row.shelf_number || "");
+                              setShelfErr("");
+                              setShelfOpen(true);
+                            }}
+                          >
+                            <Icons.Pencil size={14} />
+                          </button>
+                        )}
+                      </span>
                     </dd>
                   </div>
                   {row.payment_status && (
@@ -67692,6 +67882,70 @@ function AirShipmentDetailPage() {
           allowCash={canShipCash}
         />
       )}
+      {shelfOpen && (
+        <CnModalShell
+          title="Shelf Number"
+          subtitle={`${row.order_id}${row.tk ? ` · ${row.tk}` : ""}`}
+          maxW="max-w-md"
+          onClose={() => !shelfBusy && setShelfOpen(false)}
+          onSubmit={async (e) => {
+            e?.preventDefault?.();
+            const v = shelfVal.trim().toUpperCase();
+            setShelfBusy(true);
+            setShelfErr("");
+            try {
+              const by = user?.email || user?.name || "Admin";
+              const { data, error } = await supabase
+                .from("air_orders")
+                .update({
+                  shelf_number: v || null,
+                  updated_at: new Date().toISOString(),
+                  updated_by: by,
+                })
+                .eq("id", row.id)
+                .select("*")
+                .single();
+              if (error) throw error;
+              await supabase.from("air_order_history").insert({
+                air_order_id: row.id,
+                status: row.status,
+                tk: row.tk || null,
+                created_by: by,
+                note: `Shelf ${row.shelf_number || "—"} → ${v || "—"}`,
+              });
+              afterChange(normalizeAirRow(data));
+              emitCBToast(
+                "ok",
+                "Shelf updated",
+                `${row.order_id} · ${v || "—"}`,
+              );
+              setShelfOpen(false);
+            } catch (err) {
+              setShelfErr(err.message || "Could not save");
+            } finally {
+              setShelfBusy(false);
+            }
+          }}
+          error={shelfErr}
+          busy={shelfBusy}
+          submitLabel="Save"
+          busyLabel="Saving…"
+        >
+          <div>
+            <label className={WIDE_LABEL_CLS}>Shelf Number</label>
+            <input
+              className={WIDE_FIELD_CLS}
+              value={shelfVal}
+              autoFocus
+              placeholder="e.g. S10"
+              onChange={(e) => setShelfVal(e.target.value)}
+            />
+            <p className="mt-1.5 text-xs text-slate-500">
+              Printed on the label. Leave empty to clear.
+            </p>
+          </div>
+        </CnModalShell>
+      )}
       {labelOpen && (
         <AirPrintLabelModal
           row={row}
@@ -67739,6 +67993,67 @@ function AirShipmentDetailPage() {
           );
           setRow(normalizeAirRow(data));
           loadHistory(row.id);
+        }}
+      />
+      {shipReq === "request" && (
+        <RequestShipPayModal
+          pkg={{
+            _air: true,
+            tk: row.tk,
+            order_no: row.order_id,
+            customer_id: row.customer_id,
+            customer: customerName,
+          }}
+          fee={{ due: airShipDue(row) }}
+          cancel={false}
+          busy={shipReqBusy}
+          error={shipReqErr}
+          onClose={() => !shipReqBusy && setShipReq(null)}
+          onSubmit={async () => {
+            setShipReqBusy(true);
+            setShipReqErr("");
+            const { data, error } = await supabase.rpc(
+              "request_air_ship_payment",
+              {
+                p_air_id: row.id,
+                p_cancel: false,
+              },
+            );
+            setShipReqBusy(false);
+            if (error) return setShipReqErr(error.message);
+            afterChange(normalizeAirRow(data));
+            emitCBToast(
+              "ok",
+              "Shipping payment requested",
+              `${row.order_id} — the customer can now pay the shipping fee.`,
+            );
+            setShipReq(null);
+          }}
+        />
+      )}
+      <ConfirmModal
+        open={shipReq === "cancel"}
+        title="Cancel Shipping Payment"
+        message="Do you want to cancel the pending shipping payment?"
+        confirmLabel="Confirm"
+        danger
+        cr
+        onClose={() => setShipReq(null)}
+        onConfirm={async () => {
+          const { data, error } = await supabase.rpc(
+            "request_air_ship_payment",
+            {
+              p_air_id: row.id,
+              p_cancel: true,
+            },
+          );
+          if (error) throw new Error(error.message);
+          afterChange(normalizeAirRow(data));
+          emitCBToast(
+            "ok",
+            "Request cancelled",
+            `${row.order_id} — the customer can no longer pay yet.`,
+          );
         }}
       />
       {pkgEditOpen && (
