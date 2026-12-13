@@ -49862,6 +49862,13 @@ const CustomerApp = (() => {
     const refunded =
       String(row.payment_status || "").toLowerCase() === "refunded" ||
       canonicalAirStatus(row.status) === AIR_ORDER_TERMINAL;
+    // Grand Total = products + Cambodia shipping fee (once a fee is set).
+    const hasShipFee = row.ship_fee_usd != null && !refunded;
+    const shipFeeNum = hasShipFee ? Number(row.ship_fee_usd) || 0 : 0;
+    const shipPaidNum = hasShipFee ? Number(row.ship_paid_usd) || 0 : 0;
+    const paidAll = paid + shipPaidNum;
+    const dueAll =
+      (refunded ? 0 : outstanding) + (hasShipFee && shipPayable ? shipDue : 0);
     // Same card as Parse Link: one product line per AIR item, USD prices.
     const productRow = {
       id: row.id,
@@ -50010,48 +50017,49 @@ const CustomerApp = (() => {
                 label={tr("Product price", "តម្លៃទំនិញ")}
                 value={money(grand)}
               />
+              {/* Shipping fee sits in the same list as the product price, like a
+                  Shipment: amount only (no weight / rate per KG for the customer). */}
+              {hasShipFee && (
+                <CnPriceRow
+                  label={tr("Shipping Fee (Cambodia)", "ថ្លៃដឹក (កម្ពុជា)")}
+                  value={
+                    <span className="flex items-center gap-2">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${shipDue > 0.005 ? "bg-slate-100 text-slate-600" : "bg-emerald-100 text-emerald-700"}`}
+                      >
+                        {shipDue > 0.005
+                          ? tr("Unpaid", "មិនទាន់បង់")
+                          : tr("Paid", "បានបង់")}
+                      </span>
+                      {money(shipFeeNum)}
+                    </span>
+                  }
+                />
+              )}
             </div>
             <div className="mt-4 pt-3 border-t border-slate-200 flex items-center justify-between gap-3">
               <span className="font-bold text-slate-900">
                 {tr("Grand Total", "សរុបទាំងអស់")}
               </span>
               <span className="text-lg font-extrabold text-slate-900">
-                {money(grand)}
+                {money(grand + shipFeeNum)}
               </span>
             </div>
-            {paid > 0.005 && (
+            {(paidAll > 0.005 || dueAll > 0.005) && (
               <div className="mt-2 space-y-1.5 text-sm">
-                <CnPriceRow label={tr("Paid", "បានបង់")} value={money(paid)} />
-                {outstanding > 0.005 && !refunded && (
+                {paidAll > 0.005 && (
                   <CnPriceRow
-                    label={tr("Remaining", "នៅសល់")}
-                    value={<b className="text-red-600">{money(outstanding)}</b>}
+                    label={tr("Paid", "បានបង់")}
+                    value={money(paidAll)}
                   />
                 )}
-              </div>
-            )}
-          </Card>
-
-          {row.ship_fee_usd != null && !refunded && (
-            <Card className="p-5">
-              <h2 className="font-bold mb-3 flex items-center gap-2">
-                <Icons.Truck size={18} className="text-slate-700" />
-                {tr("Shipping Fee", "ថ្លៃដឹកជញ្ជូន")}
-              </h2>
-              <div className="space-y-2 text-sm">
-                <CnPriceRow
-                  label={tr("Weight", "ទម្ងន់")}
-                  value={airKgText(row)}
-                />
-                <CnPriceRow
-                  label={tr("Rate", "តម្លៃ")}
-                  value={`${money(row.ship_rate_usd)} / KG`}
-                />
-                <CnPriceRow
-                  label={tr("Shipping fee", "ថ្លៃដឹក")}
-                  value={<b>{money(row.ship_fee_usd)}</b>}
-                />
-                {shipDue > 0.005 && (
+                {dueAll > 0.005 && (
+                  <CnPriceRow
+                    label={tr("Amount due", "ត្រូវបង់")}
+                    value={<b className="text-red-600">{money(dueAll)}</b>}
+                  />
+                )}
+                {shipDue > 0.005 && shipPayable && (
                   <CnPriceRow
                     label={tr("My wallet", "កាបូបរបស់ខ្ញុំ")}
                     value={
@@ -50066,23 +50074,16 @@ const CustomerApp = (() => {
                   />
                 )}
               </div>
-              {shipDue > 0.005 ? (
-                !shipCanPay && (
-                  <p className="mt-3 rounded-xl bg-amber-50 text-amber-700 text-xs px-3 py-2.5">
-                    {tr(
-                      `Your wallet balance is not enough. You need ${money(shipDue - Number(wallet?.balance || 0))} more — please top up with our staff, then come back to pay.`,
-                      `សមតុល្យកាបូបរបស់អ្នកមិនគ្រប់គ្រាន់ទេ។ អ្នកត្រូវការបន្ថែម ${money(shipDue - Number(wallet?.balance || 0))} — សូមបញ្ចូលទឹកប្រាក់ជាមួយបុគ្គលិក រួចត្រឡប់មកបង់ម្តងទៀត។`,
-                    )}
-                  </p>
-                )
-              ) : (
-                <p className="mt-3 rounded-xl bg-green-50 text-green-700 text-sm font-semibold px-3 py-2.5 flex items-center gap-2">
-                  <Check size={16} />
-                  {tr("Shipping fee paid", "បានបង់ថ្លៃដឹករួចរាល់")}
-                </p>
-              )}
-            </Card>
-          )}
+            )}
+            {shipDue > 0.005 && shipPayable && !shipCanPay && (
+              <p className="mt-3 rounded-xl bg-amber-50 text-amber-700 text-xs px-3 py-2.5">
+                {tr(
+                  `Your wallet balance is not enough. You need ${money(shipDue - Number(wallet?.balance || 0))} more — please top up with our staff, then come back to pay.`,
+                  `សមតុល្យកាបូបរបស់អ្នកមិនគ្រប់គ្រាន់ទេ។ អ្នកត្រូវការបន្ថែម ${money(shipDue - Number(wallet?.balance || 0))} — សូមបញ្ចូលទឹកប្រាក់ជាមួយបុគ្គលិក រួចត្រឡប់មកបង់ម្តងទៀត។`,
+                )}
+              </p>
+            )}
+          </Card>
 
           {/* Like Parse Link: the status timeline shows once the order is paid. */}
           {!waiting && (
