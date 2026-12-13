@@ -3697,6 +3697,8 @@ const PERMISSION_GROUPS = [
       ["banner.view", "View Banner Management"],
       ["banner.manage", "Create, Edit, Reorder & Delete Banners"],
       ...crudPerms("status_master", "Status Master"),
+      ["settings.view", "View System Settings"],
+      ["settings.edit", "Edit & Save System Settings"],
     ],
   },
 ];
@@ -3758,6 +3760,7 @@ const PATH_VIEW = {
   "/permissions": "role.view",
   "/status-master": "status_master.view",
   "/audit-logs": "audit.view",
+  "/settings": "settings.view",
   "/reports": "report.view",
   "/overview": "report.view",
   "/reports/shipment": "report.view",
@@ -80386,6 +80389,14 @@ function SettingsPage() {
     }));
 
   const save = async () => {
+    if (!hasPermission(user, "settings.edit")) {
+      notify(
+        "Not allowed",
+        "You can view settings but not change them.",
+        "err",
+      );
+      return;
+    }
     try {
       setSaving(true);
       setRemoteError("");
@@ -80539,7 +80550,11 @@ function SettingsPage() {
     settings.company.logoUrl || settings.company.logoDataUrl || "";
 
   // ---- Layout helpers (plain functions, NOT components, so inputs keep focus) ----
-  const showSave = !String(tab).startsWith("sla") && tab !== "pushCustomer";
+  // Save needs settings.edit (Super Admin always has it). The database
+  // enforces the same rule (system_settings policy settings_manage).
+  const canEditSettings = hasPermission(user, "settings.edit");
+  const showSave =
+    canEditSettings && !String(tab).startsWith("sla") && tab !== "pushCustomer";
   const reload = async () => {
     if (supabase) {
       try {
