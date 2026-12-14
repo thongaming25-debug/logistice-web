@@ -1,4 +1,4 @@
-// Brathna Logistics — customer PWA service worker (scope /customer/).
+// BT Logistics — customer PWA service worker (scope /customer/).
 // No page caching on purpose: every deploy shows up right away.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -10,7 +10,7 @@ self.addEventListener("push", (event) => {
   } catch {
     d = { body: event.data ? event.data.text() : "" };
   }
-  const title = d.title || "Brathna Logistics";
+  const title = d.title || "BT Logistics";
   event.waitUntil(
     self.registration.showNotification(title, {
       body: d.body || "",

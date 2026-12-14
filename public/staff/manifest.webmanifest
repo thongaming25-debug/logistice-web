@@ -1,7 +1,7 @@
 {
-  "name": "Brathna Staff",
-  "short_name": "Brathna Staff",
-  "description": "Brathna Logistics · កម្មវិធីបុគ្គលិក (Scan / Search / Delivery)",
+  "name": "BT Staff",
+  "short_name": "BT Staff",
+  "description": "BT Logistics · កម្មវិធីបុគ្គលិក (Scan / Search / Delivery)",
   "id": "/staff/",
   "start_url": "/staff/",
   "scope": "/staff/",
