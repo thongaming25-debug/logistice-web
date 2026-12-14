@@ -4496,15 +4496,57 @@ function orderMethodCol(extra) {
   });
 }
 
+// Small country flag that marks where goods ship from: China (Shipment,
+// Parse Link) or Indonesia (Shipment Indonesia, Parse Link Indonesia).
+function flagStarPts(cx, cy, r, rot = 0) {
+  const pts = [];
+  for (let i = 0; i < 10; i++) {
+    const rr = i % 2 ? r * 0.382 : r;
+    const a = ((-90 + rot + i * 36) * Math.PI) / 180;
+    pts.push(
+      `${(cx + rr * Math.cos(a)).toFixed(2)},${(cy + rr * Math.sin(a)).toFixed(2)}`,
+    );
+  }
+  return pts.join(" ");
+}
+function OriginFlag({ indo = false, size = 16, className = "" }) {
+  const h = Math.round((size * 2) / 3);
+  return (
+    <svg
+      width={size}
+      height={h}
+      viewBox="0 0 30 20"
+      aria-label={indo ? "Indonesia" : "China"}
+      role="img"
+      className={`inline-block shrink-0 rounded-[2px] ring-1 ring-slate-200 ${className}`}
+    >
+      {indo ? (
+        <>
+          <rect width="30" height="20" fill="#fff" />
+          <rect width="30" height="10" fill="#E70011" />
+        </>
+      ) : (
+        <>
+          <rect width="30" height="20" fill="#EE1C25" />
+          <polygon points={flagStarPts(5, 5, 3)} fill="#FFFF00" />
+          <polygon points={flagStarPts(10, 2, 1, 23)} fill="#FFFF00" />
+          <polygon points={flagStarPts(12, 4, 1, 46)} fill="#FFFF00" />
+          <polygon points={flagStarPts(12, 7, 1, 70)} fill="#FFFF00" />
+          <polygon points={flagStarPts(10, 9, 1, 21)} fill="#FFFF00" />
+        </>
+      )}
+    </svg>
+  );
+}
+const isIndoType = (t) => t === PKG_TYPE.INDO || t === PKG_TYPE.AIR;
+
 function PkgTypeTag({ row }) {
   const pl = isParseLinkPkg(row);
   return (
     <span
       className={`inline-flex items-center gap-1.5 text-xs font-medium text-ink-600/80`}
     >
-      <span
-        className={`w-1.5 h-1.5 rounded-full ${pl ? "bg-violet-500" : row?._air ? "bg-amber-500" : isIndoPkg(row) ? "bg-red-500" : "bg-sky-500"}`}
-      />
+      <OriginFlag indo={!!row?._air || (!pl && isIndoPkg(row))} />
       {pkgType(row)}
     </span>
   );
@@ -4673,13 +4715,13 @@ const MODULES = {
         render: (row) =>
           isParseLinkPkg(row) ? (
             <span className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-600/80">
-              <span className="w-1.5 h-1.5 rounded-full bg-violet-500" />
+              <OriginFlag />
               Parse Link
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 text-sm font-medium text-ink-600/80">
-              <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
-              Shipment
+              <OriginFlag indo={isIndoPkg(row)} />
+              {pkgType(row)}
             </span>
           ),
       }),
@@ -4702,12 +4744,15 @@ const MODULES = {
       col("dest_branch", "Receiving Branch"),
       col("inbound_status", "Inbound", { status: true }),
       col("status", "Status", {
-        render: (row) => (
-          <StatusBadge
-            label={pkgDisplayStatus(row) || "—"}
-            indo={isIndoPkg(row)}
-          />
-        ),
+        render: (row) =>
+          row._air ? (
+            <AirStatusBadge status={canonicalAirStatus(row.status)} />
+          ) : (
+            <StatusBadge
+              label={pkgDisplayStatus(row) || "—"}
+              indo={isIndoPkg(row)}
+            />
+          ),
       }),
       col("shipping_fee", "Shipping Fee", {
         render: (row) => <ShippingFeeCell row={row} />,
@@ -4815,10 +4860,14 @@ const MODULES = {
       col("status", "Status", {
         render: (row) => (
           <div className="flex flex-col items-start gap-1">
-            <StatusBadge
-              label={pkgDisplayStatus(row) || "—"}
-              indo={isIndoPkg(row)}
-            />
+            {row._air ? (
+              <AirStatusBadge status={canonicalAirStatus(row.status)} />
+            ) : (
+              <StatusBadge
+                label={pkgDisplayStatus(row) || "—"}
+                indo={isIndoPkg(row)}
+              />
+            )}
           </div>
         ),
       }),
@@ -17776,12 +17825,19 @@ function WHReceivedPage() {
       label: "Order ID",
       render: (r) => {
         const v = r.order_no || r.order_id || "";
-        return v ? (
-          <HoverCopy value={v} label="Copy order ID">
-            <span>{v}</span>
-          </HoverCopy>
-        ) : (
-          "—"
+        return (
+          <div className="leading-tight">
+            {v ? (
+              <HoverCopy value={v} label="Copy order ID">
+                <span>{v}</span>
+              </HoverCopy>
+            ) : (
+              "—"
+            )}
+            <div className="mt-1">
+              <PkgTypeTag row={r} />
+            </div>
+          </div>
         );
       },
     },
@@ -25737,6 +25793,17 @@ const LINKED_TK_PATHS = [
 const AIR_STAGE_LIST_PAGES = {
   "/inbound-origin": "Received at Indonesia Warehouse",
   "/outbound-origin": "Departed Indonesia Warehouse",
+  // Packages = every AIR order from the moment it reaches the Indonesia
+  // warehouse (old alias names included).
+  "/packages": [
+    "Received at Indonesia Warehouse",
+    "Departed Indonesia Warehouse",
+    "Received at Cambodia Warehouse",
+    "Complete Order",
+    "Inbound WH Indo",
+    "Outbound WH Indo",
+    "Inbound WH KH",
+  ],
 };
 // AIR order → the row shape the Packages / TK tables read.
 function airAsPackageRow(r) {
@@ -28237,6 +28304,7 @@ function ListPage({
   // AIR Indonesia orders at the matching warehouse step are listed on the
   // Inbound / Outbound Origin tables too (tag "AIR Order", opens AIR detail).
   const airStageOfPage = AIR_STAGE_LIST_PAGES[path] || "";
+  const airStageKey = [].concat(airStageOfPage).join("|");
   const [airStageRows, setAirStageRows] = useState([]);
   useEffect(() => {
     if (!airStageOfPage || !supabase || !AIR_ENABLED) {
@@ -28247,18 +28315,26 @@ function ListPage({
     supabase
       .from("air_orders")
       .select(
-        "id,order_id,customer,tk,status,product_name,weight_kg,ship_fee_usd,ship_paid_usd,kh_branch_code,updated_by,created_by,created_at,updated_at",
+        "id,order_id,customer,tk,status,product_name,weight_kg,ship_fee_usd,ship_paid_usd,kh_branch_code,shelf_number,updated_by,created_by,created_at,updated_at",
       )
-      .eq("status", airStageOfPage)
-      .order("updated_at", { ascending: false })
-      .limit(300)
+      .in("status", [].concat(airStageOfPage))
+      .order(Array.isArray(airStageOfPage) ? "created_at" : "updated_at", {
+        ascending: false,
+      })
+      .limit(Array.isArray(airStageOfPage) ? 1000 : 300)
       .then(({ data }) => {
-        if (alive) setAirStageRows((data || []).map(airAsPackageRow));
+        if (alive)
+          setAirStageRows(
+            (data || []).map((r) =>
+              airAsPackageRow({ ...r, status: canonicalAirStatus(r.status) }),
+            ),
+          );
       });
     return () => {
       alive = false;
     };
-  }, [airStageOfPage, pkgNonce]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [airStageKey, pkgNonce]);
   useEffect(() => {
     const bump = () => setPkgNonce((n) => n + 1);
     window.addEventListener("cb-air-scanned", bump);
@@ -28673,11 +28749,19 @@ function ListPage({
     .trim()
     .toLowerCase();
   const airShownRows =
-    currentPage === 0 && !statusFilter
+    currentPage === 0 && (!statusFilter || path === "/packages")
       ? airStageRows.filter(
           (r) =>
+            (!statusFilter || r.status === statusFilter) &&
             (!adv.type || adv.type === PKG_TYPE.AIR) &&
             (!adv.origin || adv.origin === "Indonesia") &&
+            (!adv.method || adv.method === "Air") &&
+            (!adv.branch || r.dest_branch_code === adv.branch) &&
+            (!dateCol ||
+              dateInRange(
+                dateCol.dateValue ? dateCol.dateValue(r) : r[dateCol.key],
+                dateRange,
+              )) &&
             (!airNeedle ||
               [r.tk, r.order_no, r.customer]
                 .join(" ")
@@ -28691,9 +28775,15 @@ function ListPage({
         currentPage * pageSize,
         currentPage * pageSize + pageSize,
       );
-  const pagedRows = airShownRows.length
-    ? [...airShownRows, ...pagedRowsBase]
-    : pagedRowsBase;
+  const pagedRows = !airShownRows.length
+    ? pagedRowsBase
+    : path === "/packages"
+      ? [...airShownRows, ...pagedRowsBase].sort(
+          (a, b) =>
+            (Date.parse(b.created_at || "") || 0) -
+            (Date.parse(a.created_at || "") || 0),
+        )
+      : [...airShownRows, ...pagedRowsBase];
 
   // Only warehouse/admin roles create TKs and outbound scans; Customer
   // Service, Customer and the rest get the list read-only.
@@ -28793,12 +28883,26 @@ function ListPage({
             rows={
               stageForThisPage
                 ? visiblePackages.filter((p) => p.status === stageForThisPage)
-                : visiblePackages
+                : path === "/packages"
+                  ? [...visiblePackages, ...airStageRows]
+                  : visiblePackages
             }
             lead={
               (path === "/inbound-origin" || path === "/packages") &&
               liveStats[0]
-                ? { label: liveStats[0].label, value: liveStats[0].value }
+                ? {
+                    label: liveStats[0].label,
+                    value:
+                      path === "/packages" &&
+                      airStageRows.length &&
+                      /^[\d,]+$/.test(String(liveStats[0].value))
+                        ? STAT_NUM(
+                            Number(
+                              String(liveStats[0].value).replace(/,/g, ""),
+                            ) + airStageRows.length,
+                          )
+                        : liveStats[0].value,
+                  }
                 : undefined
             }
           />
@@ -32842,7 +32946,7 @@ function normalizeAirLookupRow(r, cust = null, warehouseMap = {}) {
     source: "AIR",
     air_row: a,
     order_id: a.order_id,
-    type_display: "AIR Indonesia",
+    type_display: PKG_TYPE.AIR,
     order_display: a.order_id || "—",
     tk_display: a.tk || "—",
     product_display: a.product_name || "—",
@@ -34040,8 +34144,12 @@ function ShipmentLookup() {
                               </HoverCopy>
                             </div>
                             <span
-                              className={`mt-1 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${row.type_display === "Parse Link" ? "bg-violet-50 text-violet-700" : row.source === "AIR" ? "bg-amber-50 text-amber-700" : "bg-sky-50 text-sky-700"}`}
+                              className={`mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${row.type_display === "Parse Link" ? "bg-violet-50 text-violet-700" : row.source === "AIR" ? "bg-amber-50 text-amber-700" : "bg-sky-50 text-sky-700"}`}
                             >
+                              <OriginFlag
+                                indo={isIndoType(row.type_display)}
+                                size={13}
+                              />
                               {row.type_display || "Shipment"}
                             </span>
                             {row.cn_order_display && row.source !== "CN" && (
@@ -35722,16 +35830,22 @@ function DeletePackageModal({ open, tk, onClose, onDeleted }) {
 // Type-to-confirm delete dialog for a CN (Parse Link) order. Same look as the
 // "Delete Package" dialog: the admin must type a linked Tracking Number (or the
 // order number when no TK is linked yet) before Delete is enabled.
-function CnOrderDeleteConfirmModal({ orderNo, tks, message, onResult }) {
+function CnOrderDeleteConfirmModal({
+  orderNo,
+  tks,
+  message,
+  onResult,
+  title = "Delete Parse Link Order and Linked Shipment Records?",
+}) {
   const [typed, setTyped] = useState("");
   const accepted = tks.length ? tks : [orderNo];
   const matches = accepted.some(
     (x) => typed.trim().toLowerCase() === String(x).toLowerCase(),
   );
-  const label = tks.length ? "Tracking Number" : "Order Number";
+  const label = tks.length ? "Tracking Number" : "Order ID";
   return (
     <CrModalShell
-      title="Delete Parse Link Order and Linked Shipment Records?"
+      title={title}
       danger
       maxW="max-w-[560px]"
       onClose={() => onResult(false)}
@@ -37248,8 +37362,9 @@ function DetailTypeBadge({ type }) {
   const parse = type === PKG_TYPE.PARSE_LINK;
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${parse ? "bg-violet-50 text-violet-700" : type === PKG_TYPE.INDO ? "bg-red-50 text-red-700" : "bg-sky-50 text-sky-700"}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${parse ? "bg-violet-50 text-violet-700" : type === PKG_TYPE.INDO ? "bg-red-50 text-red-700" : "bg-sky-50 text-sky-700"}`}
     >
+      <OriginFlag indo={isIndoType(type)} size={14} />
       {type}
     </span>
   );
@@ -66114,6 +66229,7 @@ function AirShipmentsPage() {
             </Link>
           </HoverCopy>
           <div className="mt-1.5 flex items-center gap-2 text-xs">
+            <OriginFlag indo />
             <span className="inline-flex items-center gap-1 text-ink-600/70">
               <Icons.Plane size={14} className="text-blue-600" />
               Air
@@ -66695,6 +66811,9 @@ function AirShipmentDetailPage() {
     };
   }, [row?.customer_id, row?.updated_at]);
   const [shipRollbackOpen, setShipRollbackOpen] = useState(false);
+  // Delete needs the Tracking Number typed (or the Order ID when no TK yet),
+  // same rule as Shipment / Parse Link.
+  const [airDelOpen, setAirDelOpen] = useState(false);
   const [images, setImages] = useState([]);
   const [viewer, setViewer] = useState(-1);
   const loadHistory = React.useCallback(async (airId) => {
@@ -66766,14 +66885,12 @@ function AirShipmentDetailPage() {
       ok ? String(value || "") : "Please select and copy the text manually.",
     );
   }
-  async function handleDelete() {
+  function handleDelete() {
     if (!canDelete || !row) return;
-    const ok = await confirmDialog({
-      title: "Delete AIR Order?",
-      message: `${row.order_id} will be permanently deleted. This action cannot be undone.`,
-      confirmText: "Delete",
-    });
-    if (!ok) return;
+    setAirDelOpen(true);
+  }
+  async function doAirDelete() {
+    if (!canDelete || !row) return;
     if (supabase && !String(row.id).startsWith("air-local-")) {
       const { error } = await supabase
         .from("air_orders")
@@ -67050,7 +67167,7 @@ function AirShipmentDetailPage() {
         <header className="cn-detail-header">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <DetailTypeBadge type="AIR Indonesia" />
+              <DetailTypeBadge type={PKG_TYPE.AIR} />
               <DetailIdChip
                 label="Shop order"
                 value={row.shop_order_id}
@@ -67250,9 +67367,9 @@ function AirShipmentDetailPage() {
                           type="button"
                           role="menuitem"
                           onClick={pick(() => setShipRollbackOpen(true))}
-                          className={menuItemCls}
+                          className="flex w-full items-center gap-3 whitespace-nowrap px-4 py-3 text-left text-sm font-semibold text-red-600 hover:bg-red-50"
                         >
-                          <Icons.Undo2 size={18} /> Rollback Shipping Fee
+                          <Icons.RotateCcw size={18} /> Rollback Shipping Fee
                         </button>
                       )}
                     {canRollback && status === "Complete Order" && (
@@ -68114,6 +68231,20 @@ function AirShipmentDetailPage() {
           row={row}
           onClose={() => setShipPayOpen(false)}
           onSaved={(r) => afterChange(r)}
+        />
+      )}
+      {airDelOpen && (
+        <CnOrderDeleteConfirmModal
+          title="Delete AIR Order?"
+          orderNo={row.order_id}
+          tks={String(row.tk || "")
+            .split(/[\s,;/]+/)
+            .filter(Boolean)}
+          message={`${row.order_id} will be permanently deleted. This action cannot be undone.`}
+          onResult={(ok) => {
+            setAirDelOpen(false);
+            if (ok) doAirDelete();
+          }}
         />
       )}
       {shipRollbackOpen && (
@@ -74807,6 +74938,7 @@ function CnOrdersPage() {
             </Link>
           </HoverCopy>
           <div className="mt-1.5 flex items-center gap-2 text-xs">
+            <OriginFlag />
             <span className="inline-flex items-center gap-1 text-ink-600/70">
               <ShipMethodIcon
                 m={r.shipping_method}
@@ -83958,7 +84090,7 @@ const boOrderCell = (r) => (
         </span>
       </HoverCopy>
       <span
-        className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
+        className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
           r.kind === "air"
             ? "bg-amber-50 text-amber-700"
             : r.kind === "indo"
@@ -83968,6 +84100,7 @@ const boOrderCell = (r) => (
                 : "bg-emerald-50 text-emerald-700"
         }`}
       >
+        <OriginFlag indo={r.kind === "air" || r.kind === "indo"} size={14} />
         {r.kind === "air"
           ? PKG_TYPE.AIR
           : r.kind === "indo"
@@ -89848,7 +89981,6 @@ function canRollbackShippingFee(user, pkg) {
 function RollbackShippingFeeModal({ tks, onClose, onDone }) {
   const [tk, setTk] = useState(tks[0]?.tk || "");
   const [reason, setReason] = useState("");
-  const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const cur = tks.find((x) => x.tk === tk);
@@ -89863,7 +89995,7 @@ function RollbackShippingFeeModal({ tks, onClose, onDone }) {
     const { data, error } = await supabase.rpc("rollback_shipping_fee", {
       p_tk: tk,
       p_reason: reason.trim(),
-      p_notes: notes.trim() || null,
+      p_notes: null,
     });
     setBusy(false);
     if (error) {
@@ -89878,99 +90010,54 @@ function RollbackShippingFeeModal({ tks, onClose, onDone }) {
     onDone?.();
     onClose?.();
   }
-  const okReason = reason.trim().length >= 10;
+  // Same look as the AIR "Rollback Shipping Fee" modal: wide, one-line
+  // Reason, red "Return $x to wallet" button.
   return (
-    <CrModalShell
+    <CnModalShell
       title="Rollback Shipping Fee"
+      maxW="max-w-2xl"
       onClose={onClose}
-      busy={busy}
+      onSubmit={submit}
       error={err}
-      footer={
-        <>
-          <button
-            type="button"
-            onClick={submit}
-            disabled={busy || !okReason || !tk}
-            className={CR_BTN_PRIMARY}
-          >
-            <Icons.Check size={16} />
-            {busy ? "Rolling back..." : "Confirm"}
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={busy}
-            className={CR_BTN_GHOST}
-          >
-            <Icons.X size={16} /> Cancel
-          </button>
-        </>
-      }
+      busy={busy}
+      submitLabel="Rollback"
+      busyLabel="Saving…"
+      footer={wideDangerFooter({
+        busy,
+        label: `Return ${money(cur?.paid_amount || 0)} to wallet`,
+        busyLabel: "Saving…",
+        onClose,
+        icon: Icons.Undo2,
+      })}
     >
-      <div>
-        <span className={CR_LABEL}>Tracking Number</span>
-        {tks.length > 1 ? (
+      {tks.length > 1 && (
+        <div>
+          <label className={WIDE_LABEL_CLS}>Tracking Number</label>
           <select
             value={tk}
             onChange={(e) => setTk(e.target.value)}
-            className={`${CR_FIELD} cursor-pointer`}
-            style={{ outline: "none", boxShadow: "none" }}
+            className={`${WIDE_FIELD_CLS} cursor-pointer`}
           >
             {tks.map((x) => (
               <option key={x.tk} value={x.tk}>
-                {x.tk} · ${Number(x.paid_amount).toFixed(2)}
+                {x.tk} · {money(x.paid_amount)}
               </option>
             ))}
           </select>
-        ) : (
-          <div className="flex h-12 items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-3.5">
-            <span className="text-[15px] font-bold text-slate-900">{tk}</span>
-            <span className="text-sm font-semibold text-slate-600">
-              Paid{" "}
-              <b className="text-slate-900">
-                ${Number(cur?.paid_amount || 0).toFixed(2)}
-              </b>
-            </span>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
       <div>
-        <label className={CR_LABEL}>
-          Reason <span className="text-red-500">*</span>
+        <label className={WIDE_LABEL_CLS}>
+          Reason<span className="text-red-500">*</span>
         </label>
-        <textarea
+        <input
+          autoFocus
+          className={WIDE_FIELD_CLS}
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          rows={3}
-          placeholder="Enter reason for rollback (min 10 characters)"
-          className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-3 text-[15px] font-medium text-slate-900 shadow-sm transition placeholder:font-normal placeholder:text-slate-500 focus:border-slate-500"
-          style={{ outline: "none", boxShadow: "none" }}
         />
       </div>
-      <div>
-        <div className="mb-2 flex items-center justify-between">
-          <label className="text-[15px] font-semibold text-slate-900">
-            Notes
-          </label>
-          <span className="text-sm text-slate-600">optional</span>
-        </div>
-        <textarea
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          rows={3}
-          placeholder="Additional notes"
-          className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-3 text-[15px] font-medium text-slate-900 shadow-sm transition placeholder:font-normal placeholder:text-slate-500 focus:border-slate-500"
-          style={{ outline: "none", boxShadow: "none" }}
-        />
-      </div>
-      <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
-        <Icons.TriangleAlert size={16} className="mt-0.5 shrink-0" />
-        <span>
-          Rolling back the shipping fee will refund the amount to the customer
-          and send a notification.
-        </span>
-      </div>
-    </CrModalShell>
+    </CnModalShell>
   );
 }
 
@@ -92662,7 +92749,13 @@ function CustomerDetailPage() {
       <span className="text-slate-400">—</span>
     );
   const airStatusOf = (r) =>
-    airNeedsPayment(r) ? AIR_WAITING_PAYMENT : canonicalAirStatus(r.status);
+    r._indoKind === "pkg"
+      ? r.status === "Completed"
+        ? "Complete Order"
+        : INDO_STAGE_LABEL[r.status] || pkgDisplayStatus(r) || r.status || "—"
+      : airNeedsPayment(r)
+        ? AIR_WAITING_PAYMENT
+        : canonicalAirStatus(r.status);
   const airStatusGroups = [
     {
       name: "Order & Payment",
@@ -92676,7 +92769,14 @@ function CustomerDetailPage() {
         "Departed Indonesia Warehouse",
       ],
     },
-    { name: "Cambodia", items: ["Received at Cambodia Warehouse"] },
+    {
+      name: "Cambodia",
+      items: [
+        "Received at Cambodia Warehouse",
+        "Arrived Destination",
+        "Shipping to Branch",
+      ],
+    },
     { name: "Final Status", items: ["Complete Order", AIR_ORDER_TERMINAL] },
   ];
   const airCols = [
@@ -92698,8 +92798,10 @@ function CustomerDetailPage() {
     {
       key: "order_id",
       label: "Order ID",
-      search: (r) => `${r.order_id || ""} ${r.shop_order_id || ""}`,
-      render: (r) => airCopyCell(r.order_id),
+      search: (r) =>
+        `${r.order_id || ""} ${r.order_no || ""} ${r.shop_order_id || ""}`,
+      render: (r) =>
+        airCopyCell(r._indoKind === "pkg" ? r.order_no || r.tk : r.order_id),
     },
     {
       key: "tk",
@@ -92707,33 +92809,35 @@ function CustomerDetailPage() {
       render: (r) => airCopyCell(r.tk),
     },
     {
-      key: "product_name",
-      label: "Product",
-      search: (r) => `${r.product_name || ""} ${r.shop_name || ""}`,
+      key: "record_type",
+      label: "Type",
+      search: (r) => (r._indoKind === "pkg" ? PKG_TYPE.INDO : PKG_TYPE.AIR),
       render: (r) => (
-        <div className="min-w-0 max-w-[220px]">
-          <div className="truncate font-medium text-slate-800">
-            {r.product_name || "—"}
-          </div>
-          {r.shop_name && (
-            <div className="truncate text-[11px] text-slate-400">
-              {r.shop_name}
-            </div>
-          )}
-        </div>
+        <span
+          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11px] font-bold ${r._indoKind === "pkg" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-700"}`}
+        >
+          <OriginFlag indo size={14} />
+          {r._indoKind === "pkg" ? PKG_TYPE.INDO : PKG_TYPE.AIR}
+        </span>
       ),
     },
     {
       key: "status",
       label: "Status",
       search: (r) => airStatusOf(r),
-      render: (r) => <AirStatusBadge status={airStatusOf(r)} />,
+      render: (r) =>
+        r._indoKind === "pkg" ? (
+          <StatusBadge label={pkgDisplayStatus(r) || "—"} indo />
+        ) : (
+          <AirStatusBadge status={airStatusOf(r)} />
+        ),
     },
     {
       key: "amount",
       label: "Amount",
       search: (r) => `${r.total_due_usd ?? ""}`,
       render: (r) => {
+        if (r._indoKind === "pkg") return <ShippingFeeCell row={r} />;
         if (!r.payment_status) return <span className="text-slate-400">—</span>;
         const owed = airNeedsPayment(r);
         return (
@@ -93036,7 +93140,9 @@ function CustomerDetailPage() {
   const orderTypeOf = (r) =>
     r._orderKind === "cn" || r.cn_order_id
       ? PKG_TYPE.PARSE_LINK
-      : PKG_TYPE.SHIPMENT;
+      : isIndoPkg(r)
+        ? PKG_TYPE.INDO
+        : PKG_TYPE.SHIPMENT;
   // Every row opens its detail page (Parse Link order detail / package detail)
   const orderPathOf = (r) =>
     r._orderKind === "cn"
@@ -93205,8 +93311,9 @@ function CustomerDetailPage() {
       search: (r) => orderTypeOf(r),
       render: (r) => (
         <span
-          className={`inline-flex rounded-full px-2 py-1 text-[11px] font-bold ${orderTypeOf(r) === PKG_TYPE.PARSE_LINK ? "bg-violet-50 text-violet-700" : "bg-blue-50 text-blue-700"}`}
+          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11px] font-bold ${orderTypeOf(r) === PKG_TYPE.PARSE_LINK ? "bg-violet-50 text-violet-700" : orderTypeOf(r) === PKG_TYPE.INDO ? "bg-red-50 text-red-700" : "bg-blue-50 text-blue-700"}`}
         >
+          <OriginFlag indo={isIndoType(orderTypeOf(r))} size={14} />
           {orderTypeOf(r)}
         </span>
       ),
@@ -93232,10 +93339,26 @@ function CustomerDetailPage() {
         ),
     },
   ];
+  // Indonesia tab = Parse Link Indonesia (AIR orders) + Shipment Indonesia
+  // packages; the Order tab keeps China goods (Shipment + Parse Link).
+  const indoPkgRows = canViewAir
+    ? orderRows.filter((r) => r._orderKind === "package" && isIndoPkg(r))
+    : [];
+  const chinaOrderRows = canViewAir
+    ? orderRows.filter((r) => !(r._orderKind === "package" && isIndoPkg(r)))
+    : orderRows;
+  const indoRows = [
+    ...airList.map((r) => ({ ...r, _indoKind: "air" })),
+    ...indoPkgRows.map((r) => ({ ...r, _indoKind: "pkg" })),
+  ].sort(
+    (a, b) =>
+      new Date(b.updated_at || b.created_at || 0) -
+      new Date(a.updated_at || a.created_at || 0),
+  );
   const tabs = [
-    ["orders", "Order", orderRows.length],
+    ["orders", "Order", chinaOrderRows.length],
     ...(canViewShop ? [["shop", "Shop Order", shopRows.length]] : []),
-    ...(canViewAir ? [["air", "AIR · Indonesia", airList.length]] : []),
+    ...(canViewAir ? [["air", "Indonesia", indoRows.length]] : []),
     ["transactions", "Transactions", tx.length],
     ["addresses", "Addresses", addrs.length],
   ];
@@ -93704,7 +93827,7 @@ function CustomerDetailPage() {
             {tab === "orders" && (
               <CdTable
                 cols={orderCols}
-                rows={orderRows}
+                rows={chinaOrderRows}
                 cacheKey={`cdo|${cust.id}`}
                 searchFields={[
                   { value: "order", label: "Order ID" },
@@ -93736,7 +93859,7 @@ function CustomerDetailPage() {
             {tab === "air" && (
               <CdTable
                 cols={airCols}
-                rows={airList}
+                rows={indoRows}
                 cacheKey={`cda|${cust.id}`}
                 searchFields={[
                   { value: "order", label: "Order ID" },
@@ -93745,11 +93868,15 @@ function CustomerDetailPage() {
                 statusGroups={airStatusGroups}
                 getStatus={airStatusOf}
                 getRowPath={(r) =>
-                  r.order_id
-                    ? `/air-shipments/${encodeURIComponent(r.order_id)}`
-                    : ""
+                  r._indoKind === "pkg"
+                    ? r.tk
+                      ? `/packages/${encodeURIComponent(r.tk)}`
+                      : ""
+                    : r.order_id
+                      ? `/air-shipments/${encodeURIComponent(r.order_id)}`
+                      : ""
                 }
-                empty="No AIR (Indonesia) orders yet."
+                empty="No Indonesia shipments or orders yet."
               />
             )}
             {tab === "transactions" && (
