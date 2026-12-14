@@ -57440,7 +57440,11 @@ const CustomerApp = (() => {
           position: "fixed",
           inset: 0,
           zIndex: 100000,
-          background: bg,
+          // iOS 26 tints the status bar from a full-screen fixed element's
+          // background-COLOR and keeps it after the splash is gone. Paint the
+          // yellow as an image instead so the status bar keeps the theme colour.
+          backgroundColor: "transparent",
+          backgroundImage: `linear-gradient(${bg}, ${bg})`,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
