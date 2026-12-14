@@ -44453,6 +44453,10 @@ const CustomerApp = (() => {
       // and falls back to the manifest colour; iOS only re-reads it when the
       // tag really changes, so swap in a fresh tag instead of editing in place.
       const setMeta = (col) => {
+        // index.html has theme-color tags with media="(prefers-color-scheme…)":
+        // the installed iPhone app reads those at launch and follows the device
+        // theme. Never remove/override them from JS.
+        if (document.querySelector('meta[name="theme-color"][media]')) return;
         document
           .querySelectorAll('meta[name="theme-color"]')
           .forEach((m) => m.remove());
@@ -54588,10 +54592,11 @@ const CustomerApp = (() => {
         name: "apple-mobile-web-app-title",
         content: "BT Logistics",
       });
-      add("meta", {
-        name: "theme-color",
-        content: document.body.style.backgroundColor || "#161616",
-      });
+      if (!document.querySelector('meta[name="theme-color"][media]'))
+        add("meta", {
+          name: "theme-color",
+          content: document.body.style.backgroundColor || "#161616",
+        });
       // notch / home-indicator safe areas when opened as an app
       const vp = document.querySelector('meta[name="viewport"]');
       const oldVp = vp?.getAttribute("content");
