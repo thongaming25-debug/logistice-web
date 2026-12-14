@@ -45415,6 +45415,9 @@ const CustomerApp = (() => {
     const seenKey = me?.id ? `cb_cust_notif_seen_${me.id}` : null;
     const latestNotifRef = useRef(0);
     useEffect(() => {
+      if (me?.id) pushResync();
+    }, [me?.id]);
+    useEffect(() => {
       if (!seenKey) return;
       try {
         setSeenAt(Number(localStorage.getItem(seenKey)) || 0);
@@ -54822,6 +54825,43 @@ const CustomerApp = (() => {
     const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
     return Uint8Array.from(raw, (c) => c.charCodeAt(0));
   };
+  // Stable id for this installed app, so the server keeps ONE subscription per
+  // device (a re-subscribe replaces the old endpoint instead of adding a 2nd).
+  const pushDeviceId = () => {
+    try {
+      let id = localStorage.getItem("cb_push_device");
+      if (!id) {
+        id =
+          (crypto.randomUUID && crypto.randomUUID()) ||
+          Date.now().toString(36) + Math.random().toString(36).slice(2);
+        localStorage.setItem("cb_push_device", id);
+      }
+      return id;
+    } catch {
+      return null;
+    }
+  };
+  const pushSaveSub = (sub) => {
+    const j = sub.toJSON();
+    return supabase.rpc("push_save_subscription", {
+      p_endpoint: j.endpoint,
+      p_p256dh: j.keys?.p256dh,
+      p_auth: j.keys?.auth,
+      p_ua: navigator.userAgent.slice(0, 200),
+      p_device: pushDeviceId(),
+    });
+  };
+  // On app open: re-save this device's current subscription (drops old
+  // duplicate endpoints of the same device on the server).
+  const pushResync = async () => {
+    try {
+      if (!supabase || !pushSupported()) return;
+      if (Notification.permission !== "granted") return;
+      const reg = await navigator.serviceWorker.getRegistration("/customer/");
+      const sub = reg && (await reg.pushManager.getSubscription());
+      if (sub) await pushSaveSub(sub);
+    } catch {}
+  };
   const pushRegistration = async () => {
     const existing =
       await navigator.serviceWorker.getRegistration("/customer/");
@@ -54893,13 +54933,7 @@ const CustomerApp = (() => {
           userVisibleOnly: true,
           applicationServerKey: keyBytes,
         });
-      const j = sub.toJSON();
-      const { error } = await supabase.rpc("push_save_subscription", {
-        p_endpoint: j.endpoint,
-        p_p256dh: j.keys?.p256dh,
-        p_auth: j.keys?.auth,
-        p_ua: navigator.userAgent.slice(0, 200),
-      });
+      const { error } = await pushSaveSub(sub);
       if (error) throw error;
       setState("on");
       emitCBToast("ok", tr("Notifications turned on", "បានបើកការជូនដំណឹង"));
