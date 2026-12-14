@@ -9074,6 +9074,9 @@ function PackageTrackingProvider({ children }) {
       supabase.removeChannel(channel);
     };
   }, [refetch]);
+  // Stage times / "Proceed By" (status_history) and anything missed while the
+  // realtime connection was down: quiet full refetch, debounced.
+  useRealtimeRefresh(["packages", "status_history", "cn_orders"], refetch, 800);
 
   // The database `packages.status` is the source of truth for the current
   // operational stage.  The old implementation always preferred the local
@@ -18577,40 +18580,156 @@ async function jzDeviceInfo() {
 const JZ_FETCHED = {};
 const JZ_DIRTY = {};
 let JZ_RT_STARTED = false;
+// Tables published to Supabase Realtime (see sql/part41_realtime_publication.sql).
 const JZ_RT_TABLES = [
   "packages",
   "status_history",
   "deliveries",
   "delivery_items",
   "cn_orders",
-  "cn_order_items",
   "cn_order_images",
   "cn_order_parcels",
+  "cn_order_history",
   "sorting_records",
   "wallet_transactions",
+  "wallet_transaction_images",
   "customers",
+  "customer_addresses",
+  "customer_devices",
+  "users",
   "audit_logs",
+  "air_orders",
+  "air_order_history",
+  "air_order_images",
+  "orders",
+  "outbound_origin",
+  "inbound_origin",
+  "withdrawal_requests",
+  "payment_transactions",
+  "cash_handovers",
+  "cash_handover_items",
+  "service_charges",
+  "loyalty_ledger",
+  "loyalty_redemptions",
+  "loyalty_accounts",
+  "packages_deleted",
+  "package_logs",
+  "sla_notifications",
 ];
-// One shared realtime channel: any change in these tables marks them "dirty",
-// so Refresh buttons only go back to the server when something really changed.
+// Live-update bus: one shared realtime channel. A change in any table marks
+// it "dirty" (so Refresh buttons know to hit the server) and is broadcast to
+// open pages as a window "jz-rt" event ({ tables: [...] }); pages listen with
+// useRealtimeRefresh(). "*" means "refetch everything" (realtime reconnected
+// or the tab came back to the foreground, so changes may have been missed).
+let JZ_RT_PENDING = new Set();
+let JZ_RT_FLUSH = null;
+function jzRtEmit(table) {
+  JZ_RT_PENDING.add(table);
+  if (JZ_RT_FLUSH) return;
+  JZ_RT_FLUSH = setTimeout(() => {
+    const tables = [...JZ_RT_PENDING];
+    JZ_RT_PENDING = new Set();
+    JZ_RT_FLUSH = null;
+    try {
+      window.dispatchEvent(new CustomEvent("jz-rt", { detail: { tables } }));
+    } catch {
+      /* old browsers: pages still refresh on focus / Refresh */
+    }
+  }, 250);
+}
+let JZ_RT_LAST_ALL = 0;
+function jzRtEmitAll() {
+  const now = Date.now();
+  if (now - JZ_RT_LAST_ALL < 5000) return;
+  JZ_RT_LAST_ALL = now;
+  JZ_RT_TABLES.forEach((t) => (JZ_DIRTY[t] = now));
+  jzRtEmit("*");
+}
 function jzEnsureRealtime() {
   if (JZ_RT_STARTED || !supabase) return;
   JZ_RT_STARTED = true;
+  let channel = null;
+  let wasSubscribed = false;
+  let retry = null;
+  const start = () => {
+    try {
+      let ch = supabase.channel(rtChannelName("jz-dirty-tables"));
+      JZ_RT_TABLES.forEach((t) => {
+        ch = ch.on(
+          "postgres_changes",
+          { event: "*", schema: "public", table: t },
+          () => {
+            JZ_DIRTY[t] = Date.now();
+            jzRtEmit(t);
+          },
+        );
+      });
+      channel = ch;
+      ch.subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          // Re-joined after a drop: anything that changed meanwhile was missed.
+          if (wasSubscribed) jzRtEmitAll();
+          wasSubscribed = true;
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          // Rebuild the channel a little later (e.g. token refreshed, network back).
+          if (retry) return;
+          retry = setTimeout(() => {
+            retry = null;
+            try {
+              if (channel) supabase.removeChannel(channel);
+            } catch {
+              /* ignore */
+            }
+            start();
+          }, 5000);
+        }
+      });
+    } catch {
+      /* realtime is best-effort: focus refetch + TTL still refresh eventually */
+    }
+  };
+  start();
   try {
-    let ch = supabase.channel(rtChannelName("jz-dirty-tables"));
-    JZ_RT_TABLES.forEach((t) => {
-      ch = ch.on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: t },
-        () => {
-          JZ_DIRTY[t] = Date.now();
-        },
-      );
-    });
-    ch.subscribe();
+    const onBack = () => {
+      if (document.visibilityState === "visible") jzRtEmitAll();
+    };
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("online", jzRtEmitAll);
   } catch {
-    /* realtime is best-effort: the TTL below still refreshes eventually */
+    /* optional */
   }
+}
+// Call `onChange` (debounced) whenever one of `tables` changes in the database,
+// from any device / user. Keeps lists, KPIs and detail pages live without a
+// page refresh. `onChange` should refetch quietly (keep rows on screen).
+function useRealtimeRefresh(tables, onChange, delay = 600) {
+  const cbRef = useRef(onChange);
+  cbRef.current = onChange;
+  const key = (tables || []).filter(Boolean).join(",");
+  useEffect(() => {
+    if (!supabase || !key) return undefined;
+    jzEnsureRealtime();
+    const want = new Set(key.split(","));
+    let timer = null;
+    const onRt = (e) => {
+      const changed = e?.detail?.tables || [];
+      if (!changed.some((t) => t === "*" || want.has(t))) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        try {
+          const r = cbRef.current?.();
+          if (r && typeof r.catch === "function") r.catch(() => {});
+        } catch {
+          /* a failed quiet refresh keeps the current rows */
+        }
+      }, delay);
+    };
+    window.addEventListener("jz-rt", onRt);
+    return () => {
+      window.removeEventListener("jz-rt", onRt);
+      clearTimeout(timer);
+    };
+  }, [key, delay]);
 }
 // True when the cached data is older than `ttl` or one of `tables` changed since.
 function jzNeedsFetch(key, tables = [], ttl = 120000) {
@@ -24273,6 +24392,12 @@ function useTableRows(path, fallbackRows) {
     refetch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tableName]);
+  // Live: refetch quietly when this table changes on any device.
+  useRealtimeRefresh(
+    tableName === "users" ? ["users", "roles"] : [tableName],
+    refetch,
+    700,
+  );
 
   async function addRow(values) {
     if (supabase) {
@@ -30691,6 +30816,7 @@ function useAirDashboardRows() {
     }
     setReady(true);
   }, []);
+  useRealtimeRefresh(["air_orders"], load, 900);
   useEffect(() => {
     load();
     const onVis = () => document.visibilityState === "visible" && load();
@@ -31906,97 +32032,105 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
   const [errors, setErrors] = useState([]);
   const [lastUpdated, setLastUpdated] = useState(null);
 
-  const load = React.useCallback(async () => {
-    if (!supabase) {
-      setErrors([
-        "Supabase is not configured. Financial figures cannot be loaded.",
+  const load = React.useCallback(
+    async (quiet) => {
+      if (!supabase) {
+        setErrors([
+          "Supabase is not configured. Financial figures cannot be loaded.",
+        ]);
+        setLoading(false);
+        return;
+      }
+      if (quiet !== true) setLoading(true);
+      const tasks = await Promise.all([
+        showChina
+          ? supabase
+              .from("cn_orders")
+              .select("*")
+              .order("created_at", { ascending: false })
+              .limit(10000)
+          : Promise.resolve({ data: [], error: null }),
+        showChina
+          ? supabase
+              .from("packages")
+              .select(
+                "id,tk,status,freight_fee,paid_amount,created_at,updated_at,customer_id,cn_order_id",
+              )
+              .order("created_at", { ascending: false })
+              .limit(20000)
+          : Promise.resolve({ data: [], error: null }),
+        supabase
+          .from("wallet_transactions")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(10000),
+        // Internal actual cost (USD) per Parse Link order. Staff-only table; a missing
+        // table / no permission just means "no costs recorded yet".
+        showChina
+          ? supabase
+              .from("cn_order_costs")
+              .select("cn_order_id,actual_cost_usd")
+              .limit(20000)
+          : Promise.resolve({ data: [], error: null }),
+        // When each Parse Link order was refunded (history rows that record the refund).
+        showChina
+          ? supabase
+              .from("cn_order_history")
+              .select("cn_order_id,event,status,created_at")
+              .or("status.ilike.%refund%,event.ilike.%refund%")
+              .order("created_at", { ascending: true })
+              .limit(20000)
+          : Promise.resolve({ data: [], error: null }),
+        // AIR Indonesia buying-service orders. Only orders with payment
+        // tracking (payment_status set) have a billed amount; older AIR rows
+        // from before payments were added are left out of money figures.
+        AIR_ENABLED
+          ? supabase
+              .from("air_orders")
+              .select(
+                "id,order_id,status,payment_status,total_due_usd,amount_paid_usd,refunded_usd,refunded_at,paid_at,created_at,updated_at",
+              )
+              .not("payment_status", "is", null)
+              .order("created_at", { ascending: false })
+              .limit(20000)
+          : Promise.resolve({ data: [], error: null }),
       ]);
+      const labels = [
+        "Parse Link Orders",
+        "Shipping fees",
+        "Wallet activity",
+        "Parse Link order costs",
+      ];
+      const nextErrors = tasks
+        .map((r, i) =>
+          r?.error && i < 3
+            ? `${labels[i]}: ${r.error.message || "Unable to load data"}`
+            : null,
+        )
+        .filter(Boolean);
+      setRows({
+        cn: tasks[0]?.data || [],
+        packages: tasks[1]?.data || [],
+        wallet: tasks[2]?.data || [],
+        costs: tasks[3]?.error ? [] : tasks[3]?.data || [],
+        refundHist: tasks[4]?.error ? [] : tasks[4]?.data || [],
+        air: tasks[5]?.error ? [] : tasks[5]?.data || [],
+      });
+      setErrors(nextErrors);
+      setLastUpdated(new Date());
       setLoading(false);
-      return;
-    }
-    setLoading(true);
-    const tasks = await Promise.all([
-      showChina
-        ? supabase
-            .from("cn_orders")
-            .select("*")
-            .order("created_at", { ascending: false })
-            .limit(10000)
-        : Promise.resolve({ data: [], error: null }),
-      showChina
-        ? supabase
-            .from("packages")
-            .select(
-              "id,tk,status,freight_fee,paid_amount,created_at,updated_at,customer_id,cn_order_id",
-            )
-            .order("created_at", { ascending: false })
-            .limit(20000)
-        : Promise.resolve({ data: [], error: null }),
-      supabase
-        .from("wallet_transactions")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(10000),
-      // Internal actual cost (USD) per Parse Link order. Staff-only table; a missing
-      // table / no permission just means "no costs recorded yet".
-      showChina
-        ? supabase
-            .from("cn_order_costs")
-            .select("cn_order_id,actual_cost_usd")
-            .limit(20000)
-        : Promise.resolve({ data: [], error: null }),
-      // When each Parse Link order was refunded (history rows that record the refund).
-      showChina
-        ? supabase
-            .from("cn_order_history")
-            .select("cn_order_id,event,status,created_at")
-            .or("status.ilike.%refund%,event.ilike.%refund%")
-            .order("created_at", { ascending: true })
-            .limit(20000)
-        : Promise.resolve({ data: [], error: null }),
-      // AIR Indonesia buying-service orders. Only orders with payment
-      // tracking (payment_status set) have a billed amount; older AIR rows
-      // from before payments were added are left out of money figures.
-      AIR_ENABLED
-        ? supabase
-            .from("air_orders")
-            .select(
-              "id,order_id,status,payment_status,total_due_usd,amount_paid_usd,refunded_usd,refunded_at,paid_at,created_at,updated_at",
-            )
-            .not("payment_status", "is", null)
-            .order("created_at", { ascending: false })
-            .limit(20000)
-        : Promise.resolve({ data: [], error: null }),
-    ]);
-    const labels = [
-      "Parse Link Orders",
-      "Shipping fees",
-      "Wallet activity",
-      "Parse Link order costs",
-    ];
-    const nextErrors = tasks
-      .map((r, i) =>
-        r?.error && i < 3
-          ? `${labels[i]}: ${r.error.message || "Unable to load data"}`
-          : null,
-      )
-      .filter(Boolean);
-    setRows({
-      cn: tasks[0]?.data || [],
-      packages: tasks[1]?.data || [],
-      wallet: tasks[2]?.data || [],
-      costs: tasks[3]?.error ? [] : tasks[3]?.data || [],
-      refundHist: tasks[4]?.error ? [] : tasks[4]?.data || [],
-      air: tasks[5]?.error ? [] : tasks[5]?.data || [],
-    });
-    setErrors(nextErrors);
-    setLastUpdated(new Date());
-    setLoading(false);
-  }, [showChina]);
+    },
+    [showChina],
+  );
 
+  useRealtimeRefresh(
+    ["cn_orders", "packages", "wallet_transactions", "air_orders"],
+    () => load(true),
+    1500,
+  );
   useEffect(() => {
     load();
-    const timer = setInterval(load, 60000);
+    const timer = setInterval(() => load(true), 60000);
     return () => clearInterval(timer);
   }, [load]);
 
@@ -45439,6 +45573,29 @@ const CustomerApp = (() => {
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [session]);
+    // Live: when staff update this customer's shipments, orders or wallet,
+    // the app refreshes by itself (Realtime only sends rows this customer
+    // may read, per RLS). The 1-minute poll above stays as a fallback.
+    useRealtimeRefresh(
+      ["packages", "status_history"],
+      () => session && loadShips(),
+      1200,
+    );
+    useRealtimeRefresh(
+      ["air_orders", "air_order_history"],
+      () => session && loadAirShips(),
+      1200,
+    );
+    useRealtimeRefresh(
+      ["cn_orders", "cn_order_parcels"],
+      () => session && loadCnOrders(),
+      1200,
+    );
+    useRealtimeRefresh(
+      ["wallet_transactions", "withdrawal_requests", "customers"],
+      () => session && loadWallet(),
+      1200,
+    );
     useEffect(() => {
       if (session) loadPromos();
       else setPromos([]);
@@ -66123,19 +66280,21 @@ function AirShipmentsPage() {
   const [viewer, setViewer] = useState(null);
   const [softSpin, setSoftSpin] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const load = React.useCallback(async () => {
+  const load = React.useCallback(async (quiet) => {
     if (!supabase) {
       setRows(airOrderLocalRows().map(normalizeAirRow));
       setLoading(false);
       return;
     }
-    setLoading(true);
+    // quiet = live refresh: keep the rows on screen, no skeleton.
+    if (quiet !== true) setLoading(true);
     setLoadError("");
     const { data, error } = await supabase
       .from("air_orders")
       .select("*")
       .order("created_at", { ascending: false });
     if (error) {
+      if (quiet === true) return;
       setLoadError(error.message);
       setLoading(false);
       return;
@@ -66151,6 +66310,11 @@ function AirShipmentsPage() {
   useEffect(() => {
     load();
   }, [load]);
+  useRealtimeRefresh(
+    ["air_orders", "air_order_images", "air_order_history"],
+    () => load(true),
+    900,
+  );
   useEffect(() => {
     setPage(0);
   }, [q, status, quick, dateRange, pageSize]);
@@ -66909,6 +67073,11 @@ function AirShipmentDetailPage() {
   useEffect(() => {
     load();
   }, [load]);
+  useRealtimeRefresh(
+    ["air_orders", "air_order_history", "air_order_images"],
+    load,
+    700,
+  );
   async function copyDetailText(value, label) {
     const ok = await cnCopyText(String(value || ""));
     emitCBToast(
@@ -74427,6 +74596,11 @@ function CnOrdersPage() {
     load();
     loadTks();
   };
+  useRealtimeRefresh(
+    ["cn_orders", "cn_order_parcels", "cn_order_images", "packages"],
+    () => refreshAll(),
+    900,
+  );
   // Exports every row matching the current filters (not just the visible page).
   const exportCurrent = () => {
     const stamp = localDayKey(new Date());
@@ -80910,6 +81084,7 @@ function useAirSlaRows() {
     setReady(true);
   }, []);
 
+  useRealtimeRefresh(["air_orders", "air_order_history"], load, 1500);
   useEffect(() => {
     load();
     const onVis = () => document.visibilityState === "visible" && load();
@@ -81631,6 +81806,7 @@ function useSlaNotifications({
       }));
     }
   }, [tk, includeResolved, limit, canAir, canChina]);
+  useRealtimeRefresh(["sla_notifications"], load, 800);
   useEffect(() => {
     load();
     const onFocus = () => document.visibilityState === "visible" && load();
@@ -85911,6 +86087,9 @@ function DeletedShipmentsPage() {
   const [err, setErr] = useState("");
   const [spin, setSpin] = useState(false);
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(["packages", "packages_deleted"], () =>
+    setReload((n) => n + 1),
+  );
   const [detailId, setDetailId] = useState(null);
   const [tab, setTab] = useState("archive");
 
@@ -86166,6 +86345,10 @@ function CashHandoverPage() {
   const [tab, setTab] = useState(canHand ? "pending" : "handovers");
   const [spin, setSpin] = useState(false);
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(
+    ["cash_handovers", "cash_handover_items", "deliveries", "delivery_items"],
+    () => setReload((n) => n + 1),
+  );
 
   // ---- To Hand Over (mine) / Outstanding (everyone) ----
   const [pend, setPend] = useState(null);
@@ -86890,6 +87073,19 @@ function BusinessOverviewPage() {
     await new Promise((r) => setTimeout(r, 650));
     setSkel(false);
   };
+  // Live: numbers follow DB changes (orders lists reload via ocNonce).
+  useRealtimeRefresh(
+    BO_TABLES,
+    () => {
+      if (!tab) return;
+      if (tab === "orders" || BO_LIST_KINDS.includes(tab)) {
+        setOcNonce((v) => v + 1);
+        return;
+      }
+      fetchNow();
+    },
+    1500,
+  );
 
   const f = data?.finance || {};
   const o = data?.operations || {};
@@ -92332,6 +92528,17 @@ function CustomerDetailPage() {
   const [routeModal, setRouteModal] = useState(false);
   const [avatarViewer, setAvatarViewer] = useState(false);
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(
+    [
+      "customers",
+      "customer_addresses",
+      "packages",
+      "air_orders",
+      "cn_orders",
+      "wallet_transactions",
+    ],
+    () => setReload((n) => n + 1),
+  );
   const canViewAir = hasPermission(user, "air_order.view");
   const canViewCnOrders = hasPermission(user, "cn_order.view");
   const [airRows, setAirRows] = useState([]); // AIR (Indonesia) orders of this customer
@@ -95276,6 +95483,10 @@ function LoyaltyPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(
+    ["loyalty_ledger", "loyalty_redemptions", "loyalty_accounts"],
+    () => setReload((n) => n + 1),
+  );
   const [rSpin, rClick] = useSoftReload(setReload, "loyalty", 0);
   const [settings, setSettings] = useState(null);
   const [rewards, setRewards] = useState([]);
@@ -97055,6 +97266,7 @@ function AuditLogsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(["audit_logs"], () => setReload((n) => n + 1));
   const [rSpin, rClick] = useSoftReload(setReload, "audit", 0);
   const [q, setQ] = useState("");
   const [moduleF, setModuleF] = useState("");
@@ -97335,6 +97547,7 @@ function DevicesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(["customer_devices"], () => setReload((n) => n + 1));
   const [field, setField] = useState("customer");
   const [q, setQ] = useState("");
   const [statusF, setStatusF] = useState("");
@@ -97673,6 +97886,9 @@ function PaymentGatewayPage() {
     to: "",
   });
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(["payment_transactions", "wallet_transactions"], () =>
+    setReload((n) => n + 1),
+  );
   const [rSpin, rClick] = useSoftReload(setReload, "pgw", 0);
 
   // overview
@@ -98756,6 +98972,9 @@ function PaymentGatewayDetailPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(["payment_transactions", "wallet_transactions"], () =>
+    setReload((n) => n + 1),
+  );
 
   useEffect(() => {
     let alive = true;
@@ -99440,6 +99659,10 @@ function PaymentsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(
+    ["payment_transactions", "wallet_transactions", "service_charges"],
+    () => setReload((n) => n + 1),
+  );
   const [rSpin, rClick] = useSoftReload(setReload, "payments", 0);
   const [tab, setTab] = useState("All");
   const [search, setSearch] = useState("");
@@ -100054,6 +100277,7 @@ function ServiceChargePage() {
   const [create, setCreate] = useState(false);
   const [action, setAction] = useState(null); // { row, mode }
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(["service_charges"], () => setReload((n) => n + 1));
   const [rSpin, rClick] = useSoftReload(setReload, "svc", 0);
 
   useEffect(() => {
@@ -100778,6 +101002,7 @@ function ServiceChargeDetailPage({ byTx = false }) {
   const [error, setError] = useState("");
   const [action, setAction] = useState(null);
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(["service_charges"], () => setReload((n) => n + 1));
 
   useEffect(() => {
     let alive = true;
@@ -101055,6 +101280,9 @@ function WithdrawalDetailPage() {
   const [tab, setTab] = useState("details");
   const [history, setHistory] = useState([]);
   const [reloadN, setReloadN] = useState(0);
+  useRealtimeRefresh(["withdrawal_requests", "wallet_transactions"], () =>
+    setReloadN((n) => n + 1),
+  );
   const [invoice, setInvoice] = useState(null);
   const company = useSystemSettings()?.company;
   const [busy, setBusy] = useState(false);
@@ -102136,6 +102364,7 @@ function WithdrawalsPage() {
   useEffect(() => {
     load(false);
   }, [load]);
+  useRealtimeRefresh(["withdrawal_requests"], () => load(false), 700);
   const count = (s) => rows.filter((r) => r.status === s).length;
   const shown = rows.filter((r) => {
     if (r.status !== tab) return false;
@@ -102335,6 +102564,10 @@ function WalletTopUpPage() {
   const [reverse, setReverse] = useState(null);
   const [debtors, setDebtors] = useState([]);
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(
+    ["wallet_transactions", "wallet_transaction_images", "customers"],
+    () => setReload((n) => n + 1),
+  );
   const [rSpin, rClick] = useSoftReload(setReload, "topup", 0);
 
   useEffect(() => {
@@ -102975,6 +103208,14 @@ function WalletTopUpDetailPage() {
   const company = useSystemSettings()?.company;
   const [copied, setCopied] = useState(false);
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(
+    [
+      "wallet_transactions",
+      "wallet_transaction_images",
+      "payment_transactions",
+    ],
+    () => setReload((n) => n + 1),
+  );
   // Online (ABA) top up: link back to its Payment Gateway record (needs gateway permission).
   const [gwPayId, setGwPayId] = useState(null);
   useEffect(() => {
@@ -108054,6 +108295,7 @@ function DeliveryPage() {
   const { packages, upsertPackage, logStatus, findPackage } =
     usePackageTracking();
   const { rows, loading, error, reload, create, patch } = useDeliveries();
+  useRealtimeRefresh(["deliveries", "delivery_items"], () => reload(), 700);
   const [refSpin, setRefSpin] = useState(false);
   const doRefresh = async () => {
     setRefSpin(true);
@@ -110869,6 +111111,10 @@ function OrderAuditingPage() {
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(15);
   const [reload, setReload] = useState(0);
+  useRealtimeRefresh(
+    ["packages", "cn_orders", "cn_order_parcels", "status_history"],
+    () => setReload((n) => n + 1),
+  );
   const [rules, setRules] = useState(false);
   const [more, setMore] = useState(null);
   const [cnUpd, setCnUpd] = useState(null); // { row, parcels }
