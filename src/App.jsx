@@ -107965,6 +107965,90 @@ function DeliveryDetailSkeleton() {
   );
 }
 
+// Mark a delivery as Delivered (proof photo, cash, TKs -> Completed, AIR
+// orders -> Complete Order). Shared by the desktop Delivery page and the
+// staff mobile app (/staff) so both always do exactly the same thing.
+async function deliveryMarkDelivered(
+  row,
+  pod,
+  { patch, packages, upsertPackage, logStatus, operator },
+) {
+  let photoPath = null;
+  if (pod.file && supabase) {
+    const ext = (pod.file.name.split(".").pop() || "jpg")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+    photoPath = `${row.id}/${Date.now()}.${ext || "jpg"}`;
+    const { error: ue } = await supabase.storage
+      .from("delivery-proof")
+      .upload(photoPath, pod.file, {
+        contentType: pod.file.type || "image/jpeg",
+      });
+    if (ue) throw new Error(`Photo upload failed: ${ue.message}`);
+  }
+  await patch(row.id, {
+    status: "Delivered",
+    delivered_at: new Date().toISOString(),
+    received_by: pod.received_by ?? null,
+    cash_collected: pod.cash_collected ?? null,
+    pod_note: pod.pod_note ?? null,
+    pod_photo_path: photoPath,
+  });
+  for (const i of row.items || []) {
+    if (isAirDeliveryItem(i.tk)) {
+      // AIR (Indonesia) order → Complete Order. Cash collected at the door
+      // settles an unpaid AIR shipping fee (like a China TK).
+      try {
+        const { data: ar } = await supabase
+          .from("air_orders")
+          .select("id,status,payment_status,ship_fee_usd,ship_paid_usd")
+          .eq("order_id", deliveryItemLabel(i.tk))
+          .maybeSingle();
+        if (ar && airShipDue(ar) > 0.005)
+          await supabase.rpc("pay_air_shipping_fee", {
+            p_air_id: ar.id,
+            p_method: "cash",
+          });
+      } catch {
+        /* recorded below or by staff later */
+      }
+      try {
+        await completeAirOrderByDelivery(
+          deliveryItemLabel(i.tk),
+          operator,
+          `Delivered ${row.delivery_no}`,
+        );
+      } catch {
+        /* the delivery itself is already recorded */
+      }
+      continue;
+    }
+    const values = { tk: i.tk, status: "Completed" };
+    const p = packages.find((x) => tkKey(x.tk) === tkKey(i.tk));
+    // Cash collected at the door settles the shipping fee.
+    if (p && shippingFeeOf(p).state === "due")
+      values.paid_amount = p.freight_fee;
+    try {
+      await upsertPackage(values);
+      logStatus(i.tk, "Completed", operator, `Delivered ${row.delivery_no}`);
+    } catch {
+      /* the delivery itself is already recorded */
+    }
+  }
+}
+
+// Failed delivery attempt (back to Pending). Shared with /staff.
+async function deliveryRecordFail(row, v) {
+  if (!supabase) throw new Error("Not available offline");
+  const { error: e } = await supabase.rpc("delivery_fail_attempt", {
+    p_id: row.id,
+    p_reason: v.reason,
+    p_note: v.note || null,
+    p_reschedule: v.reschedule,
+  });
+  if (e) throw new Error(e.message);
+}
+
 function DeliveryPage() {
   const { user } = useAuth();
   const { packages, upsertPackage, logStatus, findPackage } =
@@ -108374,14 +108458,7 @@ function DeliveryPage() {
   async function doFail(row, v) {
     if (!(canComplete || canDispatch))
       throw new Error("You do not have permission to update this delivery");
-    if (!supabase) throw new Error("Not available offline");
-    const { error: e } = await supabase.rpc("delivery_fail_attempt", {
-      p_id: row.id,
-      p_reason: v.reason,
-      p_note: v.note || null,
-      p_reschedule: v.reschedule,
-    });
-    if (e) throw new Error(e.message);
+    await deliveryRecordFail(row, v);
     await reload();
     emitCBToast(
       "ok",
@@ -108426,68 +108503,13 @@ function DeliveryPage() {
       throw new Error(
         "You do not have permission to mark deliveries as delivered",
       );
-    let photoPath = null;
-    if (pod.file && supabase) {
-      const ext = (pod.file.name.split(".").pop() || "jpg")
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, "");
-      photoPath = `${row.id}/${Date.now()}.${ext || "jpg"}`;
-      const { error: ue } = await supabase.storage
-        .from("delivery-proof")
-        .upload(photoPath, pod.file, {
-          contentType: pod.file.type || "image/jpeg",
-        });
-      if (ue) throw new Error(`Photo upload failed: ${ue.message}`);
-    }
-    await patch(row.id, {
-      status: "Delivered",
-      delivered_at: new Date().toISOString(),
-      received_by: pod.received_by ?? null,
-      cash_collected: pod.cash_collected ?? null,
-      pod_note: pod.pod_note ?? null,
-      pod_photo_path: photoPath,
+    await deliveryMarkDelivered(row, pod, {
+      patch,
+      packages,
+      upsertPackage,
+      logStatus,
+      operator,
     });
-    for (const i of row.items || []) {
-      if (isAirDeliveryItem(i.tk)) {
-        // AIR (Indonesia) order → Complete Order. Cash collected at the door
-        // settles an unpaid AIR shipping fee (like a China TK).
-        try {
-          const { data: ar } = await supabase
-            .from("air_orders")
-            .select("id,status,payment_status,ship_fee_usd,ship_paid_usd")
-            .eq("order_id", deliveryItemLabel(i.tk))
-            .maybeSingle();
-          if (ar && airShipDue(ar) > 0.005)
-            await supabase.rpc("pay_air_shipping_fee", {
-              p_air_id: ar.id,
-              p_method: "cash",
-            });
-        } catch {
-          /* recorded below or by staff later */
-        }
-        try {
-          await completeAirOrderByDelivery(
-            deliveryItemLabel(i.tk),
-            operator,
-            `Delivered ${row.delivery_no}`,
-          );
-        } catch {
-          /* the delivery itself is already recorded */
-        }
-        continue;
-      }
-      const values = { tk: i.tk, status: "Completed" };
-      const p = packages.find((x) => tkKey(x.tk) === tkKey(i.tk));
-      // Cash collected at the door settles the shipping fee.
-      if (p && shippingFeeOf(p).state === "due")
-        values.paid_amount = p.freight_fee;
-      try {
-        await upsertPackage(values);
-        logStatus(i.tk, "Completed", operator, `Delivered ${row.delivery_no}`);
-      } catch {
-        /* the delivery itself is already recorded */
-      }
-    }
     emitCBToast("ok", "Delivered", row.delivery_no);
   }
 
@@ -112873,6 +112895,2540 @@ function JenzGlobalDatePicker() {
   );
 }
 
+// ============================================================
+// STAFF MOBILE APP (route: /staff/*)
+// ------------------------------------------------------------
+// Phone-first version of the Admin/Staff side, styled like the Customer app:
+// big touch targets, bottom navigation, camera scanning, no pinch-zoom and
+// its own Home Screen app (public/staff/manifest.webmanifest + sw.js).
+// It uses the SAME staff login, permissions, Supabase tables and helper
+// functions as the desktop admin, so a scan here is exactly the same as a
+// scan on the desktop pages. Every status change records the staff email.
+// Phase 1: Home · Scan (Inbound / Outbound / W.H Arrived / Shipping To
+// Branch / W.H Received) · Search (TK / Order / Customer) · Delivery · Me.
+// ============================================================
+const STAFF_BASE = "/staff";
+const SP = (p = "") => STAFF_BASE + p;
+const STAFF_LANG_KEY = "cb_staff_lang";
+const STAFF_SCAN_MODE_KEY = "cb_staff_scan_mode";
+const SIcon = (name) => Icons[name] || Icons.Circle;
+
+const StaffCtx = createContext({ lang: "km", setLang: () => {}, tr: (e) => e });
+const useStaff = () => useContext(StaffCtx);
+
+// One entry per scan step. `perms`: the user needs ALL of them.
+const STAFF_SCAN_STEPS = [
+  {
+    key: "inbound",
+    icon: "PackagePlus",
+    en: "Inbound Origin",
+    km: "ចូលឃ្លាំងប្រភព",
+    subEn: "China / Indonesia · New TK",
+    subKm: "ចិន / ឥណ្ឌូនេស៊ី · TK ថ្មី",
+    perms: ["inbound.view", "tk.scan"],
+    tone: "#2563EB",
+  },
+  {
+    key: "outbound",
+    icon: "Send",
+    en: "Outbound Origin",
+    km: "ចេញពីឃ្លាំងប្រភព",
+    subEn: "China / Indonesia → Cambodia",
+    subKm: "ចិន / ឥណ្ឌូនេស៊ី → កម្ពុជា",
+    perms: ["outbound.view", "tk.scan"],
+    tone: "#7C3AED",
+  },
+  {
+    key: "arrived",
+    icon: "Warehouse",
+    en: "W.H Arrived",
+    km: "មកដល់ឃ្លាំងកម្ពុជា",
+    subEn: "Outbound Origin → Arrived Destination",
+    subKm: "Outbound Origin → Arrived Destination",
+    perms: ["wh_arrived.scan"],
+    tone: "#0891B2",
+  },
+  {
+    key: "branch",
+    icon: "Truck",
+    en: "Shipping To Branch",
+    km: "ដឹកទៅសាខា",
+    subEn: "Arrived Destination → Shipping To Branch",
+    subKm: "Arrived Destination → Shipping To Branch",
+    perms: ["ship_branch.scan"],
+    tone: "#EA580C",
+  },
+  {
+    key: "received",
+    icon: "Archive",
+    en: "W.H Received",
+    km: "ទទួលនៅសាខា + ធ្នើ",
+    subEn: "Receive at branch · set shelf",
+    subKm: "ទទួលនៅសាខា · ដាក់លេខធ្នើ",
+    perms: ["wh_received.assign"],
+    tone: "#059669",
+  },
+];
+const staffCanStep = (user, s) => s.perms.every((k) => hasPermission(user, k));
+const staffBy = (user) => user?.email || user?.name || "Admin";
+
+// Short error tone (two low buzzes) — success uses the normal scan beep.
+function playStaffErrorTone() {
+  try {
+    unlockScanBeep();
+    const ctx = _scanAudioCtx;
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    [0, 0.16].forEach((d) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "square";
+      osc.frequency.setValueAtTime(320, t + d);
+      g.gain.setValueAtTime(0.0001, t + d);
+      g.gain.linearRampToValueAtTime(0.5, t + d + 0.01);
+      g.gain.setValueAtTime(0.5, t + d + 0.1);
+      g.gain.linearRampToValueAtTime(0.0001, t + d + 0.12);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(t + d);
+      osc.stop(t + d + 0.13);
+    });
+  } catch {
+    /* audio not available */
+  }
+}
+
+const STAFF_CSS = `
+.stf-app{--stf-bg:#F3F4F6;--stf-card:#fff;--stf-ink:#111827;--stf-muted:#6B7280;--stf-line:#E5E7EB;--stf-y:#FFD43B;--stf-y2:#F7C500;--stf-gold:#B88400;
+  min-height:100vh;min-height:100dvh;background:var(--stf-bg);color:var(--stf-ink);
+  font-family:Inter,"Noto Sans Khmer","Khmer OS Battambang",ui-sans-serif,system-ui,-apple-system,sans-serif;
+  touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;}
+.stf-app *{box-sizing:border-box;}
+.stf-wrap{max-width:560px;margin:0 auto;padding:0 14px;}
+.stf-top{position:sticky;top:0;z-index:30;background:rgba(243,244,246,.86);backdrop-filter:blur(16px) saturate(170%);-webkit-backdrop-filter:blur(16px) saturate(170%);padding-top:env(safe-area-inset-top);}
+.stf-top-in{max-width:560px;margin:0 auto;display:flex;align-items:center;gap:10px;min-height:56px;padding:6px 14px;}
+.stf-top h1{flex:1;min-width:0;font-size:18px;font-weight:800;line-height:1.2;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.stf-iconbtn{width:44px;height:44px;flex:none;border-radius:14px;display:inline-flex;align-items:center;justify-content:center;background:#fff;border:1px solid var(--stf-line);color:var(--stf-ink);}
+.stf-iconbtn:active{transform:scale(.94);}
+.stf-hero{border-radius:24px;padding:18px;background:linear-gradient(135deg,#FFE45C 0%,#FFD43B 55%,#F7C500 100%);color:#111;box-shadow:0 14px 30px -18px rgba(150,110,0,.65);}
+.stf-card{background:var(--stf-card);border:1px solid var(--stf-line);border-radius:20px;}
+.stf-tile{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:16px;min-height:128px;text-align:left;background:#fff;border:1px solid var(--stf-line);border-radius:20px;color:var(--stf-ink);}
+.stf-tile:active,.stf-row:active{transform:scale(.98);background:#FAFAFA;}
+.stf-tile .ic,.stf-row .ic{width:44px;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#fff;flex:none;}
+.stf-row{display:flex;align-items:center;gap:12px;width:100%;padding:14px;min-height:72px;text-align:left;background:#fff;border:1px solid var(--stf-line);border-radius:18px;color:var(--stf-ink);}
+.stf-t1{font-size:16px;font-weight:800;line-height:1.25;}
+.stf-t2{font-size:13px;color:var(--stf-muted);line-height:1.35;}
+.stf-label{display:block;font-size:13px;font-weight:700;color:#374151;margin:0 0 6px;}
+.stf-input{width:100%;height:54px;border-radius:16px;border:1.5px solid #D1D5DB;background:#fff;padding:0 16px;font-size:17px !important;font-weight:600;color:var(--stf-ink);outline:none;-webkit-appearance:none;appearance:none;}
+.stf-input:focus{border-color:#111;}
+select.stf-input{padding-right:36px;background-image:linear-gradient(45deg,transparent 50%,#6B7280 50%),linear-gradient(135deg,#6B7280 50%,transparent 50%);background-position:calc(100% - 20px) 24px,calc(100% - 14px) 24px;background-size:6px 6px;background-repeat:no-repeat;}
+.stf-btn{height:54px;border-radius:16px;padding:0 18px;font-size:16px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;background:#111;color:var(--stf-y);}
+.stf-btn.is-y{background:var(--stf-y);color:#111;}
+.stf-btn.is-ghost{background:#fff;color:var(--stf-ink);border:1.5px solid var(--stf-line);}
+.stf-btn.is-red{background:#FEE2E2;color:#B91C1C;}
+.stf-btn:disabled{opacity:.5;}
+.stf-btn:active:not(:disabled){transform:scale(.97);}
+.stf-chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:2px 0;}
+.stf-chips::-webkit-scrollbar{display:none;}
+.stf-chip{flex:none;height:40px;padding:0 16px;border-radius:999px;font-size:14px;font-weight:700;background:#fff;border:1px solid var(--stf-line);color:#374151;white-space:nowrap;}
+.stf-chip.on{background:#111;color:var(--stf-y);border-color:#111;}
+.stf-nav{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:40;max-width:540px;margin:0 auto;padding:5px;border-radius:999px;
+  background:rgba(255,255,255,.78);border:1px solid rgba(17,24,39,.08);backdrop-filter:blur(18px) saturate(180%);-webkit-backdrop-filter:blur(18px) saturate(180%);
+  box-shadow:0 20px 44px -16px rgba(5,20,45,.35),0 2px 8px rgba(5,20,45,.06);display:flex;}
+.stf-nav a{flex:1 1 0;min-width:0;min-height:60px;border-radius:999px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11.5px;font-weight:700;color:#6B7280;text-decoration:none;white-space:nowrap;}
+.stf-nav a[aria-current="page"]{background:rgba(120,120,128,.13);color:var(--stf-gold);}
+.stf-nav a[aria-current="page"] svg{stroke-width:2.4;}
+.stf-nav a:active svg{transform:scale(.88);}
+.stf-pb{padding-bottom:calc(104px + env(safe-area-inset-bottom));}
+.stf-pb-sm{padding-bottom:calc(28px + env(safe-area-inset-bottom));}
+.stf-cam{position:relative;overflow:hidden;border-radius:22px;background:#000;aspect-ratio:4/3;max-height:46vh;width:100%;}
+.stf-cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
+.stf-cam .frame{position:absolute;left:7%;right:7%;top:30%;bottom:30%;border:2.5px solid rgba(255,255,255,.9);border-radius:16px;box-shadow:0 0 0 9999px rgba(0,0,0,.38);pointer-events:none;}
+.stf-cam .laser{position:absolute;left:10%;right:10%;top:50%;height:2px;background:#ef4444;box-shadow:0 0 10px #ef4444;animation:stf-laser 1.6s ease-in-out infinite;}
+@keyframes stf-laser{0%,100%{transform:translateY(-22px)}50%{transform:translateY(22px)}}
+.stf-cam.is-paused .laser{display:none;}
+.stf-cam .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;text-align:center;padding:20px;}
+.stf-flash{border-radius:18px;padding:14px 16px;display:flex;gap:12px;align-items:flex-start;animation:stf-pop .28s cubic-bezier(.22,1.3,.36,1);}
+.stf-flash.ok{background:#DCFCE7;color:#14532D;}
+.stf-flash.err{background:#FEE2E2;color:#7F1D1D;}
+.stf-flash.wait{background:#E0E7FF;color:#1E3A8A;}
+@keyframes stf-pop{from{transform:scale(.96);opacity:.3}to{transform:none;opacity:1}}
+.stf-feed li{display:flex;gap:10px;align-items:center;padding:12px 14px;border-top:1px solid #F3F4F6;}
+.stf-feed li:first-child{border-top:0;}
+.stf-kv{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-top:1px solid #F3F4F6;font-size:14.5px;}
+.stf-kv:first-child{border-top:0;}
+.stf-kv span:first-child{color:var(--stf-muted);flex:none;}
+.stf-kv span:last-child{font-weight:700;text-align:right;min-width:0;word-break:break-word;}
+.stf-switch{position:relative;width:54px;height:32px;border-radius:999px;background:#D1D5DB;flex:none;transition:background .2s;}
+.stf-switch::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .2s;}
+.stf-switch.on{background:#111;}
+.stf-switch.on::after{transform:translateX(22px);background:var(--stf-y);}
+.stf-page-in{animation:stf-in .22s ease-out;}
+@keyframes stf-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.stf-page-in,.stf-flash,.stf-cam .laser{animation:none;}}
+/* Desktop modals reused here (Inbound form, Verify, Delivered…) become full-width sheets on a phone. */
+@media (max-width:640px){
+  body.stf-on .cbx-modal-backdrop{padding:0 !important;align-items:flex-end !important;}
+  body.stf-on .cbx-modal{max-width:100vw !important;width:100vw !important;max-height:94dvh !important;border-radius:22px 22px 0 0 !important;margin:0 !important;}
+  body.stf-on .cbx-modal-body{padding-bottom:calc(16px + env(safe-area-inset-bottom));}
+  body.stf-on .cbx-modal-foot{padding-bottom:calc(14px + env(safe-area-inset-bottom));}
+  body.stf-on .cbx-modal-foot .cbx-btn{min-height:48px;flex:1;font-size:15px;}
+  body.stf-on .cbx-modal input,body.stf-on .cbx-modal select,body.stf-on .cbx-modal textarea{min-height:46px;}
+}
+body.stf-on input:not([type=checkbox]):not([type=radio]):not([type=range]),body.stf-on select,body.stf-on textarea{font-size:16px !important;}
+`;
+
+// Manifest, iOS meta, no-zoom viewport and the service worker (scope /staff/).
+function StaffPwaSetup() {
+  useEffect(() => {
+    const added = [];
+    const add = (tag, attrs) => {
+      const el = document.createElement(tag);
+      Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+      document.head.appendChild(el);
+      added.push(el);
+      return el;
+    };
+    document.body.classList.add("stf-on");
+    add("link", { rel: "manifest", href: "/staff/manifest.webmanifest" });
+    add("link", {
+      rel: "apple-touch-icon",
+      href: "/staff/icons/apple-touch-icon.png",
+    });
+    add("meta", { name: "apple-mobile-web-app-capable", content: "yes" });
+    add("meta", { name: "mobile-web-app-capable", content: "yes" });
+    add("meta", {
+      name: "apple-mobile-web-app-status-bar-style",
+      content: "default",
+    });
+    add("meta", {
+      name: "apple-mobile-web-app-title",
+      content: "Brathna Staff",
+    });
+    add("meta", { name: "theme-color", content: "#F3F4F6" });
+    const vp = document.querySelector('meta[name="viewport"]');
+    const oldVp = vp?.getAttribute("content");
+    if (vp)
+      vp.setAttribute(
+        "content",
+        "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover",
+      );
+    const de = document.documentElement;
+    const oldOsb = de.style.overscrollBehavior;
+    de.style.overscrollBehavior = "auto";
+    // iOS ignores user-scalable=no for pinch; block the gesture events too.
+    const noPinch = (e) => e.preventDefault();
+    document.addEventListener("gesturestart", noPinch);
+    if ("serviceWorker" in navigator && import.meta.env?.PROD) {
+      navigator.serviceWorker
+        .register("/staff/sw.js", { scope: "/staff/" })
+        .catch(() => {});
+    }
+    return () => {
+      document.body.classList.remove("stf-on");
+      document.removeEventListener("gesturestart", noPinch);
+      added.forEach((el) => el.remove());
+      if (vp && oldVp) vp.setAttribute("content", oldVp);
+      de.style.overscrollBehavior = oldOsb;
+    };
+  }, []);
+  return null;
+}
+
+function StaffLangProvider({ children }) {
+  const [lang, setLangState] = useState(() => {
+    try {
+      return localStorage.getItem(STAFF_LANG_KEY) || "km";
+    } catch {
+      return "km";
+    }
+  });
+  const setLang = (l) => {
+    setLangState(l);
+    try {
+      localStorage.setItem(STAFF_LANG_KEY, l);
+    } catch {
+      /* ignore */
+    }
+  };
+  const tr = (en, km) => (lang === "km" && km ? km : en);
+  return (
+    <StaffCtx.Provider value={{ lang, setLang, tr }}>
+      {children}
+    </StaffCtx.Provider>
+  );
+}
+
+function StaffBrandMark({ size = 44 }) {
+  const settings = useSystemSettings();
+  const logo =
+    settings?.company?.logoUrl || settings?.company?.logoDataUrl || "";
+  return logo ? (
+    <img
+      src={logo}
+      alt=""
+      style={{ width: size, height: size }}
+      className="rounded-2xl object-cover bg-white shrink-0"
+    />
+  ) : (
+    <span
+      style={{ width: size, height: size }}
+      className="rounded-2xl bg-black text-[#FFD43B] font-black flex items-center justify-center shrink-0"
+    >
+      B
+    </span>
+  );
+}
+
+function StaffTop({ title, back, right }) {
+  const navigate = useNavigate();
+  const Back = SIcon("ChevronLeft");
+  return (
+    <div className="stf-top">
+      <div className="stf-top-in">
+        {back && (
+          <button
+            type="button"
+            className="stf-iconbtn"
+            aria-label="Back"
+            onClick={() =>
+              window.history.length > 1 ? navigate(-1) : navigate(back)
+            }
+          >
+            <Back size={22} />
+          </button>
+        )}
+        <h1>{title}</h1>
+        {right}
+      </div>
+    </div>
+  );
+}
+
+function StaffLogin() {
+  const { user, login, logout, loading } = useAuth();
+  const { tr, lang, setLang } = useStaff();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const stray = !!user && user.isStaff !== true;
+  useEffect(() => {
+    if (!stray) return;
+    logout();
+    setBusy(false);
+    setErr(
+      tr(
+        "This account is not a staff account.",
+        "គណនីនេះមិនមែនជាគណនីបុគ្គលិកទេ។",
+      ),
+    );
+  }, [stray]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (user && user.isStaff === true) return <Navigate to={SP()} replace />;
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+    setErr("");
+    if (!email.trim() || !password)
+      return setErr(
+        tr(
+          "Enter your email and password.",
+          "សូមបញ្ចូល Email និងពាក្យសម្ងាត់។",
+        ),
+      );
+    setBusy(true);
+    const { error } = await login(email.trim(), password);
+    if (error) {
+      setBusy(false);
+      const raw = String(error.message || "");
+      setErr(
+        !raw ||
+          /invalid login credentials|invalid credentials|incorrect/i.test(raw)
+          ? tr("Wrong email or password.", "Email ឬពាក្យសម្ងាត់មិនត្រឹមត្រូវ។")
+          : raw,
+      );
+    }
+  }
+  const Eye = SIcon(show ? "EyeOff" : "Eye");
+  return (
+    <div
+      className="stf-wrap flex min-h-[100dvh] flex-col justify-center gap-6"
+      style={{
+        paddingTop: "calc(24px + env(safe-area-inset-top))",
+        paddingBottom: "calc(24px + env(safe-area-inset-bottom))",
+      }}
+    >
+      <div className="stf-hero flex items-center gap-3">
+        <StaffBrandMark size={56} />
+        <div className="min-w-0">
+          <div className="text-[20px] font-black leading-tight">
+            Brathna Logistics
+          </div>
+          <div className="text-sm font-semibold opacity-80">
+            {tr("Staff app", "កម្មវិធីបុគ្គលិក")}
+          </div>
+        </div>
+      </div>
+      <form onSubmit={submit} className="stf-card p-5 space-y-4">
+        <div className="stf-t1 text-[20px]">
+          {tr("Sign in", "ចូលប្រើប្រាស់")}
+        </div>
+        <div>
+          <label className="stf-label">Email</label>
+          <input
+            className="stf-input"
+            type="email"
+            inputMode="email"
+            autoComplete="username"
+            autoCapitalize="off"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </div>
+        <div>
+          <label className="stf-label">{tr("Password", "ពាក្យសម្ងាត់")}</label>
+          <div className="relative">
+            <input
+              className="stf-input pr-14"
+              type={show ? "text" : "password"}
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <button
+              type="button"
+              onClick={() => setShow((v) => !v)}
+              className="absolute right-1 top-1 h-[46px] w-[46px] flex items-center justify-center text-gray-500"
+              aria-label="Show password"
+            >
+              <Eye size={20} />
+            </button>
+          </div>
+        </div>
+        {err && (
+          <div className="stf-flash err text-sm font-semibold">{err}</div>
+        )}
+        <button
+          type="submit"
+          className="stf-btn w-full"
+          disabled={busy || loading}
+        >
+          {busy && <Loader2 size={18} className="animate-spin" />}
+          {tr("Sign in", "ចូល")}
+        </button>
+      </form>
+      <div className="flex justify-center">
+        <button
+          type="button"
+          className="stf-chip"
+          onClick={() => setLang(lang === "km" ? "en" : "km")}
+        >
+          {lang === "km" ? "English" : "ខ្មែរ"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function StaffShell() {
+  const { user, loading } = useAuth();
+  const { tr } = useStaff();
+  const { pathname } = useLocation();
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  if (loading)
+    return (
+      <div className="stf-wrap pt-16 space-y-3">
+        <Skeleton className="h-28 w-full rounded-3xl" />
+        <Skeleton className="h-20 w-full rounded-2xl" />
+        <Skeleton className="h-20 w-full rounded-2xl" />
+      </div>
+    );
+  if (!user || user.isStaff !== true)
+    return <Navigate to={SP("/login")} replace />;
+  const anyScan = STAFF_SCAN_STEPS.some((s) => staffCanStep(user, s));
+  const tabs = [
+    [SP(), "Home", tr("Home", "ទំព័រដើម"), true],
+    [SP("/scan"), "ScanLine", tr("Scan", "ស្កែន"), anyScan],
+    [
+      SP("/search"),
+      "Search",
+      tr("Search", "ស្វែងរក"),
+      hasPermission(user, "lookup.view") || hasPermission(user, "tk.view"),
+    ],
+    [
+      SP("/delivery"),
+      "Truck",
+      tr("Delivery", "ដឹកជញ្ជូន"),
+      hasPermission(user, "delivery.view"),
+    ],
+    [SP("/me"), "User", tr("Me", "គណនី"), true],
+  ].filter((t) => t[3]);
+  const norm = (x) => x.replace(/\/+$/, "") || "/";
+  const cur = norm(pathname);
+  const isOn = (to) =>
+    to === SP()
+      ? cur === norm(to)
+      : cur === norm(to) || cur.startsWith(to + "/");
+  // Focus pages (scanner, details) hide the dock.
+  const hideNav = /^\/staff\/(scan|tk|delivery)\/[^/]+/.test(pathname);
+  return (
+    <>
+      <div
+        key={pathname}
+        className={`stf-page-in ${hideNav ? "stf-pb-sm" : "stf-pb"}`}
+      >
+        <Outlet />
+      </div>
+      {!hideNav && (
+        <nav className="stf-nav" aria-label="Main navigation">
+          {tabs.map(([to, ic, label]) => {
+            const I = SIcon(ic);
+            return (
+              <Link
+                key={to}
+                to={to}
+                aria-current={isOn(to) ? "page" : undefined}
+              >
+                <I size={23} />
+                {label}
+              </Link>
+            );
+          })}
+        </nav>
+      )}
+    </>
+  );
+}
+
+function StaffHome() {
+  const { user } = useAuth();
+  const { tr, lang } = useStaff();
+  const navigate = useNavigate();
+  const steps = STAFF_SCAN_STEPS.filter((s) => staffCanStep(user, s));
+  const canSearch =
+    hasPermission(user, "lookup.view") || hasPermission(user, "tk.view");
+  const canDelivery = hasPermission(user, "delivery.view");
+  const SearchI = SIcon("Search");
+  const TruckI = SIcon("Truck");
+  const Chev = SIcon("ChevronRight");
+  return (
+    <div
+      className="stf-wrap space-y-4"
+      style={{ paddingTop: "calc(14px + env(safe-area-inset-top))" }}
+    >
+      <div className="stf-hero">
+        <div className="flex items-center gap-3">
+          <StaffBrandMark size={48} />
+          <div className="min-w-0 flex-1">
+            <div className="text-[13px] font-bold opacity-75">
+              Brathna Logistics
+            </div>
+            <div className="text-[19px] font-black leading-tight truncate">
+              {tr("Hello", "សួស្តី")}, {user?.name || user?.email}
+            </div>
+          </div>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2 text-[12.5px] font-bold">
+          <span className="rounded-full bg-black px-3 py-1 text-[#FFD43B]">
+            {user?.role || "Staff"}
+          </span>
+          {user?.warehouse_code && (
+            <span className="rounded-full bg-white/70 px-3 py-1">
+              {user.warehouse_code}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {canSearch && (
+        <button
+          type="button"
+          onClick={() => navigate(SP("/search"))}
+          className="stf-row"
+          style={{ minHeight: 60 }}
+        >
+          <SearchI size={22} className="text-gray-500" />
+          <span className="flex-1 text-[15px] font-semibold text-gray-500">
+            {tr("Search TK / Order / Customer", "ស្វែងរក TK / Order / អតិថិជន")}
+          </span>
+        </button>
+      )}
+
+      {steps.length > 0 && (
+        <div>
+          <div className="px-1 pb-2 text-[13px] font-extrabold uppercase tracking-wide text-gray-500">
+            {tr("Scan", "ស្កែន")}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            {steps.map((s) => {
+              const I = SIcon(s.icon);
+              return (
+                <button
+                  key={s.key}
+                  type="button"
+                  className="stf-tile"
+                  onClick={() => {
+                    unlockScanBeep();
+                    navigate(SP(`/scan/${s.key}`));
+                  }}
+                >
+                  <span className="ic" style={{ background: s.tone }}>
+                    <I size={22} />
+                  </span>
+                  <span>
+                    <span className="stf-t1 block">
+                      {lang === "km" ? s.km : s.en}
+                    </span>
+                    <span className="stf-t2 block">
+                      {lang === "km" ? s.en : s.subEn}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {canDelivery && (
+        <button
+          type="button"
+          className="stf-row"
+          onClick={() => navigate(SP("/delivery"))}
+        >
+          <span className="ic" style={{ background: "#111" }}>
+            <TruckI size={22} className="text-[#FFD43B]" />
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="stf-t1 block">
+              {tr("Delivery", "ដឹកជញ្ជូនដល់ផ្ទះ")}
+            </span>
+            <span className="stf-t2 block">
+              {tr(
+                "Dispatch · Delivered · Failed",
+                "ចេញដឹក · ដឹករួច · ដឹកមិនបាន",
+              )}
+            </span>
+          </span>
+          <Chev size={20} className="text-gray-400" />
+        </button>
+      )}
+
+      {!steps.length && !canSearch && !canDelivery && (
+        <div className="stf-card p-5 text-center stf-t2">
+          {tr(
+            "Your role has no warehouse permissions yet. Please ask Admin.",
+            "តួនាទីរបស់អ្នកមិនទាន់មានសិទ្ធិឃ្លាំងទេ។ សូមទាក់ទង Admin។",
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StaffScanHub() {
+  const { user } = useAuth();
+  const { tr, lang } = useStaff();
+  const navigate = useNavigate();
+  const steps = STAFF_SCAN_STEPS.filter((s) => staffCanStep(user, s));
+  const Chev = SIcon("ChevronRight");
+  return (
+    <>
+      <StaffTop title={tr("Scan", "ស្កែន")} />
+      <div className="stf-wrap space-y-3 pt-1">
+        <p className="stf-t2 px-1">
+          {tr(
+            "Choose the step you are working on.",
+            "ជ្រើសជំហានដែលអ្នកកំពុងធ្វើ។",
+          )}
+        </p>
+        {steps.map((s, i) => {
+          const I = SIcon(s.icon);
+          return (
+            <button
+              key={s.key}
+              type="button"
+              className="stf-row"
+              onClick={() => {
+                unlockScanBeep();
+                navigate(SP(`/scan/${s.key}`));
+              }}
+            >
+              <span className="ic" style={{ background: s.tone }}>
+                <I size={22} />
+              </span>
+              <span className="flex-1 min-w-0">
+                <span className="stf-t1 block">
+                  {i + 1}. {lang === "km" ? s.km : s.en}
+                </span>
+                <span className="stf-t2 block">
+                  {lang === "km" ? s.subKm : s.subEn}
+                </span>
+              </span>
+              <Chev size={20} className="text-gray-400" />
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+// Continuous camera scanner: stays open, reports every new code (the same
+// code is ignored for 3 s so one parcel is not scanned twice).
+function StaffCamera({ paused, onCode }) {
+  const { tr } = useStaff();
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const cbRef = useRef(onCode);
+  cbRef.current = onCode;
+  const [err, setErr] = useState("");
+  const [ready, setReady] = useState(false);
+  const [torchOk, setTorchOk] = useState(false);
+  const [torch, setTorch] = useState(false);
+  useEffect(() => {
+    let stopped = false;
+    let timer = null;
+    const seen = new Map();
+    let last = "";
+    (async () => {
+      try {
+        if (!navigator.mediaDevices?.getUserMedia)
+          throw new Error(
+            tr(
+              "This browser cannot open the camera (needs HTTPS).",
+              "Browser នេះមិនអាចបើកកាមេរ៉ាបានទេ (ត្រូវការ HTTPS)។",
+            ),
+          );
+        const detectorPromise = getCameraDetector();
+        detectorPromise.catch(() => {});
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+          },
+          audio: false,
+        });
+        if (stopped) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        const track = stream.getVideoTracks()[0];
+        try {
+          const caps = track?.getCapabilities?.() || {};
+          setTorchOk(!!caps.torch);
+          if (caps.focusMode?.includes?.("continuous"))
+            await track.applyConstraints({
+              advanced: [{ focusMode: "continuous" }],
+            });
+        } catch {
+          /* optional */
+        }
+        const video = videoRef.current;
+        video.srcObject = stream;
+        await video.play();
+        setReady(true);
+        const detector = await detectorPromise;
+        const canvas = document.createElement("canvas");
+        const cctx = canvas.getContext("2d", { willReadFrequently: true });
+        let frame = 0;
+        const tick = async () => {
+          if (stopped) return;
+          try {
+            if (
+              !pausedRef.current &&
+              video.readyState >= 2 &&
+              video.videoWidth
+            ) {
+              const vw = video.videoWidth;
+              const vh = video.videoHeight;
+              let source = video;
+              if (frame++ % 3 !== 2 && cctx) {
+                const cw = Math.round(vw * 0.94);
+                const ch = Math.round(vh * 0.5);
+                canvas.width = cw;
+                canvas.height = ch;
+                cctx.drawImage(
+                  video,
+                  Math.round((vw - cw) / 2),
+                  Math.round((vh - ch) / 2),
+                  cw,
+                  ch,
+                  0,
+                  0,
+                  cw,
+                  ch,
+                );
+                source = canvas;
+              }
+              const codes = await detector.detect(source);
+              const hit = codes?.[0];
+              const raw = hit?.rawValue?.trim();
+              if (raw) {
+                if (CAMERA_SCAN_SAFE_FORMATS.has(hit.format) || raw === last) {
+                  const now = Date.now();
+                  if (now - (seen.get(raw) || 0) > 3000 && !pausedRef.current) {
+                    seen.set(raw, now);
+                    playScanBeep();
+                    navigator.vibrate?.(60);
+                    cbRef.current(raw);
+                  }
+                  last = "";
+                } else last = raw;
+              } else last = "";
+            }
+          } catch {
+            /* single frame */
+          }
+          timer = setTimeout(tick, pausedRef.current ? 220 : 40);
+        };
+        tick();
+      } catch (e) {
+        if (stopped) return;
+        setErr(
+          e?.name === "NotAllowedError"
+            ? tr(
+                "Allow camera access in the browser settings, then try again.",
+                "សូមអនុញ្ញាតកាមេរ៉ានៅក្នុង Settings របស់ Browser រួចព្យាយាមម្តងទៀត។",
+              )
+            : e?.name === "NotFoundError"
+              ? tr("No camera found.", "រកមិនឃើញកាមេរ៉ា។")
+              : e?.message ||
+                tr("Could not open the camera.", "មិនអាចបើកកាមេរ៉ាបានទេ។"),
+        );
+      }
+    })();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  async function toggleTorch() {
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!track) return;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: !torch }] });
+      setTorch((v) => !v);
+    } catch {
+      setTorchOk(false);
+    }
+  }
+  const Zap = SIcon("Zap");
+  return (
+    <div className={`stf-cam ${paused ? "is-paused" : ""}`}>
+      <video ref={videoRef} playsInline muted />
+      {ready && !err && (
+        <>
+          <div className="frame" />
+          <div className="laser" />
+        </>
+      )}
+      {!ready && !err && (
+        <div className="msg">{tr("Opening camera…", "កំពុងបើកកាមេរ៉ា…")}</div>
+      )}
+      {err && <div className="msg">{err}</div>}
+      {ready && paused && !err && (
+        <div className="msg" style={{ background: "rgba(0,0,0,.45)" }}>
+          {tr("Paused", "ផ្អាក")}
+        </div>
+      )}
+      {torchOk && (
+        <button
+          type="button"
+          onClick={toggleTorch}
+          className={`absolute right-3 top-3 h-11 w-11 rounded-full flex items-center justify-center ${torch ? "bg-[#FFD43B] text-black" : "bg-black/50 text-white"}`}
+          aria-label="Flash"
+        >
+          <Zap size={20} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function StaffScanStep() {
+  const { step: stepKey } = useParams();
+  const step = STAFF_SCAN_STEPS.find((s) => s.key === stepKey);
+  const { user } = useAuth();
+  const { tr, lang } = useStaff();
+  const { findPackage, syncTimelineToStatus, upsertPackage, refetch } =
+    usePackageTracking();
+  const { rows: warehouseRows } = useWarehouses();
+  const by = staffBy(user);
+  const [mode, setMode] = useState(() => {
+    try {
+      return localStorage.getItem(STAFF_SCAN_MODE_KEY) || "camera";
+    } catch {
+      return "camera";
+    }
+  });
+  const setModeSaved = (m) => {
+    setMode(m);
+    try {
+      localStorage.setItem(STAFF_SCAN_MODE_KEY, m);
+    } catch {
+      /* ignore */
+    }
+  };
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const [flash, setFlash] = useState(null); // {kind, title, sub}
+  const [feed, setFeed] = useState([]);
+  const [okN, setOkN] = useState(0);
+  const [failN, setFailN] = useState(0);
+  const inputRef = useRef(null);
+  // step options
+  const [origin, setOrigin] = useState("china"); // inbound form default
+  const [inboundTk, setInboundTk] = useState("");
+  const [verifyTk, setVerifyTk] = useState(null);
+  const autoKey = "cb_scan_auto_Arrived Destination"; // same switch as desktop
+  const [autoOn, setAutoOn] = useState(() => {
+    try {
+      return localStorage.getItem(autoKey) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [shelf, setShelf] = useState("");
+  const [branchSel, setBranchSel] = useState("");
+  const branches = (warehouseRows || [])
+    .filter((w) => w.type === "cambodia" && w.status !== "Inactive")
+    .sort((a, b) => String(a.code).localeCompare(String(b.code)));
+
+  useEffect(() => {
+    refetch?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (!step) return <Navigate to={SP("/scan")} replace />;
+  if (!staffCanStep(user, step))
+    return (
+      <>
+        <StaffTop
+          title={lang === "km" ? step.km : step.en}
+          back={SP("/scan")}
+        />
+        <div className="stf-wrap">
+          <div className="stf-card p-5 stf-t2">
+            {tr(
+              "You do not have permission for this step. Please ask Admin.",
+              "អ្នកមិនមានសិទ្ធិសម្រាប់ជំហាននេះទេ។ សូមទាក់ទង Admin។",
+            )}
+          </div>
+        </div>
+      </>
+    );
+
+  const paused = busy || !!inboundTk || !!verifyTk;
+
+  function note(ok, tk, title, sub = "") {
+    setFlash({ kind: ok ? "ok" : "err", title, sub, n: Date.now() });
+    setFeed((f) =>
+      [
+        {
+          id: `${Date.now()}-${Math.random()}`,
+          ok,
+          tk,
+          title,
+          sub,
+          at: new Date(),
+        },
+        ...f,
+      ].slice(0, 30),
+    );
+    if (ok) {
+      setOkN((n) => n + 1);
+      navigator.vibrate?.(40);
+    } else {
+      setFailN((n) => n + 1);
+      navigator.vibrate?.([120, 70, 120]);
+      playStaffErrorTone();
+    }
+  }
+
+  const normShelf = (v) =>
+    String(v || "")
+      .trim()
+      .toUpperCase();
+  const shelfOk = (v) => /^[A-Z0-9][A-Z0-9\-_/]{0,11}$/.test(v);
+
+  async function processCode(raw) {
+    const code = String(raw || "").trim();
+    if (!code || busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setFlash({
+      kind: "wait",
+      title: code,
+      sub: tr("Checking…", "កំពុងពិនិត្យ…"),
+    });
+    try {
+      const pkg = findPackage(code);
+      if (step.key === "inbound") {
+        if (pkg)
+          return note(
+            false,
+            code,
+            tr("Already exists", "មានរួចហើយ"),
+            tr(
+              `TK ${pkg.tk} is already in the system (${pkg.status}).`,
+              `TK ${pkg.tk} មានក្នុងប្រព័ន្ធរួចហើយ (${pkg.status})។`,
+            ),
+          );
+        setFlash(null);
+        setInboundTk(code); // full Inbound form (handles Parse Link + AIR TKs)
+        return;
+      }
+      if (step.key === "outbound") {
+        if (!pkg) {
+          const air = await scanAirOrderStep(
+            code,
+            "Received at Indonesia Warehouse",
+            "Departed Indonesia Warehouse",
+            user,
+            "Outbound scan",
+          );
+          if (!air)
+            return note(
+              false,
+              code,
+              tr("Not found", "រកមិនឃើញ"),
+              tr(
+                `Tracking Number "${code}" is not in the system.`,
+                `រកមិនឃើញ Tracking Number "${code}" ក្នុងប្រព័ន្ធទេ។`,
+              ),
+            );
+          return note(
+            true,
+            code,
+            `AIR ${air.order_id}`,
+            "→ Departed Indonesia Warehouse",
+          );
+        }
+        if (pkg.status === "Outbound Origin")
+          return note(
+            false,
+            pkg.tk,
+            tr("Already Outbound", "បានចេញរួចហើយ"),
+            `${pkg.tk} · Outbound Origin`,
+          );
+        if (tkCustomerParts(pkg).id === "—")
+          return note(
+            false,
+            pkg.tk,
+            tr("No Customer ID", "គ្មាន Customer ID"),
+            pkg.tk,
+          );
+        if (!String(pkg.order_no || "").trim())
+          return note(
+            false,
+            pkg.tk,
+            tr("No Order ID", "គ្មាន Order ID"),
+            pkg.tk,
+          );
+        if (pkg.inbound_status && pkg.inbound_status !== "Ready for Shipment")
+          return note(
+            false,
+            pkg.tk,
+            tr("Not Ready for Shipment", "មិនទាន់ Ready for Shipment"),
+            `Inbound Status: ${pkg.inbound_status}`,
+          );
+        if (pkg.exception)
+          return note(
+            false,
+            pkg.tk,
+            "Exception",
+            tr("Resolve the exception first.", "សូមដោះស្រាយ Exception ជាមុន។"),
+          );
+        if (pkg.status && pkg.status !== "Inbound Origin")
+          return note(
+            false,
+            pkg.tk,
+            tr("Wrong status", "ស្ថានភាពមិនត្រូវ"),
+            `${tr("Current", "បច្ចុប្បន្ន")}: ${pkg.status}`,
+          );
+        await staffOutboundTk(pkg, by, { upsertPackage, syncTimelineToStatus });
+        const info = tkCustomerParts(pkg);
+        return note(
+          true,
+          pkg.tk,
+          "→ Outbound Origin",
+          `${info.id} · ${info.name} · ${pkg.order_no || ""}`,
+        );
+      }
+      if (step.key === "arrived" || step.key === "branch") {
+        const fromStatus =
+          step.key === "arrived" ? "Outbound Origin" : "Arrived Destination";
+        const toStatus =
+          step.key === "arrived" ? "Arrived Destination" : "Shipping To Branch";
+        if (!pkg) return note(false, code, tr("Not found", "រកមិនឃើញ"), code);
+        if (isIndoPkg(pkg))
+          return note(
+            false,
+            pkg.tk,
+            "Shipment Indonesia",
+            tr("Receive it at W.H Received.", "សូមទទួលនៅ W.H Received។"),
+          );
+        if (pkg.status !== fromStatus)
+          return note(
+            false,
+            pkg.tk,
+            pkg.status === toStatus
+              ? tr("Already done", "បានធ្វើរួចហើយ")
+              : tr("Wrong status", "ស្ថានភាពមិនត្រូវ"),
+            pkg.status === toStatus
+              ? `${pkg.tk} · ${toStatus}`
+              : `${tr("Current", "បច្ចុប្បន្ន")}: ${pkg.status}`,
+          );
+        if (step.key === "branch") {
+          await syncTimelineToStatus(pkg.tk, toStatus, by);
+          return note(
+            true,
+            pkg.tk,
+            `→ ${toStatus}`,
+            `${tkCustomerParts(pkg).id} · ${pkg.dest_branch_code || ""}`,
+          );
+        }
+        const sizeKnown =
+          pkgShippingMethod(pkg) === "Air"
+            ? !(pkg.freight_fee == null || pkg.freight_fee === "")
+            : !!pkg.size_class;
+        if (autoOn && hasPermission(user, "wh_arrived.auto") && sizeKnown) {
+          await syncTimelineToStatus(pkg.tk, toStatus, by);
+          return note(
+            true,
+            pkg.tk,
+            `→ ${toStatus}`,
+            `${tkCustomerParts(pkg).id} · ${pkg.dest_branch_code || ""}`,
+          );
+        }
+        if (!hasPermission(user, "wh_arrived.confirm"))
+          return note(
+            false,
+            pkg.tk,
+            tr("No permission", "គ្មានសិទ្ធិ"),
+            "wh_arrived.confirm",
+          );
+        setFlash(null);
+        setVerifyTk(pkg.tk); // Verify form (size / weight / shelf)
+        return;
+      }
+      if (step.key === "received") {
+        const sh = normShelf(shelf);
+        if (sh && !shelfOk(sh))
+          return note(
+            false,
+            code,
+            tr("Invalid shelf", "លេខធ្នើមិនត្រឹមត្រូវ"),
+            tr(
+              "Letters, numbers, - _ / (max 12)",
+              "អក្សរ លេខ - _ / (អតិបរមា 12)",
+            ),
+          );
+        if (!pkg) {
+          const air = await scanAirOrderStep(
+            code,
+            "Departed Indonesia Warehouse",
+            "Received at Cambodia Warehouse",
+            user,
+            sh ? `W.H Received · shelf ${sh}` : "W.H Received scan",
+            sh ? { shelf_number: sh } : {},
+          );
+          if (!air) return note(false, code, tr("Not found", "រកមិនឃើញ"), code);
+          return note(
+            true,
+            code,
+            `AIR ${air.order_id}`,
+            air.shelfOnly
+              ? `→ ${tr("shelf", "ធ្នើ")} ${sh}`
+              : `→ Received at Cambodia Warehouse${sh ? ` · ${sh}` : ""}`,
+          );
+        }
+        const status = String(pkg.status || "").trim();
+        if (status === WHR_STATUS) {
+          if (!sh)
+            return note(
+              false,
+              pkg.tk,
+              tr("Already received", "បានទទួលរួចហើយ"),
+              tr(
+                "Enter a shelf number to move it.",
+                "បញ្ចូលលេខធ្នើដើម្បីប្តូរធ្នើ។",
+              ),
+            );
+          const { data, error } = await supabase
+            .from("packages")
+            .update({ shelf_number: sh, updated_by: by })
+            .eq("id", pkg.id)
+            .eq("status", WHR_STATUS)
+            .select("id");
+          if (error) throw error;
+          if (!data?.length)
+            throw new Error(
+              tr(
+                "Could not save the shelf (no access).",
+                "មិនអាចរក្សាទុកធ្នើបានទេ (គ្មានសិទ្ធិ)។",
+              ),
+            );
+          await refetch?.();
+          return note(
+            true,
+            pkg.tk,
+            `→ ${tr("Shelf", "ធ្នើ")} ${sh}`,
+            tkCustomerParts(pkg).id,
+          );
+        }
+        if (
+          status !== "Shipping To Branch" &&
+          !(
+            isIndoPkg(pkg) &&
+            (status === "Outbound Origin" || status === "Arrived Destination")
+          )
+        )
+          return note(
+            false,
+            pkg.tk,
+            tr("Wrong status", "ស្ថានភាពមិនត្រូវ"),
+            `${tr("Current", "បច្ចុប្បន្ន")}: ${status || "—"}`,
+          );
+        if (!hasPermission(user, "wh_received.process"))
+          return note(
+            false,
+            pkg.tk,
+            tr("No permission", "គ្មានសិទ្ធិ"),
+            "wh_received.process",
+          );
+        const currentDest = String(
+          pkg.dest_branch_code || pkg.dest_branch || pkg.receiving_branch || "",
+        ).trim();
+        const branch = branchSel || currentDest;
+        if (!branch)
+          return note(
+            false,
+            pkg.tk,
+            tr("Select a branch", "សូមជ្រើសសាខា"),
+            tr("This TK has no receiving branch.", "TK នេះមិនមានសាខាទទួល។"),
+          );
+        if (
+          branch !== currentDest &&
+          !hasPermission(user, "order.change_branch")
+        )
+          return note(
+            false,
+            pkg.tk,
+            tr("No permission", "គ្មានសិទ្ធិ"),
+            tr(
+              "Changing the branch needs Change Branch permission.",
+              "ការប្តូរសាខាត្រូវការសិទ្ធិ Change Branch។",
+            ),
+          );
+        const branchRow = branches.find((w) => w.code === branch);
+        const { error: rcvErr } = await supabase.rpc("wh_receive_tk", {
+          p_tk: pkg.tk,
+          p_branch: branch,
+          p_branch_name: branchRow?.name || branch,
+          p_shelf: sh || null,
+          p_operator: by,
+        });
+        if (rcvErr) throw rcvErr;
+        await refetch?.();
+        return note(
+          true,
+          pkg.tk,
+          tr("Received", "បានទទួល"),
+          `${branch}${sh ? ` · ${tr("shelf", "ធ្នើ")} ${sh}` : ""}`,
+        );
+      }
+    } catch (e) {
+      note(
+        false,
+        code,
+        tr("Failed", "បរាជ័យ"),
+        e?.message || tr("Please try again.", "សូមព្យាយាមម្តងទៀត។"),
+      );
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  function submitManual(e) {
+    e.preventDefault();
+    unlockScanBeep();
+    const v = value.trim();
+    if (!v) return;
+    setValue("");
+    processCode(v);
+  }
+
+  const Cam = SIcon("Camera");
+  const Kb = SIcon("Keyboard");
+  const OkI = SIcon("CircleCheck");
+  const ErrI = SIcon("CircleX");
+  const title = lang === "km" ? step.km : step.en;
+  const showAuto =
+    step.key === "arrived" && hasPermission(user, "wh_arrived.auto");
+
+  return (
+    <>
+      <StaffTop
+        title={title}
+        back={SP("/scan")}
+        right={
+          <button
+            type="button"
+            className="stf-iconbtn"
+            aria-label={mode === "camera" ? "Keyboard" : "Camera"}
+            onClick={() =>
+              setModeSaved(mode === "camera" ? "keyboard" : "camera")
+            }
+          >
+            {mode === "camera" ? <Kb size={21} /> : <Cam size={21} />}
+          </button>
+        }
+      />
+      <div className="stf-wrap space-y-3 pt-1">
+        {/* step options */}
+        {step.key === "inbound" && (
+          <div className="stf-chips">
+            {[
+              ["china", tr("Ship from China", "ពីចិន")],
+              [
+                "indonesia",
+                tr("Ship from Indonesia (Air)", "ពីឥណ្ឌូនេស៊ី (Air)"),
+              ],
+            ].map(([k, l]) => (
+              <button
+                key={k}
+                type="button"
+                className={`stf-chip ${origin === k ? "on" : ""}`}
+                onClick={() => setOrigin(k)}
+              >
+                <OriginFlag
+                  indo={k === "indonesia"}
+                  size={18}
+                  className="mr-1.5 -mt-0.5"
+                />
+                {l}
+              </button>
+            ))}
+          </div>
+        )}
+        {showAuto && (
+          <button
+            type="button"
+            className="stf-row"
+            style={{ minHeight: 64 }}
+            onClick={() =>
+              setAutoOn((v) => {
+                try {
+                  localStorage.setItem(autoKey, v ? "0" : "1");
+                } catch {
+                  /* ignore */
+                }
+                return !v;
+              })
+            }
+          >
+            <span className="flex-1 min-w-0">
+              <span className="stf-t1 block text-[15px]">Scan Auto</span>
+              <span className="stf-t2 block">
+                {tr(
+                  "Size known → Arrived straight away. Otherwise the Verify form opens.",
+                  "មានទំហំរួច → Arrived ភ្លាម។ បើមិនទាន់មាន បើកទម្រង់ Verify។",
+                )}
+              </span>
+            </span>
+            <span
+              className={`stf-switch ${autoOn ? "on" : ""}`}
+              aria-hidden="true"
+            />
+          </button>
+        )}
+        {step.key === "received" && (
+          <div className="stf-card p-4 grid grid-cols-2 gap-3">
+            <div>
+              <label className="stf-label">{tr("Shelf", "លេខធ្នើ")}</label>
+              <input
+                className="stf-input"
+                value={shelf}
+                autoCapitalize="characters"
+                autoComplete="off"
+                placeholder="A-01"
+                onChange={(e) => setShelf(e.target.value.toUpperCase())}
+              />
+            </div>
+            <div>
+              <label className="stf-label">{tr("Branch", "សាខា")}</label>
+              <select
+                className="stf-input"
+                value={branchSel}
+                onChange={(e) => setBranchSel(e.target.value)}
+              >
+                <option value="">{tr("TK's branch", "សាខារបស់ TK")}</option>
+                {branches.map((b) => (
+                  <option key={b.code} value={b.code}>
+                    {b.code}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+
+        {mode === "camera" && (
+          <StaffCamera paused={paused} onCode={processCode} />
+        )}
+
+        <form onSubmit={submitManual} className="flex gap-2">
+          <input
+            ref={inputRef}
+            className="stf-input flex-1"
+            value={value}
+            autoFocus={mode === "keyboard"}
+            autoComplete="off"
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="go"
+            placeholder={tr(
+              "Type or scan Tracking Number",
+              "វាយ ឬស្កែន Tracking Number",
+            )}
+            onChange={(e) => setValue(e.target.value)}
+          />
+          <button
+            type="submit"
+            className="stf-btn"
+            disabled={busy || !value.trim()}
+          >
+            {busy ? <Loader2 size={18} className="animate-spin" /> : "OK"}
+          </button>
+        </form>
+
+        {flash && (
+          <div
+            key={flash.n || flash.title}
+            className={`stf-flash ${flash.kind}`}
+            role="status"
+            aria-live="polite"
+          >
+            {flash.kind === "ok" ? (
+              <OkI size={30} className="shrink-0" />
+            ) : flash.kind === "err" ? (
+              <ErrI size={30} className="shrink-0" />
+            ) : (
+              <Loader2 size={28} className="shrink-0 animate-spin" />
+            )}
+            <div className="min-w-0">
+              <div className="text-[17px] font-black leading-tight break-words">
+                {flash.title}
+              </div>
+              {flash.sub && (
+                <div className="text-[14px] font-semibold mt-0.5 break-words">
+                  {flash.sub}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="stf-card overflow-hidden">
+          <div className="flex items-center gap-2 px-4 py-3 border-b border-gray-100">
+            <span className="stf-t1 flex-1 text-[15px]">
+              {tr("This session", "ក្នុងវគ្គនេះ")}
+            </span>
+            <span className="rounded-full bg-green-100 px-2.5 py-1 text-xs font-extrabold text-green-800">
+              ✓ {okN}
+            </span>
+            <span className="rounded-full bg-red-100 px-2.5 py-1 text-xs font-extrabold text-red-700">
+              ✕ {failN}
+            </span>
+          </div>
+          {feed.length === 0 ? (
+            <div className="px-4 py-8 text-center stf-t2">
+              {tr(
+                "Scanned parcels will show here.",
+                "កញ្ចប់ដែលបានស្កែននឹងបង្ហាញនៅទីនេះ។",
+              )}
+            </div>
+          ) : (
+            <ul className="stf-feed">
+              {feed.map((r) => (
+                <li key={r.id}>
+                  {r.ok ? (
+                    <OkI size={22} className="text-green-600 shrink-0" />
+                  ) : (
+                    <ErrI size={22} className="text-red-600 shrink-0" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-extrabold truncate">
+                      {r.tk}
+                    </div>
+                    <div className="stf-t2 truncate">
+                      {r.title}
+                      {r.sub ? ` · ${r.sub}` : ""}
+                    </div>
+                  </div>
+                  <div className="text-[11px] text-gray-400 shrink-0">
+                    {r.at.toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      {step.key === "inbound" && (
+        <CreatePackageModal
+          open={!!inboundTk}
+          initialTk={inboundTk}
+          initialOrigin={origin}
+          onCreated={(saved) =>
+            note(
+              true,
+              saved?.tk || inboundTk,
+              "→ Inbound Origin",
+              `${saved?.customer || ""} ${saved?.order_no ? "· " + saved.order_no : ""}`,
+            )
+          }
+          onClose={() => {
+            setInboundTk("");
+            refetch?.();
+          }}
+        />
+      )}
+      {step.key === "arrived" && (
+        <VerifyScanModal
+          open={!!verifyTk}
+          tk={verifyTk}
+          title="Verify Scan Arrived"
+          targetStatus="Arrived Destination"
+          allowRemeasure
+          askShelf
+          onClose={() => setVerifyTk(null)}
+          onConfirmed={(tk, info) =>
+            note(
+              true,
+              tk,
+              "→ Arrived Destination",
+              [info?.customer, info?.branch].filter(Boolean).join(" · "),
+            )
+          }
+        />
+      )}
+    </>
+  );
+}
+
+// Outbound Origin for one TK — the same writes as the desktop Outbound scan
+// (stage row + package status + timeline), with the staff email as actor.
+async function staffOutboundTk(
+  pkg,
+  by,
+  { upsertPackage, syncTimelineToStatus },
+) {
+  const values = { tk: pkg.tk, method: isIndoPkg(pkg) ? "Air" : "Sea" };
+  if (supabase) {
+    const { error: stageErr } = await supabase
+      .from(pathToTable("/outbound-origin"))
+      .insert({ ...values, package_id: pkg.id, created_by: by });
+    if (stageErr) console.error("[outbound_origin] insert failed", stageErr);
+  }
+  const now = new Date().toISOString();
+  const saved = await upsertPackage({
+    ...values,
+    status: "Outbound Origin",
+    outboundAt: now,
+    updated_by: by,
+    updated_at: now,
+  });
+  await syncTimelineToStatus(pkg.tk, "Outbound Origin", by, "Outbound scan");
+  return saved;
+}
+
+// ---------- Search ----------
+function staffGuessField(q) {
+  const v = String(q || "").trim();
+  if (/^(KH-?)?\d{1,6}$/i.test(v)) return "customer";
+  if (/^(\+?855|0)\d{7,}$/.test(v.replace(/[\s-]/g, ""))) return "phone";
+  if (/^(BRTKH|BTKH|THN|CN|JZE|AIR)\d/i.test(v)) return "order";
+  return "tk";
+}
+
+async function staffLookup(query, field) {
+  const qa = String(query || "")
+    .replace(/[%_,()\\]/g, " ")
+    .trim();
+  if (!qa || !supabase) return { customers: [], pkgs: [], cns: [], airs: [] };
+  const f = field === "auto" ? staffGuessField(qa) : field;
+  let customers = [];
+  if (f === "customer" || f === "phone" || f === "name") {
+    let req = supabase
+      .from("customers")
+      .select("id, customer_code, name, phone, avatar_url");
+    if (f === "customer") {
+      const digits = qa.replace(/^KH-?/i, "");
+      if (/^\d+$/.test(digits)) {
+        const n = String(Number(digits));
+        req = req.or(
+          `customer_code.eq.${n},customer_code.eq.KH-${n.padStart(6, "0")}`,
+        );
+      } else req = req.ilike("name", `%${qa}%`);
+    } else if (f === "phone")
+      req = req.ilike("phone", `%${qa.replace(/[\s-]/g, "")}%`);
+    else req = req.ilike("name", `%${qa}%`);
+    const { data, error } = await req.limit(20);
+    if (error) throw error;
+    customers = data || [];
+  }
+  const ids = customers.map((c) => c.id).filter(Boolean);
+  const byCust = f === "customer" || f === "phone" || f === "name";
+  const pkgReq = byCust
+    ? ids.length
+      ? supabase.from("packages").select("*").in("customer_id", ids)
+      : null
+    : supabase
+        .from("packages")
+        .select("*")
+        .ilike(f === "order" ? "order_no" : "tk", `%${qa}%`);
+  const cnReq = byCust
+    ? ids.length
+      ? supabase.from("cn_orders").select("*").in("customer_id", ids)
+      : null
+    : f === "order"
+      ? supabase.from("cn_orders").select("*").ilike("order_id", `%${qa}%`)
+      : null;
+  const airReq = !AIR_ENABLED
+    ? null
+    : byCust
+      ? ids.length
+        ? supabase.from("air_orders").select("*").in("customer_id", ids)
+        : null
+      : f === "order"
+        ? supabase
+            .from("air_orders")
+            .select("*")
+            .or(`order_id.ilike.%${qa}%,shop_order_id.ilike.%${qa}%`)
+        : supabase.from("air_orders").select("*").ilike("tk", `%${qa}%`);
+  const run = (r) =>
+    r
+      ? r
+          .order("created_at", { ascending: false })
+          .limit(60)
+          .then((x) => x.data || [])
+      : Promise.resolve([]);
+  const [pkgs, cns, airs] = await Promise.all([
+    run(pkgReq),
+    run(cnReq).catch(() => []),
+    run(airReq).catch(() => []),
+  ]);
+  return { customers, pkgs, cns, airs: airs.map(normalizeAirRow), field: f };
+}
+
+function StaffSearch() {
+  const { tr } = useStaff();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const [q, setQ] = useState(params.get("q") || "");
+  const [field, setField] = useState(params.get("f") || "auto");
+  const [res, setRes] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [camOpen, setCamOpen] = useState(false);
+  async function run(v = q, f = field) {
+    const s = String(v || "").trim();
+    if (!s) return;
+    setBusy(true);
+    setErr("");
+    setParams({ q: s, f }, { replace: true });
+    try {
+      setRes(await staffLookup(s, f));
+    } catch (e) {
+      setErr(e?.message || "Search failed");
+      setRes(null);
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (params.get("q")) run(params.get("q"), params.get("f") || "auto");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const fields = [
+    ["auto", tr("Auto", "ស្វ័យប្រវត្តិ")],
+    ["tk", "TK"],
+    ["order", "Order ID"],
+    ["customer", "Customer ID"],
+    ["phone", tr("Phone", "ទូរស័ព្ទ")],
+    ["name", tr("Name", "ឈ្មោះ")],
+  ];
+  const Cam = SIcon("Camera");
+  const total = res ? res.pkgs.length + res.cns.length + res.airs.length : 0;
+  return (
+    <>
+      <StaffTop title={tr("Search", "ស្វែងរក")} />
+      <div className="stf-wrap space-y-3 pt-1">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            run();
+          }}
+          className="flex gap-2"
+        >
+          <input
+            className="stf-input flex-1"
+            value={q}
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="search"
+            placeholder={tr(
+              "TK, Order ID, Customer ID, phone…",
+              "TK, Order ID, Customer ID, ទូរស័ព្ទ…",
+            )}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          <button
+            type="button"
+            className="stf-btn is-ghost"
+            style={{ width: 54, padding: 0 }}
+            aria-label="Camera"
+            onClick={() => setCamOpen(true)}
+          >
+            <Cam size={22} />
+          </button>
+        </form>
+        <div className="stf-chips">
+          {fields.map(([k, l]) => (
+            <button
+              key={k}
+              type="button"
+              className={`stf-chip ${field === k ? "on" : ""}`}
+              onClick={() => {
+                setField(k);
+                if (q.trim()) run(q, k);
+              }}
+            >
+              {l}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="stf-btn w-full"
+          disabled={busy || !q.trim()}
+          onClick={() => run()}
+        >
+          {busy && <Loader2 size={18} className="animate-spin" />}
+          {tr("Search", "ស្វែងរក")}
+        </button>
+        {err && (
+          <div className="stf-flash err text-sm font-semibold">{err}</div>
+        )}
+        {busy && !res && (
+          <div className="space-y-2">
+            <Skeleton className="h-20 w-full rounded-2xl" />
+            <Skeleton className="h-20 w-full rounded-2xl" />
+          </div>
+        )}
+        {res && !busy && total === 0 && (
+          <div className="stf-card p-6 text-center stf-t2">
+            {tr("Nothing found.", "រកមិនឃើញទេ។")}
+          </div>
+        )}
+        {res?.customers?.length > 0 && (
+          <div className="stf-chips">
+            {res.customers.map((c) => (
+              <span
+                key={c.id}
+                className="stf-chip"
+                style={{ height: "auto", padding: "8px 14px" }}
+              >
+                <b>{fmtCustomerId(c.customer_code)}</b> · {c.name}{" "}
+                {c.phone ? `· ${c.phone}` : ""}
+              </span>
+            ))}
+          </div>
+        )}
+        {res &&
+          res.pkgs.map((p) => (
+            <button
+              key={`p-${p.id || p.tk}`}
+              type="button"
+              className="stf-row"
+              style={{ alignItems: "flex-start" }}
+              onClick={() => navigate(SP(`/tk/${encodeURIComponent(p.tk)}`))}
+            >
+              <OriginFlag indo={isIndoPkg(p)} size={22} className="mt-1" />
+              <span className="flex-1 min-w-0">
+                <span className="stf-t1 block break-all">{p.tk}</span>
+                <span className="stf-t2 block truncate">
+                  {p.customer || p.customer_id || "—"} · {p.order_no || "—"}
+                </span>
+                <span className="mt-1.5 block">
+                  <StatusBadge label={p.status} indo={isIndoPkg(p)} />
+                </span>
+              </span>
+            </button>
+          ))}
+        {res &&
+          res.airs.map((a) => (
+            <a
+              key={`a-${a.id}`}
+              className="stf-row"
+              style={{ alignItems: "flex-start" }}
+              href={`/air-shipments/${encodeURIComponent(a.order_id)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <OriginFlag indo size={22} className="mt-1" />
+              <span className="flex-1 min-w-0">
+                <span className="stf-t1 block">{a.order_id}</span>
+                <span className="stf-t2 block truncate">
+                  {PKG_TYPE.AIR} · {a.customer || "—"} {a.tk ? `· ${a.tk}` : ""}
+                </span>
+                <span className="mt-1.5 block">
+                  <AirStatusBadge status={a.status} />
+                </span>
+              </span>
+            </a>
+          ))}
+        {res &&
+          res.cns.map((c) => (
+            <a
+              key={`c-${c.id}`}
+              className="stf-row"
+              style={{ alignItems: "flex-start" }}
+              href={`/cn-orders/${encodeURIComponent(c.order_id)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <OriginFlag size={22} className="mt-1" />
+              <span className="flex-1 min-w-0">
+                <span className="stf-t1 block">{c.order_id}</span>
+                <span className="stf-t2 block truncate">
+                  Parse Link · {c.customer_name || c.customer || "—"}
+                </span>
+                <span className="mt-1.5 block">
+                  <StatusBadge label={c.status} />
+                </span>
+              </span>
+            </a>
+          ))}
+      </div>
+      <CameraScanModal
+        open={camOpen}
+        onClose={() => setCamOpen(false)}
+        onDetected={(code) => {
+          setCamOpen(false);
+          setQ(code);
+          run(code, field);
+        }}
+      />
+    </>
+  );
+}
+
+function StaffTkDetail() {
+  const { tk: tkParam } = useParams();
+  const tk = decodeURIComponent(tkParam || "");
+  const { user } = useAuth();
+  const { tr } = useStaff();
+  const { findPackage } = usePackageTracking();
+  const [row, setRow] = useState(null);
+  const [hist, setHist] = useState([]);
+  const [photos, setPhotos] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState("");
+  const [upd, setUpd] = useState(false);
+  const [nonce, setNonce] = useState(0);
+  const live = findPackage(tk);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      setErr("");
+      try {
+        const { data, error } = await supabase
+          .from("packages")
+          .select("*")
+          .eq("tk", tk)
+          .maybeSingle();
+        if (error) throw error;
+        const { data: h } = await supabase
+          .from("status_history")
+          .select("*")
+          .eq("tk", data?.tk || tk)
+          .order("created_at", { ascending: false })
+          .limit(50);
+        if (!alive) return;
+        setRow(data || null);
+        setHist(h || []);
+        setLoading(false);
+        loadPhotos(data?.tk || tk)
+          .then((p) => alive && setPhotos(p || []))
+          .catch(() => {});
+      } catch (e) {
+        if (alive) {
+          setErr(e?.message || "Load failed");
+          setLoading(false);
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [tk, nonce]);
+  const p = live ? { ...(row || {}), ...live } : row;
+  const canEditSize =
+    hasPermission(user, "tk.edit") || hasPermission(user, "tk.process");
+  const fee = p ? shippingFeeOf(p) : null;
+  const Copy = SIcon("Copy");
+  const Ext = SIcon("ExternalLink");
+  const Scale = SIcon("Scale");
+  const indo = p ? isIndoPkg(p) : false;
+  return (
+    <>
+      <StaffTop title="Tracking Number" back={SP("/search")} />
+      <div className="stf-wrap space-y-3 pt-1">
+        {loading && !p ? (
+          <>
+            <Skeleton className="h-28 w-full rounded-3xl" />
+            <Skeleton className="h-52 w-full rounded-3xl" />
+          </>
+        ) : !p ? (
+          <div className="stf-card p-6 text-center stf-t2">
+            {err ||
+              tr("Tracking Number not found.", "រកមិនឃើញ Tracking Number។")}
+          </div>
+        ) : (
+          <>
+            <div className="stf-card p-4">
+              <div className="flex items-start gap-3">
+                <OriginFlag indo={indo} size={26} className="mt-1" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[20px] font-black break-all leading-tight">
+                    {p.tk}
+                  </div>
+                  <div className="stf-t2 mt-0.5">{p.order_no || "—"}</div>
+                </div>
+                <button
+                  type="button"
+                  className="stf-iconbtn"
+                  aria-label="Copy"
+                  onClick={() => {
+                    try {
+                      navigator.clipboard?.writeText(p.tk);
+                      emitCBToast("ok", tr("Copied", "បានចម្លង"), p.tk);
+                    } catch {
+                      /* blocked */
+                    }
+                  }}
+                >
+                  <Copy size={19} />
+                </button>
+              </div>
+              <div className="mt-3">
+                <StatusBadge label={p.status} indo={indo} />
+              </div>
+            </div>
+            <div className="stf-card px-4 py-1">
+              {[
+                [tr("Customer", "អតិថិជន"), p.customer || p.customer_id || "—"],
+                [tr("Ship method", "មធ្យោបាយ"), pkgShippingMethod(p) || "—"],
+                [tr("Weight", "ទម្ងន់"), p.weight ? `${p.weight} kg` : "—"],
+                [tr("Size", "ទំហំ"), p.size_class || p.cbm || "—"],
+                [
+                  tr("Shipping fee", "ថ្លៃដឹក"),
+                  fee?.state === "none"
+                    ? "—"
+                    : `${money(fee.total)} · ${fee.state === "due" ? tr("Unpaid", "មិនទាន់បង់") + " " + money(fee.due) : tr("Paid", "បានបង់")}`,
+                ],
+                [tr("Branch", "សាខា"), p.dest_branch_code || "—"],
+                [tr("Shelf", "ធ្នើ"), p.shelf_number || "—"],
+                [tr("Created", "បង្កើត"), formatIso(p.created_at)],
+              ].map(([k, v]) => (
+                <div key={k} className="stf-kv">
+                  <span>{k}</span>
+                  <span>{v}</span>
+                </div>
+              ))}
+            </div>
+            {photos.length > 0 && (
+              <div className="stf-card p-3">
+                <div className="flex gap-2 overflow-x-auto">
+                  {photos.map((ph) => (
+                    <a
+                      key={ph.id || ph.name}
+                      href={ph.dataUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="shrink-0"
+                    >
+                      <img
+                        src={ph.dataUrl}
+                        alt=""
+                        className="h-24 w-24 rounded-xl object-cover bg-gray-100"
+                      />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              {canEditSize && (
+                <button
+                  type="button"
+                  className="stf-btn is-y"
+                  onClick={() => setUpd(true)}
+                >
+                  <Scale size={18} /> {tr("Update KG / size", "កែ KG / ទំហំ")}
+                </button>
+              )}
+              <a
+                className={`stf-btn is-ghost ${canEditSize ? "" : "col-span-2"}`}
+                href={pkgRowHref(p)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Ext size={18} /> {tr("Full page", "ទំព័រពេញ")}
+              </a>
+            </div>
+            <div className="stf-card overflow-hidden">
+              <div className="px-4 py-3 border-b border-gray-100 stf-t1 text-[15px]">
+                {tr("History", "ប្រវត្តិ")}
+              </div>
+              {hist.length === 0 ? (
+                <div className="px-4 py-6 text-center stf-t2">—</div>
+              ) : (
+                <ul className="stf-feed">
+                  {hist.map((h) => (
+                    <li
+                      key={h.id || `${h.status}-${h.created_at}`}
+                      style={{ alignItems: "flex-start" }}
+                    >
+                      <span className="mt-1.5 h-2.5 w-2.5 rounded-full bg-black shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[14.5px] font-extrabold">
+                          {(indo && INDO_STAGE_LABEL[h.status]) || h.status}
+                        </div>
+                        <div className="stf-t2 break-words">
+                          {[h.created_by, h.remark].filter(Boolean).join(" · ")}
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-gray-400 shrink-0 text-right">
+                        {formatIso(h.created_at)}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+      {upd && p && (
+        <UpdatePackageDrawer
+          pkg={p}
+          stage={p.status}
+          onClose={() => {
+            setUpd(false);
+            setNonce((n) => n + 1);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+// ---------- Delivery ----------
+function StaffDelivery() {
+  const { tr } = useStaff();
+  const navigate = useNavigate();
+  const { rows, loading, error, reload } = useDeliveries();
+  const [tab, setTab] = useState("Pending");
+  const [q, setQ] = useState("");
+  const tabs = [
+    ["Pending", tr("Pending", "រង់ចាំ")],
+    ["In Delivery", tr("In delivery", "កំពុងដឹក")],
+    ["Delivered", tr("Delivered", "ដឹករួច")],
+    ["All", tr("All", "ទាំងអស់")],
+  ];
+  const s = q.trim().toLowerCase();
+  const list = rows
+    .filter((r) => tab === "All" || r.status === tab)
+    .filter(
+      (r) =>
+        !s ||
+        [
+          r.delivery_no,
+          r.customer_name,
+          r.customer_code,
+          r.customer_phone,
+          r.receiver_phone,
+          r.address_text,
+          ...(r.items || []).map((i) => i.tk),
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(s),
+    )
+    .slice(0, 150);
+  const count = (k) => rows.filter((r) => r.status === k).length;
+  const Refresh = SIcon("RefreshCw");
+  const Pin = SIcon("MapPin");
+  return (
+    <>
+      <StaffTop
+        title={tr("Delivery", "ដឹកជញ្ជូន")}
+        right={
+          <button
+            type="button"
+            className="stf-iconbtn"
+            aria-label="Refresh"
+            onClick={() => reload()}
+          >
+            <Refresh size={20} />
+          </button>
+        }
+      />
+      <div className="stf-wrap space-y-3 pt-1">
+        <input
+          className="stf-input"
+          value={q}
+          placeholder={tr(
+            "Search delivery, customer, phone, TK",
+            "ស្វែងរក Delivery, អតិថិជន, ទូរស័ព្ទ, TK",
+          )}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <div className="stf-chips">
+          {tabs.map(([k, l]) => (
+            <button
+              key={k}
+              type="button"
+              className={`stf-chip ${tab === k ? "on" : ""}`}
+              onClick={() => setTab(k)}
+            >
+              {l}
+              {k !== "All" && k !== "Delivered" ? ` · ${count(k)}` : ""}
+            </button>
+          ))}
+        </div>
+        {error && (
+          <div className="stf-flash err text-sm font-semibold">{error}</div>
+        )}
+        {loading && !rows.length ? (
+          <div className="space-y-2">
+            <Skeleton className="h-24 w-full rounded-2xl" />
+            <Skeleton className="h-24 w-full rounded-2xl" />
+          </div>
+        ) : list.length === 0 ? (
+          <div className="stf-card p-6 text-center stf-t2">
+            {tr("No deliveries here.", "មិនមាន Delivery ទេ។")}
+          </div>
+        ) : (
+          list.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              className="stf-row"
+              style={{ alignItems: "flex-start" }}
+              onClick={() => navigate(SP(`/delivery/${r.id}`))}
+            >
+              <span className="flex-1 min-w-0">
+                <span className="flex items-center gap-2">
+                  <span className="stf-t1 flex-1 truncate">
+                    {r.customer_name}
+                  </span>
+                  <DeliveryStatusBadge status={r.status} />
+                </span>
+                <span className="stf-t2 block mt-0.5">
+                  {r.delivery_no} · {fmtCustomerId(r.customer_code)} ·{" "}
+                  {(r.items || []).length} TK
+                </span>
+                {r.address_text && (
+                  <span className="stf-t2 mt-1 flex items-start gap-1">
+                    <Pin size={14} className="mt-0.5 shrink-0" />
+                    <span className="line-clamp-2">{r.address_text}</span>
+                  </span>
+                )}
+                {r.payment_type === "cod" && Number(r.cash_to_collect) > 0 && (
+                  <span className="mt-1.5 inline-block rounded-full bg-black px-2.5 py-1 text-xs font-extrabold text-[#FFD43B]">
+                    COD {money(r.cash_to_collect)}
+                  </span>
+                )}
+              </span>
+            </button>
+          ))
+        )}
+      </div>
+    </>
+  );
+}
+
+function StaffDeliveryDetail() {
+  const { id } = useParams();
+  const { user } = useAuth();
+  const { tr } = useStaff();
+  const { packages, upsertPackage, logStatus, findPackage } =
+    usePackageTracking();
+  const { rows, loading, reload, patch } = useDeliveries();
+  const { rows: couriers } = useCouriers();
+  const [modal, setModal] = useState(null); // dispatch | delivered | fail
+  const row = rows.find((r) => String(r.id) === String(id));
+  const airOf = useAirDeliveryInfo((row?.items || []).map((i) => i.tk));
+  const by = staffBy(user);
+  const canDispatch = hasPermission(user, "delivery.dispatch");
+  const canComplete = hasPermission(user, "delivery.complete");
+  const Phone = SIcon("Phone");
+  const Nav = SIcon("Navigation");
+  if (!row)
+    return (
+      <>
+        <StaffTop title={tr("Delivery", "ដឹកជញ្ជូន")} back={SP("/delivery")} />
+        <div className="stf-wrap">
+          {loading ? (
+            <Skeleton className="h-40 w-full rounded-3xl" />
+          ) : (
+            <div className="stf-card p-6 text-center stf-t2">
+              {tr("Delivery not found.", "រកមិនឃើញ Delivery។")}
+            </div>
+          )}
+        </div>
+      </>
+    );
+  const phone = row.receiver_phone || row.customer_phone || "";
+  const active = row.status === "Pending" || row.status === "In Delivery";
+  const isCod = row.payment_type === "cod" && Number(row.cash_to_collect) > 0;
+  return (
+    <>
+      <StaffTop title={row.delivery_no} back={SP("/delivery")} />
+      <div className="stf-wrap space-y-3 pt-1">
+        <div className="stf-card p-4">
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="text-[19px] font-black leading-tight">
+                {row.receiver_name || row.customer_name}
+              </div>
+              <div className="stf-t2">
+                {fmtCustomerId(row.customer_code)} · {row.customer_name}
+              </div>
+            </div>
+            <DeliveryStatusBadge status={row.status} />
+          </div>
+          {row.address_text && (
+            <div className="mt-3 text-[15px] font-semibold leading-snug">
+              {row.address_text}
+            </div>
+          )}
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <a
+              className={`stf-btn is-ghost ${phone ? "" : "pointer-events-none opacity-50"}`}
+              href={phone ? `tel:${phone}` : undefined}
+            >
+              <Phone size={18} /> {phone || tr("No phone", "គ្មានលេខ")}
+            </a>
+            <a
+              className="stf-btn is-ghost"
+              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(row.address_text || "")}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <Nav size={18} /> {tr("Map", "ផែនទី")}
+            </a>
+          </div>
+        </div>
+        <div className="stf-card px-4 py-1">
+          {[
+            [
+              tr("Payment", "ការបង់ប្រាក់"),
+              row.payment_type === "cod" ? "COD" : "Wallet",
+            ],
+            [tr("Delivery fee", "ថ្លៃដឹកដល់ផ្ទះ"), money(row.delivery_fee)],
+            isCod && [
+              tr("Cash to collect", "ប្រាក់ត្រូវប្រមូល"),
+              money(row.cash_to_collect),
+            ],
+            row.driver && [tr("Courier", "អ្នកដឹក"), row.driver],
+            row.kh_branch_code && [tr("Branch", "សាខា"), row.kh_branch_code],
+            row.note && [tr("Note", "កំណត់ចំណាំ"), row.note],
+          ]
+            .filter(Boolean)
+            .map(([k, v]) => (
+              <div key={k} className="stf-kv">
+                <span>{k}</span>
+                <span>{v}</span>
+              </div>
+            ))}
+        </div>
+        <div className="stf-card overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-100 stf-t1 text-[15px]">
+            {tr("Parcels", "កញ្ចប់")} · {(row.items || []).length}
+          </div>
+          <ul className="stf-feed">
+            {(row.items || []).map((i) => {
+              const air = airOf(i.tk);
+              const p = air ? null : findPackage(i.tk);
+              const fee = p ? shippingFeeOf(p) : null;
+              const due = air
+                ? airShipDue(air)
+                : fee?.state === "due"
+                  ? fee.due
+                  : 0;
+              return (
+                <li key={i.id || i.tk}>
+                  <OriginFlag indo={!!air || (p && isIndoPkg(p))} size={20} />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[15px] font-extrabold break-all">
+                      {air ? air.tk || air.order_id : i.tk}
+                    </div>
+                    <div className="mt-1">
+                      {air ? (
+                        <AirStatusBadge status={air.status} />
+                      ) : p ? (
+                        <StatusBadge label={p.status} indo={isIndoPkg(p)} />
+                      ) : null}
+                    </div>
+                  </div>
+                  {due > 0 && (
+                    <span className="rounded-full bg-red-100 px-2.5 py-1 text-xs font-extrabold text-red-700 shrink-0">
+                      {money(due)}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+        {active && (
+          <div className="space-y-2">
+            {row.status === "Pending" && canDispatch && (
+              <button
+                type="button"
+                className="stf-btn w-full"
+                onClick={() => setModal("dispatch")}
+              >
+                {tr("Start delivery", "ចេញដឹក")}
+              </button>
+            )}
+            {canComplete && (
+              <button
+                type="button"
+                className="stf-btn is-y w-full"
+                onClick={() => setModal("delivered")}
+              >
+                {tr("Delivered", "ដឹករួចរាល់")}
+              </button>
+            )}
+            {(canComplete || canDispatch) && (
+              <button
+                type="button"
+                className="stf-btn is-red w-full"
+                onClick={() => setModal("fail")}
+              >
+                {tr("Could not deliver", "ដឹកមិនបាន")}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {modal === "dispatch" && (
+        <DeliveryDispatchModal
+          row={row}
+          couriers={couriers}
+          onClose={() => setModal(null)}
+          onConfirm={async (r, courier) => {
+            await patch(r.id, {
+              status: "In Delivery",
+              driver: (courier?.name || "").trim(),
+              courier_id: courier?.id || null,
+              dispatched_at: new Date().toISOString(),
+            });
+            emitCBToast("ok", "In Delivery", r.delivery_no);
+          }}
+        />
+      )}
+      {modal === "delivered" && (
+        <DeliveredModal
+          row={row}
+          onClose={() => setModal(null)}
+          onConfirm={async (r, pod) => {
+            await deliveryMarkDelivered(r, pod, {
+              patch,
+              packages,
+              upsertPackage,
+              logStatus,
+              operator: by,
+            });
+            emitCBToast("ok", "Delivered", r.delivery_no);
+          }}
+        />
+      )}
+      {modal === "fail" && (
+        <DeliveryFailModal
+          row={row}
+          onClose={() => setModal(null)}
+          onConfirm={async (r, v) => {
+            await deliveryRecordFail(r, v);
+            await reload();
+            emitCBToast(
+              "ok",
+              tr("Failed attempt recorded", "បានកត់ត្រាការដឹកមិនបាន"),
+              r.delivery_no,
+            );
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function StaffMe() {
+  const { user, logout } = useAuth();
+  const { tr, lang, setLang } = useStaff();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const Out = SIcon("LogOut");
+  const Mon = SIcon("Monitor");
+  const Lang = SIcon("Languages");
+  const Phone = SIcon("Smartphone");
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent);
+  return (
+    <>
+      <StaffTop title={tr("Me", "គណនី")} />
+      <div className="stf-wrap space-y-3 pt-1">
+        <div className="stf-hero flex items-center gap-3">
+          {user?.avatar_url ? (
+            <img
+              src={user.avatar_url}
+              alt=""
+              className="h-14 w-14 rounded-2xl object-cover"
+            />
+          ) : (
+            <span className="h-14 w-14 rounded-2xl bg-black text-[#FFD43B] text-xl font-black flex items-center justify-center">
+              {String(user?.name || user?.email || "?")
+                .slice(0, 1)
+                .toUpperCase()}
+            </span>
+          )}
+          <div className="min-w-0">
+            <div className="text-[18px] font-black truncate">
+              {user?.name || "—"}
+            </div>
+            <div className="text-sm font-semibold opacity-80 truncate">
+              {user?.email}
+            </div>
+            <div className="text-xs font-bold mt-0.5">{user?.role}</div>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="stf-row"
+          onClick={() => setLang(lang === "km" ? "en" : "km")}
+        >
+          <span className="ic" style={{ background: "#111" }}>
+            <Lang size={21} className="text-[#FFD43B]" />
+          </span>
+          <span className="flex-1 stf-t1">{tr("Language", "ភាសា")}</span>
+          <span className="stf-t2 font-bold">
+            {lang === "km" ? "ខ្មែរ" : "English"}
+          </span>
+        </button>
+        <div className="stf-row" style={{ alignItems: "flex-start" }}>
+          <span className="ic" style={{ background: "#111" }}>
+            <Phone size={21} className="text-[#FFD43B]" />
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="stf-t1 block">
+              {tr("Install on Home Screen", "ដំឡើងលើ Home Screen")}
+            </span>
+            <span className="stf-t2 block">
+              {ios
+                ? tr(
+                    "Safari → Share → Add to Home Screen",
+                    "Safari → Share → Add to Home Screen",
+                  )
+                : tr(
+                    "Chrome menu ⋮ → Install app",
+                    "Chrome ម៉ឺនុយ ⋮ → Install app",
+                  )}
+            </span>
+          </span>
+        </div>
+        <button type="button" className="stf-row" onClick={() => navigate("/")}>
+          <span className="ic" style={{ background: "#111" }}>
+            <Mon size={21} className="text-[#FFD43B]" />
+          </span>
+          <span className="flex-1 stf-t1">
+            {tr("Open desktop admin", "បើក Admin កុំព្យូទ័រ")}
+          </span>
+        </button>
+        <button
+          type="button"
+          className="stf-btn is-ghost w-full"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            await logout();
+            navigate(SP("/login"), { replace: true });
+          }}
+        >
+          <Out size={18} /> {tr("Log out", "ចាកចេញ")}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function StaffMobileApp() {
+  return (
+    <AuthProvider>
+      <AdminPrefsProvider>
+        <PackageTrackingProvider>
+          <StaffLangProvider>
+            <StaffPwaSetup />
+            <div className="stf-app">
+              <style>{STAFF_CSS}</style>
+              <Routes>
+                <Route path="login" element={<StaffLogin />} />
+                <Route element={<StaffShell />}>
+                  <Route index element={<StaffHome />} />
+                  <Route path="scan" element={<StaffScanHub />} />
+                  <Route path="scan/:step" element={<StaffScanStep />} />
+                  <Route path="search" element={<StaffSearch />} />
+                  <Route path="tk/:tk" element={<StaffTkDetail />} />
+                  <Route path="delivery" element={<StaffDelivery />} />
+                  <Route
+                    path="delivery/:id"
+                    element={<StaffDeliveryDetail />}
+                  />
+                  <Route path="me" element={<StaffMe />} />
+                </Route>
+                <Route path="*" element={<Navigate to={SP()} replace />} />
+              </Routes>
+            </div>
+          </StaffLangProvider>
+        </PackageTrackingProvider>
+      </AdminPrefsProvider>
+    </AuthProvider>
+  );
+}
+
 function App() {
   return (
     <>
@@ -112883,6 +115439,7 @@ function App() {
       <JenzGlobalDatePicker />
       <Routes>
         <Route path="/customer/*" element={<CustomerApp />} />
+        <Route path="/staff/*" element={<StaffMobileApp />} />
         <Route path="/*" element={<AdminApp />} />
       </Routes>
     </>
