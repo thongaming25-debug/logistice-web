@@ -44438,12 +44438,43 @@ const CustomerApp = (() => {
     };
     // Paint the page behind the portal too (overscroll / wide screens), and
     // restore it when leaving the portal so Admin/Staff are unaffected.
+    // iPhone status bar: iOS 26 tints it from the body background (theme-color
+    // is ignored) and a full-screen fixed element (the yellow splash) can leave
+    // it stuck yellow. Keep html/body = header colour for the active theme and
+    // re-apply after the splash and whenever the app comes back to the front.
     useEffect(() => {
-      if (!dark) return;
-      const prev = document.body.style.backgroundColor;
-      document.body.style.backgroundColor = "#0f0f0f";
+      const html = document.documentElement;
+      const body = document.body;
+      const prevH = html.style.backgroundColor;
+      const prevB = body.style.backgroundColor;
+      const c = dark ? "#161616" : "#ffffff";
+      const nudge = dark ? "#161617" : "#fffffe";
+      const apply = () => {
+        html.style.backgroundColor = c;
+        body.style.backgroundColor = c;
+        document
+          .querySelectorAll('meta[name="theme-color"]')
+          .forEach((m) => m.setAttribute("content", c));
+      };
+      // a real colour change makes iOS sample the status bar again
+      const refresh = () => {
+        body.style.backgroundColor = nudge;
+        html.style.backgroundColor = nudge;
+        requestAnimationFrame(() => requestAnimationFrame(apply));
+      };
+      apply();
+      const timers = [600, 2100, 3000].map((ms) => setTimeout(refresh, ms));
+      const onVis = () => {
+        if (document.visibilityState === "visible") refresh();
+      };
+      document.addEventListener("visibilitychange", onVis);
+      window.addEventListener("pageshow", onVis);
       return () => {
-        document.body.style.backgroundColor = prev;
+        timers.forEach(clearTimeout);
+        document.removeEventListener("visibilitychange", onVis);
+        window.removeEventListener("pageshow", onVis);
+        html.style.backgroundColor = prevH;
+        body.style.backgroundColor = prevB;
       };
     }, [dark]);
     // tr(english, khmer) → the text for the active language (never mixed)
