@@ -44449,17 +44449,28 @@ const CustomerApp = (() => {
       const prevB = body.style.backgroundColor;
       const c = dark ? "#161616" : "#ffffff";
       const nudge = dark ? "#161617" : "#fffffe";
+      // Installed app (PWA) on iPhone: the status bar follows <meta theme-color>
+      // and falls back to the manifest colour; iOS only re-reads it when the
+      // tag really changes, so swap in a fresh tag instead of editing in place.
+      const setMeta = (col) => {
+        document
+          .querySelectorAll('meta[name="theme-color"]')
+          .forEach((m) => m.remove());
+        const m = document.createElement("meta");
+        m.setAttribute("name", "theme-color");
+        m.setAttribute("content", col);
+        document.head.appendChild(m);
+      };
       const apply = () => {
         html.style.backgroundColor = c;
         body.style.backgroundColor = c;
-        document
-          .querySelectorAll('meta[name="theme-color"]')
-          .forEach((m) => m.setAttribute("content", c));
+        setMeta(c);
       };
       // a real colour change makes iOS sample the status bar again
       const refresh = () => {
         body.style.backgroundColor = nudge;
         html.style.backgroundColor = nudge;
+        setMeta(nudge);
         requestAnimationFrame(() => requestAnimationFrame(apply));
       };
       apply();
@@ -54577,7 +54588,10 @@ const CustomerApp = (() => {
         name: "apple-mobile-web-app-title",
         content: "BT Logistics",
       });
-      add("meta", { name: "theme-color", content: "#f3f6fb" });
+      add("meta", {
+        name: "theme-color",
+        content: document.body.style.backgroundColor || "#161616",
+      });
       // notch / home-indicator safe areas when opened as an app
       const vp = document.querySelector('meta[name="viewport"]');
       const oldVp = vp?.getAttribute("content");
