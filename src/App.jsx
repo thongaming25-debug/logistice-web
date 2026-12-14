@@ -17447,13 +17447,14 @@ function WHReceivedPage() {
     supabase
       .from("air_orders")
       .select(
-        "id,order_id,customer,tk,status,product_name,weight_kg,ship_fee_usd,ship_paid_usd,kh_branch_code,shelf_number,updated_by,created_by,created_at,updated_at",
+        "id,order_id,customer,customer_id,tk,status,product_name,weight_kg,ship_fee_usd,ship_paid_usd,kh_branch_code,shelf_number,updated_by,created_by,created_at,updated_at",
       )
       .eq("status", "Received at Cambodia Warehouse")
       .order("updated_at", { ascending: false })
       .limit(500)
-      .then(({ data }) => {
-        if (alive) setAirRows((data || []).map(airAsPackageRow));
+      .then(async ({ data }) => {
+        const rows = await airRowsWithBranch(data);
+        if (alive) setAirRows(rows);
       });
     return () => {
       alive = false;
@@ -25806,10 +25807,43 @@ const AIR_STAGE_LIST_PAGES = {
   ],
 };
 // AIR order → the row shape the Packages / TK tables read.
+// AIR rows have no stored branch until staff set one: use the customer's
+// default address branch (same fallback as the AIR detail page) so the
+// Route reads "ID-WH-01 → <branch>" like Shipment Indonesia.
+async function airRowsWithBranch(rows) {
+  const list = rows || [];
+  const need = [
+    ...new Set(
+      list
+        .filter((r) => !r.kh_branch_code && r.customer_id)
+        .map((r) => r.customer_id),
+    ),
+  ];
+  const byCust = {};
+  if (need.length && supabase) {
+    const { data } = await supabase
+      .from("customer_addresses")
+      .select("customer_id,kh_branch_code,is_default")
+      .in("customer_id", need);
+    (data || []).forEach((a) => {
+      if (!a.kh_branch_code) return;
+      if (a.is_default || !byCust[a.customer_id])
+        byCust[a.customer_id] = a.kh_branch_code;
+    });
+  }
+  return list.map((r) =>
+    airAsPackageRow({
+      ...r,
+      status: canonicalAirStatus(r.status),
+      _default_branch: byCust[r.customer_id] || "",
+    }),
+  );
+}
 function airAsPackageRow(r) {
   const tks = String(r.tk || "")
     .split(/[\s,;/]+/)
     .filter(Boolean);
+  const originWh = [...INDO_WH_CODES][0] || "ID-WH-01";
   const row = decoratePackageRow({
     id: `air-${r.id}`,
     tk: tks[0] || "—",
@@ -25821,7 +25855,9 @@ function airAsPackageRow(r) {
     weight: r.weight_kg,
     freight_fee: r.ship_fee_usd,
     paid_amount: r.ship_paid_usd,
-    dest_branch_code: r.kh_branch_code || "",
+    dest_branch_code: r.kh_branch_code || r._default_branch || "",
+    origin_wh_code: originWh,
+    origin_country: "Indonesia",
     shelf_number: r.shelf_number || "",
     status: r.status,
     created_by: r.created_by || "",
@@ -25838,7 +25874,7 @@ function airAsPackageRow(r) {
     type: PKG_TYPE.AIR,
     ship_method: "Air",
     cargo: r.product_name || "Parse Link Indonesia",
-    warehouse: "Indonesia",
+    warehouse: originWh,
   };
 }
 
@@ -28315,20 +28351,16 @@ function ListPage({
     supabase
       .from("air_orders")
       .select(
-        "id,order_id,customer,tk,status,product_name,weight_kg,ship_fee_usd,ship_paid_usd,kh_branch_code,shelf_number,updated_by,created_by,created_at,updated_at",
+        "id,order_id,customer,customer_id,tk,status,product_name,weight_kg,ship_fee_usd,ship_paid_usd,kh_branch_code,shelf_number,updated_by,created_by,created_at,updated_at",
       )
       .in("status", [].concat(airStageOfPage))
       .order(Array.isArray(airStageOfPage) ? "created_at" : "updated_at", {
         ascending: false,
       })
       .limit(Array.isArray(airStageOfPage) ? 1000 : 300)
-      .then(({ data }) => {
-        if (alive)
-          setAirStageRows(
-            (data || []).map((r) =>
-              airAsPackageRow({ ...r, status: canonicalAirStatus(r.status) }),
-            ),
-          );
+      .then(async ({ data }) => {
+        const rows = await airRowsWithBranch(data);
+        if (alive) setAirStageRows(rows);
       });
     return () => {
       alive = false;
