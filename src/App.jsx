@@ -13497,13 +13497,77 @@ function getCameraDetector() {
 
 // "Beep!" like a supermarket scanner. iOS only allows audio after a tap, so
 // unlockScanBeep() must be called from a click/touch handler.
+// iPhone silent switch: Web Audio is muted when the ring/silent switch is on
+// silent, because Safari uses the "ambient" audio session. Two fixes:
+//  1) iOS 17+: navigator.audioSession.type = "playback" (plays when silent).
+//  2) Older iOS: keep a silent looping <audio> element playing (started from a
+//     tap). A playing media element moves the page to the "playback" session,
+//     so the Web Audio beep is heard in silent mode too.
+// Note: "playback" pauses music from other apps while the scanner page is open.
 let _scanAudioCtx = null;
+let _scanSilentEl = null;
+function _silentWavUrl() {
+  // 0.5 s of 8 kHz mono 8-bit silence (value 128), built once in memory.
+  const n = 4000;
+  const buf = new ArrayBuffer(44 + n);
+  const v = new DataView(buf);
+  const w = (o, str) =>
+    [...str].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, "RIFF");
+  v.setUint32(4, 36 + n, true);
+  w(8, "WAVE");
+  w(12, "fmt ");
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true);
+  v.setUint32(28, 8000, true);
+  v.setUint16(32, 1, true);
+  v.setUint16(34, 8, true);
+  w(36, "data");
+  v.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+function _scanPlayThroughSilent() {
+  try {
+    const as = navigator.audioSession;
+    if (as && "type" in as) {
+      if (as.type !== "playback") as.type = "playback";
+      return;
+    }
+  } catch {
+    /* fall back to the <audio> trick */
+  }
+  try {
+    if (!_scanSilentEl) {
+      const a = document.createElement("audio");
+      a.setAttribute("x-webkit-airplay", "deny");
+      a.setAttribute("playsinline", "");
+      a.preload = "auto";
+      a.loop = true;
+      a.src = _silentWavUrl();
+      _scanSilentEl = a;
+    }
+    if (_scanSilentEl.paused) {
+      const p = _scanSilentEl.play();
+      if (p && p.catch) p.catch(() => {});
+    }
+  } catch {
+    /* audio not available */
+  }
+}
 function unlockScanBeep() {
   try {
+    _scanPlayThroughSilent();
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     if (!_scanAudioCtx) _scanAudioCtx = new AC();
-    if (_scanAudioCtx.state === "suspended") _scanAudioCtx.resume();
+    if (
+      _scanAudioCtx.state === "suspended" ||
+      _scanAudioCtx.state === "interrupted"
+    )
+      _scanAudioCtx.resume();
   } catch {
     /* audio not available */
   }
@@ -57974,6 +58038,7 @@ function CustomerBotCard({ canManage }) {
               ["package", "Shipment / Parse Link (Tracking Number)"],
               ["cn", "Parse Link order"],
               ["air", "AIR Indonesia order"],
+              ["indo", "AIR Shipment (Indonesia Tracking Number)"],
             ].map(([kind, title]) => (
               <div
                 key={kind}
@@ -82386,11 +82451,17 @@ const PUSH_EVENT_GROUPS = [
     title: "AIR Indonesia",
     hint: "Sent when an AIR order moves to each step",
   },
+  {
+    key: "indo",
+    title: "AIR Shipment (Indonesia TK)",
+    hint: "Sent when an Indonesia Tracking Number moves to each step",
+  },
   { key: "wallet", title: "Wallet", hint: "Customer wallet" },
 ];
 function pushEventGroup(key) {
   if (key === "air_status") return "hidden";
   if (key.startsWith("air_")) return "air";
+  if (key.startsWith("indo_")) return "indo";
   if (key.startsWith("wallet")) return "wallet";
   if (key.startsWith("order_")) return "orders";
   return "shipment";
@@ -114642,9 +114713,22 @@ function StaffScanStep() {
           </div>
         )}
 
-        {mode === "camera" && (
-          <StaffCamera paused={paused} onCode={processCode} />
-        )}
+        {/* While a form (Create TK / Verify) is open the camera is switched
+            OFF (stream stopped), so the phone does not heat up. It turns
+            back on by itself when the form closes. */}
+        {mode === "camera" &&
+          (inboundTk || verifyTk ? (
+            <div className="stf-cam is-paused">
+              <div className="msg" style={{ background: "rgba(0,0,0,.55)" }}>
+                {tr(
+                  "Camera off while the form is open",
+                  "កាមេរ៉ាបិទសិន ពេលកំពុងបើក Form",
+                )}
+              </div>
+            </div>
+          ) : (
+            <StaffCamera paused={paused} onCode={processCode} />
+          ))}
 
         <form onSubmit={submitManual} className="flex gap-2">
           <input
