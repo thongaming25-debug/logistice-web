@@ -3058,9 +3058,29 @@ async function fetchSystemSettingsRemote() {
     .select("company,shipping,label")
     .eq("id", 1)
     .maybeSingle();
-  if (error) throw error;
-  if (!data) return null;
-  const normalized = mergeSystemSettings(data);
+  let row = data;
+  // Signed-in customers can't read system_settings (staff-only RLS guard), so
+  // they would keep an old cached brand forever. Company info is public (anon
+  // can read it), so fall back to a plain anon REST read.
+  if (!row && SUPABASE_CONFIG.url && SUPABASE_CONFIG.anonKey) {
+    try {
+      const r = await fetch(
+        `${SUPABASE_CONFIG.url}/rest/v1/system_settings?id=eq.1&select=company,shipping,label`,
+        {
+          headers: {
+            apikey: SUPABASE_CONFIG.anonKey,
+            Authorization: `Bearer ${SUPABASE_CONFIG.anonKey}`,
+          },
+        },
+      );
+      if (r.ok) row = (await r.json())?.[0] || null;
+    } catch {
+      /* offline: keep cache */
+    }
+  }
+  if (!row && error) throw error;
+  if (!row) return null;
+  const normalized = mergeSystemSettings(row);
   SYSTEM_SETTINGS_CACHE = normalized;
   try {
     localStorage.setItem(SYSTEM_SETTINGS_KEY, JSON.stringify(normalized));
@@ -3074,7 +3094,11 @@ async function saveSystemSettingsRemote(next, userId = null) {
   if (!supabase) return { data: next, error: null };
   const payload = {
     id: 1,
-    company: { ...next.company, logoDataUrl: "" },
+    // Keep an embedded logo only when there is no uploaded logo URL.
+    company: {
+      ...next.company,
+      logoDataUrl: next.company?.logoUrl ? "" : next.company?.logoDataUrl || "",
+    },
     shipping: next.shipping,
     label: next.label,
     updated_at: new Date().toISOString(),
