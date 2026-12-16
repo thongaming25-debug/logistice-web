@@ -2893,6 +2893,7 @@ const ChatIc = {
   Seen: Icons.CheckCheck || Icons.Check,
   More: Icons.MoreHorizontal || Icons.Ellipsis || Icons.MoreVertical,
   ZoomIn: Icons.ZoomIn || Icons.Plus,
+  Reply: Icons.Reply || Icons.CornerUpLeft || Icons.Undo2 || Icons.ArrowLeft,
   ZoomOut: Icons.ZoomOut || Icons.Minus,
 };
 const CHAT_MAX_BYTES = 25 * 1024 * 1024;
@@ -3187,8 +3188,15 @@ function JzChatThread({
   shipments = null, // customer: [{ meta }] they can attach
   onOpenRef, // customer: open an attached shipment
   quickReplies = null, // staff: [{ id, title, body }]
+  quickQuestions = null, // customer: ["question", ...] one-tap buttons
 }) {
   const [picker, setPicker] = useState(null); // "ship" | "quick"
+  const [replyTo, setReplyTo] = useState(null); // message being answered
+  const [flash, setFlash] = useState(null); // message id briefly highlighted
+  const [otherTyping, setOtherTyping] = useState(false);
+  const typingCh = useRef(null);
+  const typingSent = useRef(0);
+  const typingTimer = useRef(null);
   const [msgs, setMsgs] = useState(null);
   const [menuId, setMenuId] = useState(null); // message whose ⋯ menu is open
   const [confirmDel, setConfirmDel] = useState(false);
@@ -3200,6 +3208,7 @@ function JzChatThread({
   const listRef = useRef(null);
   const fileRef = useRef(null);
   const photoRef = useRef(null);
+  const composerRef = useRef(null);
   const atBottom = useRef(true);
   const recorder = useChatRecorder();
   const mineSender = side === "staff" ? "staff" : "customer";
@@ -3293,8 +3302,82 @@ function JzChatThread({
     atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   };
 
+  // "typing…" over a Realtime broadcast channel (nothing is stored).
+  useEffect(() => {
+    if (!supabase || !customerId) return undefined;
+    const ch = supabase.channel(`chat-typing:${customerId}`, {
+      config: { broadcast: { self: false } },
+    });
+    ch.on("broadcast", { event: "typing" }, ({ payload }) => {
+      if (!payload || payload.side === side) return;
+      setOtherTyping(!!payload.on);
+      clearTimeout(typingTimer.current);
+      if (payload.on)
+        typingTimer.current = setTimeout(() => setOtherTyping(false), 5000);
+    }).subscribe();
+    typingCh.current = ch;
+    return () => {
+      clearTimeout(typingTimer.current);
+      typingCh.current = null;
+      try {
+        supabase.removeChannel(ch);
+      } catch {
+        /* ignore */
+      }
+    };
+  }, [customerId, side]);
+  const sendTyping = (on) => {
+    const ch = typingCh.current;
+    if (!ch) return;
+    const now = Date.now();
+    if (on && now - typingSent.current < 2500) return;
+    typingSent.current = on ? now : 0;
+    try {
+      ch.send({ type: "broadcast", event: "typing", payload: { side, on } });
+    } catch {
+      /* optional */
+    }
+  };
+  // A new message from the other side ends their "typing…".
+  useEffect(() => {
+    const last = (msgs || [])[msgs?.length - 1];
+    if (last && last.sender !== mineSender) setOtherTyping(false);
+  }, [msgs, mineSender]);
+  const jumpTo = (id) => {
+    const el = listRef.current?.querySelector(`[data-mid="${id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setFlash(id);
+    setTimeout(() => setFlash((f) => (f === id ? null : f)), 1400);
+  };
+  const quoteText = (q) =>
+    !q
+      ? tr("Message not loaded", "សារមិនមាន")
+      : q.deleted_at
+        ? tr("Message deleted", "សារត្រូវបានលុប")
+        : q.kind === "image"
+          ? tr("📷 Photo", "📷 រូបភាព")
+          : q.kind === "voice"
+            ? tr("🎤 Voice message", "🎤 សារសំឡេង")
+            : q.kind === "file"
+              ? `📎 ${q.file_name || tr("File", "ឯកសារ")}`
+              : q.kind === "shipment"
+                ? `📦 ${q.body || ""}`
+                : q.body || "";
+  const quoteWho = (q) =>
+    !q
+      ? ""
+      : q.sender === mineSender
+        ? tr("You", "អ្នក")
+        : q.sender === "staff"
+          ? q.staff_name || "BT Logistics"
+          : tr("Customer", "អតិថិជន");
+
   const insert = async (row) => {
     const id = crypto.randomUUID();
+    if (replyTo && !row.reply_to) row = { ...row, reply_to: replyTo.id };
+    setReplyTo(null);
+    sendTyping(false);
     const tmp = {
       ...row,
       id,
@@ -3494,7 +3577,10 @@ function JzChatThread({
                   </span>
                 </div>
               )}
-              <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+              <div
+                data-mid={m.id}
+                className={`flex ${mine ? "justify-end" : "justify-start"} rounded-xl transition-colors duration-500 ${flash === m.id ? "bg-amber-100/80" : ""}`}
+              >
                 <div
                   className={`max-w-[80%] ${mine ? "items-end" : "items-start"} flex flex-col`}
                 >
@@ -3563,6 +3649,27 @@ function JzChatThread({
                         </div>
                       ) : (
                         <>
+                          {m.reply_to && (
+                            <button
+                              type="button"
+                              onClick={() => jumpTo(m.reply_to)}
+                              className={`mb-1.5 block w-full max-w-[260px] rounded-lg border-l-[3px] px-2 py-1 text-left not-italic ${mine ? "border-[#14284b] bg-white/45" : "border-amber-400 bg-slate-50"}`}
+                            >
+                              {(() => {
+                                const q = list.find((x) => x.id === m.reply_to);
+                                return (
+                                  <>
+                                    <span className="block text-[11px] font-bold opacity-80">
+                                      {quoteWho(q)}
+                                    </span>
+                                    <span className="block truncate text-xs opacity-75">
+                                      {quoteText(q)}
+                                    </span>
+                                  </>
+                                );
+                              })()}
+                            </button>
+                          )}
                           {m.kind === "shipment" ? (
                             <ChatShipmentCard
                               meta={m.meta}
@@ -3606,14 +3713,15 @@ function JzChatThread({
                           ))}
                       </div>
                     </div>
-                    {side === "staff" &&
-                      !m.deleted_at &&
+                    {!m.deleted_at &&
                       !m._tmp &&
                       editId !== m.id &&
-                      (canDelete ||
-                        (canEdit &&
-                          m.sender === "staff" &&
-                          m.kind === "text")) && (
+                      (canReply ||
+                        (side === "staff" &&
+                          (canDelete ||
+                            (canEdit &&
+                              m.sender === "staff" &&
+                              m.kind === "text")))) && (
                         <div className="relative">
                           <button
                             type="button"
@@ -3622,7 +3730,7 @@ function JzChatThread({
                               setConfirmDel(false);
                               setMenuId(menuId === m.id ? null : m.id);
                             }}
-                            className={`grid h-7 w-7 place-items-center rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-600 ${menuId === m.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
+                            className={`grid h-7 w-7 place-items-center rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-600 ${menuId === m.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-50"}`}
                           >
                             <ChatIc.More size={16} />
                           </button>
@@ -3630,7 +3738,25 @@ function JzChatThread({
                             <div
                               className={`absolute z-20 top-8 ${mine ? "right-0" : "left-0"} w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-sm shadow-lg not-italic`}
                             >
-                              {canEdit &&
+                              {canReply && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setMenuId(null);
+                                    setReplyTo(m);
+                                    setTimeout(
+                                      () => composerRef.current?.focus(),
+                                      30,
+                                    );
+                                  }}
+                                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-slate-700 hover:bg-slate-50"
+                                >
+                                  <ChatIc.Reply size={14} />{" "}
+                                  {tr("Reply", "ឆ្លើយតប")}
+                                </button>
+                              )}
+                              {side === "staff" &&
+                                canEdit &&
                                 m.sender === "staff" &&
                                 m.kind === "text" && (
                                   <button
@@ -3646,7 +3772,8 @@ function JzChatThread({
                                     {tr("Edit", "កែសម្រួល")}
                                   </button>
                                 )}
-                              {canDelete &&
+                              {side === "staff" &&
+                                canDelete &&
                                 (confirmDel ? (
                                   <button
                                     type="button"
@@ -3684,6 +3811,26 @@ function JzChatThread({
             </React.Fragment>
           );
         })}
+        {otherTyping && (
+          <div className="flex justify-start">
+            <div className="flex items-center gap-1.5 rounded-2xl rounded-bl-md border border-slate-100 bg-white px-3 py-2.5 shadow-sm">
+              <span className="text-xs text-slate-500">
+                {side === "customer"
+                  ? tr("Typing", "កំពុងសរសេរ")
+                  : tr("Customer is typing", "ភ្ញៀវកំពុងសរសេរ")}
+              </span>
+              <span className="flex gap-0.5">
+                {[0, 1, 2].map((d) => (
+                  <span
+                    key={d}
+                    className="h-1.5 w-1.5 rounded-full bg-slate-400 animate-bounce"
+                    style={{ animationDelay: `${d * 140}ms` }}
+                  />
+                ))}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
       {err && (
@@ -3703,7 +3850,59 @@ function JzChatThread({
         </div>
       )}
 
+      {side === "customer" &&
+        canReply &&
+        !text &&
+        !replyTo &&
+        !busy &&
+        (quickQuestions || []).length > 0 && (
+          <div
+            className="flex gap-1.5 overflow-x-auto px-3 pb-2 pt-1"
+            style={{ scrollbarWidth: "none" }}
+          >
+            {quickQuestions.map((qq, i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={() =>
+                  insert({
+                    kind: "text",
+                    body: String(qq).slice(0, 4000),
+                  }).catch((e) =>
+                    setErr(
+                      e?.message || tr("Could not send.", "ផ្ញើមិនបានទេ។"),
+                    ),
+                  )
+                }
+                className="shrink-0 whitespace-nowrap rounded-full border border-[#14284b]/15 bg-white px-3 py-1.5 text-xs font-semibold text-[#14284b] shadow-sm active:scale-95"
+              >
+                {qq}
+              </button>
+            ))}
+          </div>
+        )}
       <div className="relative border-t border-slate-100 bg-white px-2 pt-2 pb-2">
+        {replyTo && canReply && (
+          <div className="mb-2 flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2">
+            <ChatIc.Reply size={16} className="shrink-0 text-amber-500" />
+            <div className="min-w-0 flex-1 border-l-[3px] border-amber-400 pl-2">
+              <div className="text-[11px] font-bold text-slate-600">
+                {tr("Replying to", "កំពុងឆ្លើយទៅ")} {quoteWho(replyTo)}
+              </div>
+              <div className="truncate text-xs text-slate-500">
+                {quoteText(replyTo)}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setReplyTo(null)}
+              aria-label={tr("Cancel", "បោះបង់")}
+              className="grid h-7 w-7 place-items-center rounded-full text-slate-400 hover:bg-slate-200"
+            >
+              <Icons.X size={14} />
+            </button>
+          </div>
+        )}
         {picker && (
           <>
             <div
@@ -3885,9 +4084,14 @@ function JzChatThread({
               </button>
             )}
             <textarea
+              ref={composerRef}
               value={text}
               rows={1}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                setText(e.target.value);
+                sendTyping(!!e.target.value.trim());
+              }}
+              onBlur={() => sendTyping(false)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && side === "staff") {
                   e.preventDefault();
@@ -3936,6 +4140,7 @@ const CHAT_DEFAULT_SETTINGS = {
   hours: { days: [1, 2, 3, 4, 5, 6], start: "08:00", end: "17:00" },
   auto_reply: true,
   offline_text: "",
+  quick_questions: [],
 };
 const chatSettingsStore = { value: null, at: 0, subs: new Set() };
 async function chatLoadSettings(force = false) {
@@ -4133,6 +4338,10 @@ function ChatSettingsModal({ onClose, tr }) {
         hours: v.hours,
         auto_reply: !!v.auto_reply,
         offline_text: v.offline_text || "",
+        quick_questions: (v.quick_questions || [])
+          .map((x) => String(x || "").trim())
+          .filter(Boolean)
+          .slice(0, 8),
       })
       .eq("id", 1);
     setBusy(false);
@@ -4284,6 +4493,60 @@ function ChatSettingsModal({ onClose, tr }) {
                 )}
               </div>
             )}
+          </div>
+          <div className="rounded-xl border border-slate-200 p-4">
+            <span className="block text-sm font-semibold text-slate-700">
+              {tr("Customer quick questions", "សំណួររហ័សសម្រាប់ភ្ញៀវ")}
+            </span>
+            <span className="block text-xs text-slate-400">
+              {tr(
+                "Buttons above the customer's message box. One tap sends the question.",
+                "ប៊ូតុងនៅលើប្រអប់សរសេររបស់ភ្ញៀវ។ ចុចម្តងផ្ញើសំណួរភ្លាម។",
+              )}
+            </span>
+            <div className="mt-3 space-y-2">
+              {(v.quick_questions || []).map((qq, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <input
+                    className={chatInputCls}
+                    maxLength={80}
+                    value={qq}
+                    onChange={(e) =>
+                      set({
+                        quick_questions: v.quick_questions.map((x, j) =>
+                          j === i ? e.target.value : x,
+                        ),
+                      })
+                    }
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      set({
+                        quick_questions: v.quick_questions.filter(
+                          (_, j) => j !== i,
+                        ),
+                      })
+                    }
+                    className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-500"
+                    aria-label="Remove"
+                  >
+                    <Icons.X size={16} />
+                  </button>
+                </div>
+              ))}
+              {(v.quick_questions || []).length < 8 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    set({ quick_questions: [...(v.quick_questions || []), ""] })
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-sm font-semibold text-[#14284b] hover:bg-slate-100"
+                >
+                  <ChatIc.Plus size={15} /> {tr("Add question", "បន្ថែមសំណួរ")}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -4573,9 +4836,10 @@ function chatBeep() {
     /* sound is optional */
   }
 }
-function ChatStaffNotifier() {
+function ChatStaffNotifier({ chatPath = "/customer-chat", tr: trProp } = {}) {
   const { user } = useAuth();
-  const tr = useAdminTr();
+  const trAdmin = useAdminTr();
+  const tr = trProp || trAdmin;
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const on = !!user && hasPermission(user, "chat.view");
@@ -4609,7 +4873,7 @@ function ChatStaffNotifier() {
           if (!m.customer_id) return;
           const viewing =
             document.visibilityState === "visible" &&
-            where.current.startsWith("/customer-chat") &&
+            where.current.startsWith(chatPath) &&
             where.current.includes(m.customer_id);
           if (viewing) return;
           let name = "";
@@ -4656,7 +4920,7 @@ function ChatStaffNotifier() {
               );
               n.onclick = () => {
                 window.focus();
-                navigate(`/customer-chat?c=${m.customer_id}`);
+                navigate(`${chatPath}?c=${m.customer_id}`);
                 n.close();
               };
             }
@@ -4686,7 +4950,7 @@ function ChatStaffNotifier() {
           tabIndex={0}
           onClick={() => {
             setToasts((x) => x.filter((y) => y.id !== t.id));
-            navigate(`/customer-chat?c=${t.customerId}`);
+            navigate(`${chatPath}?c=${t.customerId}`);
           }}
           className="flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl hover:bg-slate-50"
           style={{ animation: "jzFabIn .28s cubic-bezier(.22,1.2,.36,1) both" }}
@@ -4726,6 +4990,690 @@ function ChatStaffNotifier() {
 // ---------- Admin: customer info beside the chat ----------
 const chatMoney = (n) =>
   `$${(Number(n) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// ---------- Chat assign / status / tags & notes (part50) ----------
+const CHAT_STATUS = [
+  ["open", "Open", "កំពុងបើក", "bg-sky-100 text-sky-700"],
+  ["pending", "Pending", "រង់ចាំ", "bg-amber-100 text-amber-800"],
+  ["done", "Done", "រួចរាល់", "bg-emerald-100 text-emerald-700"],
+];
+const CHAT_TAG_SUGGEST = ["VIP", "New", "Wholesale", "Problem", "Follow-up"];
+const CHAT_TAG_COLORS = [
+  "bg-violet-100 text-violet-700",
+  "bg-rose-100 text-rose-700",
+  "bg-teal-100 text-teal-700",
+  "bg-orange-100 text-orange-700",
+  "bg-indigo-100 text-indigo-700",
+  "bg-lime-100 text-lime-800",
+];
+function chatTagCls(t) {
+  let h = 0;
+  for (const ch of String(t).toLowerCase())
+    h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return CHAT_TAG_COLORS[h % CHAT_TAG_COLORS.length];
+}
+function ChatTagChip({ tag, onRemove }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${chatTagCls(tag)}`}
+    >
+      {tag}
+      {onRemove && (
+        <button
+          type="button"
+          onClick={onRemove}
+          className="opacity-60 hover:opacity-100"
+          aria-label="Remove"
+        >
+          <Icons.X size={11} />
+        </button>
+      )}
+    </span>
+  );
+}
+function ChatStatusBadge({ status, tr }) {
+  const s =
+    CHAT_STATUS.find((x) => x[0] === (status || "open")) || CHAT_STATUS[0];
+  return (
+    <span
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${s[3]}`}
+    >
+      {tr(s[1], s[2])}
+    </span>
+  );
+}
+const chatStaffCache = { p: null };
+function chatLoadStaff(force = false) {
+  if (!supabase) return Promise.resolve([]);
+  if (!chatStaffCache.p || force)
+    chatStaffCache.p = supabase
+      .rpc("chat_staff_list")
+      .then(({ data }) => data || [])
+      .catch(() => []);
+  return chatStaffCache.p;
+}
+function useChatMyAuthId() {
+  const [id, setId] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    supabase?.auth
+      .getSession()
+      .then(({ data }) => alive && setId(data?.session?.user?.id || null))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return id;
+}
+// All chat_threads rows as { [customer_id]: row } (small table: one row per chat).
+function useChatThreads(on = true) {
+  const [map, setMap] = useState({});
+  const load = React.useCallback(async () => {
+    if (!on || !supabase) return;
+    const { data, error } = await supabase.from("chat_threads").select("*");
+    if (error) return;
+    const m = {};
+    (data || []).forEach((r) => (m[r.customer_id] = r));
+    setMap(m);
+  }, [on]);
+  useEffect(() => {
+    load();
+    window.addEventListener("jz-chat-threads", load);
+    return () => window.removeEventListener("jz-chat-threads", load);
+  }, [load]);
+  useRealtimeRefresh(["chat_threads"], load, 300);
+  return map;
+}
+async function chatThreadUpdate(
+  customerId,
+  { status, assign, tags, note } = {},
+) {
+  const { data, error } = await supabase.rpc("chat_thread_update", {
+    p_customer: customerId,
+    p_status: status ?? null,
+    p_assign: assign ?? null,
+    p_tags: tags ?? null,
+    p_note: note ?? null,
+  });
+  if (error) throw error;
+  window.dispatchEvent(new Event("jz-chat-threads"));
+  return data;
+}
+
+// Strip under the chat header: status (Open / Pending / Done) + who handles it.
+function ChatThreadBar({ customerId, thread, tr, myAuthId }) {
+  const { user } = useAuth();
+  const canReply = hasPermission(user, "chat.reply");
+  const canAssign = hasPermission(user, "chat.assign");
+  const [staff, setStaff] = useState([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (canAssign) chatLoadStaff().then(setStaff);
+  }, [canAssign]);
+  const st = thread?.status || "open";
+  const mine =
+    !!thread?.assigned_auth_id && thread.assigned_auth_id === myAuthId;
+  const run = async (patch) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await chatThreadUpdate(customerId, patch);
+    } catch (e) {
+      emitCBToast(
+        "error",
+        tr("Could not update", "កែប្រែមិនបាន"),
+        e?.message || "",
+      );
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="flex items-center gap-2 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2 text-xs">
+      <div className="flex shrink-0 rounded-lg bg-slate-100 p-0.5">
+        {CHAT_STATUS.map(([k, en, km, cls]) => (
+          <button
+            key={k}
+            type="button"
+            disabled={!canReply || busy}
+            onClick={() => k !== st && run({ status: k })}
+            className={`h-7 rounded-md px-2.5 font-semibold ${st === k ? `${cls} shadow-sm` : "text-slate-500"} disabled:cursor-default`}
+          >
+            {tr(en, km)}
+          </button>
+        ))}
+      </div>
+      <span className="h-5 w-px shrink-0 bg-slate-200" />
+      {canAssign ? (
+        <label className="flex shrink-0 items-center gap-1.5 text-slate-500">
+          <Icons.User size={14} />
+          <select
+            value={thread?.assigned_user_id || ""}
+            disabled={busy}
+            onChange={(e) => run({ assign: e.target.value })}
+            className="h-7 max-w-[170px] rounded-md border border-slate-200 bg-white px-1.5 font-semibold text-slate-700 outline-none"
+          >
+            <option value="">{tr("Unassigned", "មិនទាន់ចាត់")}</option>
+            {thread?.assigned_user_id &&
+              !staff.some((s) => s.user_id === thread.assigned_user_id) && (
+                <option value={thread.assigned_user_id}>
+                  {thread.assigned_name || thread.assigned_email}
+                </option>
+              )}
+            {staff.map((s) => (
+              <option key={s.user_id} value={s.user_id}>
+                {s.name}
+                {s.auth_user_id === myAuthId ? ` (${tr("me", "ខ្ញុំ")})` : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : thread?.assigned_user_id ? (
+        <span className="flex shrink-0 items-center gap-1.5 font-semibold text-slate-600">
+          <Icons.User size={14} />
+          {mine
+            ? tr("You", "អ្នក")
+            : thread.assigned_name || thread.assigned_email}
+          {mine && canReply && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => run({ assign: "" })}
+              className="ml-1 rounded-md px-1.5 py-0.5 text-slate-400 hover:bg-slate-100"
+            >
+              {tr("Release", "ដោះលែង")}
+            </button>
+          )}
+        </span>
+      ) : (
+        canReply && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => run({ assign: "me" })}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-[#14284b] px-2.5 font-semibold text-[#FFD43B]"
+          >
+            <Icons.User size={13} /> {tr("Take this chat", "ទទួលយកឆាតនេះ")}
+          </button>
+        )
+      )}
+      {canAssign && !mine && canReply && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => run({ assign: "me" })}
+          className="h-7 shrink-0 rounded-md px-2 font-semibold text-slate-500 hover:bg-slate-100"
+        >
+          {tr("Assign to me", "ចាត់ឱ្យខ្ញុំ")}
+        </button>
+      )}
+      {(thread?.tags || []).length > 0 && (
+        <span className="flex shrink-0 items-center gap-1">
+          {thread.tags.map((t) => (
+            <ChatTagChip key={t} tag={t} />
+          ))}
+        </span>
+      )}
+    </div>
+  );
+}
+
+// Tags + internal note (staff only) — shown in the customer panel.
+function ChatTagsNote({ customerId, tr }) {
+  const { user } = useAuth();
+  const canEdit = hasPermission(user, "chat.reply");
+  const [t, setT] = useState(null);
+  const [note, setNote] = useState("");
+  const [dirty, setDirty] = useState(false);
+  const [add, setAdd] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = React.useCallback(async () => {
+    const { data } = await supabase
+      .from("chat_threads")
+      .select("*")
+      .eq("customer_id", customerId)
+      .maybeSingle();
+    setT(data || { tags: [], note: "" });
+    setDirty((d) => {
+      if (!d) setNote(data?.note || "");
+      return d;
+    });
+  }, [customerId]);
+  useEffect(() => {
+    load();
+    window.addEventListener("jz-chat-threads", load);
+    return () => window.removeEventListener("jz-chat-threads", load);
+  }, [load]);
+  useRealtimeRefresh(["chat_threads"], load, 300);
+  const tags = t?.tags || [];
+  const saveTags = async (next) => {
+    setBusy(true);
+    try {
+      await chatThreadUpdate(customerId, { tags: next });
+    } catch (e) {
+      emitCBToast(
+        "error",
+        tr("Could not save", "រក្សាទុកមិនបាន"),
+        e?.message || "",
+      );
+    }
+    setBusy(false);
+  };
+  const addTag = (v) => {
+    const x = String(v || "")
+      .trim()
+      .slice(0, 30);
+    setAdd("");
+    if (!x || tags.some((y) => y.toLowerCase() === x.toLowerCase())) return;
+    saveTags([...tags, x]);
+  };
+  const saveNote = async () => {
+    setBusy(true);
+    try {
+      await chatThreadUpdate(customerId, { note: note.trim() });
+      setDirty(false);
+      emitCBToast("ok", tr("Note saved", "បានរក្សាទុកកំណត់ចំណាំ"));
+    } catch (e) {
+      emitCBToast(
+        "error",
+        tr("Could not save", "រក្សាទុកមិនបាន"),
+        e?.message || "",
+      );
+    }
+    setBusy(false);
+  };
+  if (!t) return null;
+  return (
+    <div className="border-t border-slate-100 px-4 py-3">
+      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-400">
+        <Icons.Tag size={13} /> {tr("Tags", "ស្លាក")}
+      </div>
+      <div className="flex flex-wrap gap-1">
+        {tags.length === 0 && (
+          <span className="text-xs text-slate-400">
+            {tr("No tags", "គ្មានស្លាក")}
+          </span>
+        )}
+        {tags.map((x) => (
+          <ChatTagChip
+            key={x}
+            tag={x}
+            onRemove={
+              canEdit && !busy
+                ? () => saveTags(tags.filter((y) => y !== x))
+                : null
+            }
+          />
+        ))}
+      </div>
+      {canEdit && (
+        <>
+          <input
+            value={add}
+            onChange={(e) => setAdd(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                addTag(add);
+              }
+            }}
+            maxLength={30}
+            placeholder={tr("Add tag + Enter", "បន្ថែមស្លាក + Enter")}
+            className="mt-2 h-8 w-full rounded-lg border border-slate-200 px-2.5 text-xs outline-none focus:border-slate-400"
+          />
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {CHAT_TAG_SUGGEST.filter(
+              (s) => !tags.some((y) => y.toLowerCase() === s.toLowerCase()),
+            ).map((s) => (
+              <button
+                key={s}
+                type="button"
+                disabled={busy}
+                onClick={() => addTag(s)}
+                className="rounded-full border border-dashed border-slate-300 px-2 py-0.5 text-[11px] text-slate-500 hover:bg-slate-50"
+              >
+                + {s}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      <div className="mb-1.5 mt-4 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-400">
+        <Icons.StickyNote size={13} />{" "}
+        {tr("Internal note", "កំណត់ចំណាំខាងក្នុង")}
+      </div>
+      <textarea
+        rows={3}
+        maxLength={4000}
+        readOnly={!canEdit}
+        value={note}
+        onChange={(e) => {
+          setNote(e.target.value);
+          setDirty(true);
+        }}
+        placeholder={tr(
+          "Only staff can see this note.",
+          "មានតែបុគ្គលិកទេដែលឃើញកំណត់ចំណាំនេះ។",
+        )}
+        className="w-full rounded-lg border border-amber-200 bg-amber-50/60 px-2.5 py-2 text-xs text-slate-700 outline-none focus:border-amber-400"
+      />
+      {t.note && !dirty && t.updated_by_email && (
+        <div className="mt-0.5 text-[10px] text-slate-400">
+          {t.updated_by_email}
+        </div>
+      )}
+      {canEdit && dirty && (
+        <div className="mt-1.5 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setNote(t.note || "");
+              setDirty(false);
+            }}
+            className="rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-100"
+          >
+            {tr("Cancel", "បោះបង់")}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={saveNote}
+            className="rounded-lg bg-[#14284b] px-3 py-1.5 text-xs font-semibold text-[#FFD43B] disabled:opacity-50"
+          >
+            {tr("Save note", "រក្សាទុក")}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- Staff push notifications (new customer chat messages) ----------
+// Uses the staff service worker (/staff/sw.js, scope /staff/), so it works from
+// the staff mobile app and from the desktop admin (Chrome/Edge/Safari).
+const STAFF_PUSH_SCOPE = "/staff/";
+function staffPushSupported() {
+  return (
+    typeof window !== "undefined" &&
+    "serviceWorker" in navigator &&
+    "PushManager" in window &&
+    typeof Notification !== "undefined"
+  );
+}
+function staffPushIsIOSBrowser() {
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent);
+  const standalone =
+    window.matchMedia?.("(display-mode: standalone)")?.matches ||
+    navigator.standalone;
+  return ios && !standalone;
+}
+function staffPushDeviceId() {
+  try {
+    let id = localStorage.getItem("cb_staff_push_device");
+    if (!id) {
+      id =
+        (crypto.randomUUID && crypto.randomUUID()) ||
+        Date.now().toString(36) + Math.random().toString(36).slice(2);
+      localStorage.setItem("cb_staff_push_device", id);
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
+function staffPushKeyBytes(b64) {
+  const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+async function staffPushReg(create = false) {
+  let reg = await navigator.serviceWorker.getRegistration(STAFF_PUSH_SCOPE);
+  if (!reg && create)
+    reg = await navigator.serviceWorker.register("/staff/sw.js", {
+      scope: STAFF_PUSH_SCOPE,
+    });
+  if (reg && !reg.active) {
+    const w = reg.installing || reg.waiting;
+    if (w)
+      await new Promise((res) => {
+        const t = setTimeout(res, 8000);
+        w.addEventListener("statechange", () => {
+          if (w.state === "activated") {
+            clearTimeout(t);
+            res();
+          }
+        });
+      });
+  }
+  return reg;
+}
+const staffPushSave = (sub) => {
+  const j = sub.toJSON();
+  return supabase.rpc("staff_push_save", {
+    p_endpoint: j.endpoint,
+    p_p256dh: j.keys?.p256dh,
+    p_auth: j.keys?.auth,
+    p_ua: navigator.userAgent.slice(0, 200),
+    p_device: staffPushDeviceId(),
+  });
+};
+async function staffPushState() {
+  if (!staffPushSupported())
+    return staffPushIsIOSBrowser() ? "ios" : "unsupported";
+  if (Notification.permission === "denied") return "denied";
+  try {
+    const reg = await staffPushReg(false);
+    const sub = reg && (await reg.pushManager.getSubscription());
+    if (sub && Notification.permission === "granted") {
+      staffPushSave(sub).then(
+        () => {},
+        () => {},
+      ); // keep it linked to whoever is logged in now
+      return "on";
+    }
+  } catch {}
+  return "off";
+}
+async function staffPushEnable() {
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") return perm === "denied" ? "denied" : "off";
+  const { data: key, error: kErr } = await supabase.rpc(
+    "push_vapid_public_key",
+  );
+  if (kErr || !key) throw new Error("Push is not configured yet");
+  const reg = await staffPushReg(true);
+  const keyBytes = staffPushKeyBytes(key);
+  let sub = await reg.pushManager.getSubscription();
+  if (sub) {
+    const cur = sub.options?.applicationServerKey
+      ? new Uint8Array(sub.options.applicationServerKey)
+      : null;
+    const same =
+      cur &&
+      cur.length === keyBytes.length &&
+      cur.every((b, i) => b === keyBytes[i]);
+    if (!same) {
+      await sub.unsubscribe();
+      sub = null;
+    }
+  }
+  if (!sub)
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: keyBytes,
+    });
+  const { error } = await staffPushSave(sub);
+  if (error) throw error;
+  return "on";
+}
+async function staffPushDisable() {
+  const reg = await staffPushReg(false);
+  const sub = reg && (await reg.pushManager.getSubscription());
+  if (sub) {
+    await supabase.rpc("staff_push_remove", { p_endpoint: sub.endpoint });
+    await sub.unsubscribe();
+  }
+  return "off";
+}
+// variant: "row" (staff app Me page), "banner" (only while off), "button" (desktop header)
+function StaffPushToggle({ tr, variant = "row" }) {
+  const [state, setState] = useState("checking");
+  const [busy, setBusy] = useState(false);
+  const [hide, setHide] = useState(() => {
+    try {
+      return localStorage.getItem("cb_staff_push_banner_off") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    let alive = true;
+    staffPushState().then((s) => alive && setState(s));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const toggle = async () => {
+    if (busy) return;
+    if (state === "ios")
+      return emitCBToast(
+        "warn",
+        tr(
+          "Add BT Staff to your Home Screen first, then turn on notifications.",
+          "សូមដំឡើង BT Staff លើ Home Screen សិន រួចបើកការជូនដំណឹង។",
+        ),
+      );
+    if (state === "denied")
+      return emitCBToast(
+        "warn",
+        tr(
+          "Notifications are blocked. Allow them in your browser / phone settings.",
+          "ការជូនដំណឹងត្រូវបានហាមឃាត់។ សូមអនុញ្ញាតក្នុងការកំណត់ទូរស័ព្ទ ឬ browser។",
+        ),
+      );
+    if (state === "unsupported")
+      return emitCBToast(
+        "warn",
+        tr(
+          "This browser can't receive notifications.",
+          "Browser នេះមិនអាចទទួលការជូនដំណឹងបានទេ។",
+        ),
+      );
+    setBusy(true);
+    try {
+      const s =
+        state === "on" ? await staffPushDisable() : await staffPushEnable();
+      setState(s);
+      if (s === "on")
+        emitCBToast(
+          "ok",
+          tr("Chat notifications turned on", "បានបើកការជូនដំណឹងឆាត"),
+        );
+      else if (state === "on")
+        emitCBToast(
+          "ok",
+          tr("Chat notifications turned off", "បានបិទការជូនដំណឹងឆាត"),
+        );
+    } catch (e) {
+      emitCBToast(
+        "error",
+        tr("Could not turn on notifications", "បើកការជូនដំណឹងមិនបាន"),
+        e?.message || "",
+      );
+    }
+    setBusy(false);
+  };
+  const on = state === "on";
+  const label = on
+    ? tr("On", "បើក")
+    : state === "checking"
+      ? "…"
+      : tr("Off", "បិទ");
+  if (variant === "banner") {
+    if (hide || on || state === "checking" || state === "unsupported")
+      return null;
+    return (
+      <div className="mb-2 flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
+        <Icons.BellRing size={16} className="shrink-0" />
+        <span className="flex-1">
+          {state === "ios"
+            ? tr(
+                "Install BT Staff on your Home Screen to get chat alerts when the app is closed.",
+                "ដំឡើង BT Staff លើ Home Screen ដើម្បីទទួលការជូនដំណឹងឆាត ពេលបិទ app។",
+              )
+            : tr(
+                "Get an alert on this phone when a customer writes.",
+                "ទទួលការជូនដំណឹងលើទូរស័ព្ទនេះ ពេលភ្ញៀវផ្ញើសារ។",
+              )}
+        </span>
+        {state !== "ios" && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={toggle}
+            className="shrink-0 rounded-lg bg-black px-2.5 py-1.5 font-bold text-[#FFD43B]"
+          >
+            {tr("Turn on", "បើក")}
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            setHide(true);
+            try {
+              localStorage.setItem("cb_staff_push_banner_off", "1");
+            } catch {}
+          }}
+          aria-label="Close"
+          className="shrink-0 opacity-60"
+        >
+          <Icons.X size={14} />
+        </button>
+      </div>
+    );
+  }
+  if (variant === "button") {
+    if (state === "unsupported" || state === "checking") return null;
+    return (
+      <button
+        type="button"
+        disabled={busy}
+        onClick={toggle}
+        title={tr(
+          "Push alerts on this computer, even when the tab is closed",
+          "ការជូនដំណឹងលើកុំព្យូទ័រនេះ ទោះបិទ tab ក៏ដោយ",
+        )}
+        className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold ${on ? "bg-emerald-50 text-emerald-700 hover:bg-emerald-100" : "bg-amber-50 text-amber-700 hover:bg-amber-100"}`}
+      >
+        {on ? <Icons.BellRing size={15} /> : <Icons.BellOff size={15} />}
+        {tr("Push alerts", "ការជូនដំណឹង")}: {label}
+      </button>
+    );
+  }
+  return (
+    <button type="button" className="stf-row" onClick={toggle} disabled={busy}>
+      <span className="ic" style={{ background: "#111" }}>
+        <Icons.BellRing size={21} className="text-[#FFD43B]" />
+      </span>
+      <span className="flex-1 min-w-0 text-left">
+        <span className="stf-t1 block">
+          {tr("Chat notifications", "ការជូនដំណឹងឆាត")}
+        </span>
+        <span className="stf-t2 block">
+          {state === "ios"
+            ? tr("Install on Home Screen first", "ដំឡើងលើ Home Screen សិន")
+            : tr(
+                "Alert on this phone when a customer writes",
+                "ជូនដំណឹងពេលភ្ញៀវផ្ញើសារ",
+              )}
+        </span>
+      </span>
+      <span className={`stf-t2 font-bold ${on ? "text-emerald-600" : ""}`}>
+        {busy ? "…" : label}
+      </span>
+    </button>
+  );
+}
+
 function ChatCustomerPanel({ customerId, tr }) {
   const [d, setD] = useState(null);
   const load = React.useCallback(async () => {
@@ -4863,6 +5811,7 @@ function ChatCustomerPanel({ customerId, tr }) {
           </a>
         )}
       </div>
+      <ChatTagsNote customerId={customerId} tr={tr} />
       <Section
         icon={Icons.Package}
         title={tr("Recent shipments", "ការដឹកជញ្ជូនថ្មីៗ")}
@@ -5786,6 +6735,8 @@ const PERMISSION_GROUPS = [
       ["chat.edit", "Edit staff messages"],
       ["chat.delete", "Delete messages"],
       ["chat.manage", "Manage quick replies, welcome message & working hours"],
+      ["chat.broadcast", "Broadcast a message to many customers"],
+      ["chat.assign", "Assign chats to other staff"],
     ],
   },
   {
@@ -20759,6 +21710,7 @@ let JZ_RT_STARTED = false;
 const BT_MARK_ICON =
   "data:image/jpeg;base64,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";
 const JZ_RT_TABLES = [
+  "chat_threads",
   "packages",
   "status_history",
   "deliveries",
@@ -58478,6 +59430,11 @@ const CustomerApp = (() => {
           className="flex-1"
           welcome={cs.welcome_text || ""}
           offlineNote={offlineNote}
+          quickQuestions={
+            Array.isArray(cs.quick_questions)
+              ? cs.quick_questions.filter(Boolean)
+              : []
+          }
           shipments={shipments}
           onOpenRef={openRef}
           emptyHint={tr(
@@ -62089,13 +63046,15 @@ function chatAgo(iso) {
     return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
-function CustomerChatPage() {
-  const tr = useAdminTr();
+function CustomerChatPage({ embedded = false, tr: trProp } = {}) {
+  const trAdmin = useAdminTr();
+  const tr = trProp || trAdmin;
   const { user } = useAuth();
   const canReply = hasPermission(user, "chat.reply");
   const canEdit = hasPermission(user, "chat.edit");
   const canDelete = hasPermission(user, "chat.delete");
   const canManage = hasPermission(user, "chat.manage");
+  const canBroadcast = hasPermission(user, "chat.broadcast");
   const [quick, setQuick] = useState([]);
   const [modal, setModal] = useState(null); // "settings" | "quick"
   const [info, setInfo] = useState(false);
@@ -62124,6 +63083,17 @@ function CustomerChatPage() {
   const [err, setErr] = useState("");
   const [sel, setSel] = useState(null);
   const selId = params.get("c") || "";
+  const threads = useChatThreads(true);
+  const myAuthId = useChatMyAuthId();
+  const [flt, setFlt] = useState("all"); // all | mine | open | pending | done
+  const fltOf = (r, k) => {
+    const t = threads[r.customer_id];
+    if (k === "all") return true;
+    if (k === "mine")
+      return !!t?.assigned_auth_id && t.assigned_auth_id === myAuthId;
+    return (t?.status || "open") === k;
+  };
+  const shown = (rows || []).filter((r) => tab !== "chats" || fltOf(r, flt));
 
   const load = React.useCallback(async () => {
     let { data, error } = await supabase.rpc("chat_inbox2", {
@@ -62205,8 +63175,8 @@ function CustomerChatPage() {
   const unreadTotal = (rows || []).reduce((n, r) => n + (r.unread || 0), 0);
 
   return (
-    <div className="cb-page-enter">
-      <div className="mb-4 flex items-center gap-3">
+    <div className={embedded ? "" : "cb-page-enter"}>
+      <div className={embedded ? "hidden" : "mb-4 flex items-center gap-3"}>
         <h1 className="text-[26px] font-bold text-slate-900">
           {tr("Customer Chat", "ឆាតជាមួយអតិថិជន")}
         </h1>
@@ -62229,24 +63199,39 @@ function CustomerChatPage() {
             {tr("Turn on desktop alerts", "បើកការជូនដំណឹងលើកុំព្យូទ័រ")}
           </button>
         )}
-        {canManage && (
+        {!embedded && <StaffPushToggle tr={tr} variant="button" />}
+        {(canManage || canBroadcast) && (
           <div className="ml-auto flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setModal("quick")}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Icons.Zap size={16} className="text-amber-500" />
-              {tr("Quick replies", "សារឆ្លើយរហ័ស")}
-            </button>
-            <button
-              type="button"
-              onClick={() => setModal("settings")}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Icons.Settings size={16} />
-              {tr("Welcome & hours", "សារស្វាគមន៍ & ម៉ោង")}
-            </button>
+            {canBroadcast && (
+              <button
+                type="button"
+                onClick={() => setModal("broadcast")}
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#14284b] px-3 text-sm font-semibold text-[#FFD43B] hover:opacity-90"
+              >
+                <Icons.Megaphone size={16} />
+                {tr("Broadcast", "ផ្ញើច្រើននាក់")}
+              </button>
+            )}
+            {canManage && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setModal("quick")}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Icons.Zap size={16} className="text-amber-500" />
+                  {tr("Quick replies", "សារឆ្លើយរហ័ស")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModal("settings")}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Icons.Settings size={16} />
+                  {tr("Welcome & hours", "សារស្វាគមន៍ & ម៉ោង")}
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -62260,18 +63245,43 @@ function CustomerChatPage() {
           onSaved={loadQuick}
         />
       )}
+      {modal === "broadcast" && (
+        <ChatBroadcastModal
+          tr={tr}
+          onClose={() => {
+            setModal(null);
+            load();
+          }}
+        />
+      )}
       {err && (
         <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {err}
         </div>
       )}
       <div
-        className="grid overflow-hidden rounded-2xl border border-slate-200 bg-white md:grid-cols-[320px_1fr] 2xl:grid-cols-[320px_1fr_300px]"
-        style={{ height: "calc(100dvh - 170px)", minHeight: 480 }}
+        className={
+          embedded
+            ? selId
+              ? "fixed inset-0 z-[70] grid overflow-hidden bg-white"
+              : "grid overflow-hidden rounded-2xl border border-slate-200 bg-white"
+            : "grid overflow-hidden rounded-2xl border border-slate-200 bg-white md:grid-cols-[320px_1fr] 2xl:grid-cols-[320px_1fr_300px]"
+        }
+        style={
+          embedded
+            ? selId
+              ? {
+                  height: "100dvh",
+                  paddingTop: "env(safe-area-inset-top)",
+                  paddingBottom: "env(safe-area-inset-bottom)",
+                }
+              : { height: "calc(100dvh - 190px)", minHeight: 360 }
+            : { height: "calc(100dvh - 170px)", minHeight: 480 }
+        }
       >
         {/* Inbox */}
         <div
-          className={`min-h-0 flex-col border-r border-slate-200 ${selId ? "hidden md:flex" : "flex"}`}
+          className={`min-h-0 flex-col border-r border-slate-200 ${selId ? (embedded ? "hidden" : "hidden md:flex") : "flex"}`}
         >
           <div className="border-b border-slate-100 p-3">
             <div className="flex h-10 items-center gap-2 rounded-xl bg-slate-100 px-3">
@@ -62304,6 +63314,34 @@ function CustomerChatPage() {
                 </button>
               ))}
             </div>
+            {tab === "chats" && (
+              <div
+                className="-mx-1 mt-2 flex gap-1 overflow-x-auto px-1 text-xs font-semibold"
+                style={{ scrollbarWidth: "none" }}
+              >
+                {[
+                  ["all", tr("All", "ទាំងអស់")],
+                  ["mine", tr("Mine", "របស់ខ្ញុំ")],
+                  ...CHAT_STATUS.map(([k, en, km]) => [k, tr(en, km)]),
+                ].map(([k, label]) => {
+                  const n =
+                    k === "all"
+                      ? 0
+                      : (rows || []).filter((r) => fltOf(r, k)).length;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setFlt(k)}
+                      className={`h-7 shrink-0 rounded-full px-2.5 ${flt === k ? "bg-[#14284b] text-[#FFD43B]" : "bg-slate-100 text-slate-600"}`}
+                    >
+                      {label}
+                      {n > 0 ? ` ${n}` : ""}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
           {activeNow.length > 0 && (
             <div className="border-b border-slate-100 px-3 py-2.5">
@@ -62343,17 +63381,19 @@ function CustomerChatPage() {
                 <Icons.Loader2 className="animate-spin" size={20} />
               </div>
             )}
-            {rows !== null && rows.length === 0 && more.length === 0 && (
+            {rows !== null && shown.length === 0 && more.length === 0 && (
               <p className="px-4 py-10 text-center text-sm text-slate-400">
                 {q.trim()
                   ? tr("No match.", "រកមិនឃើញ។")
-                  : tr(
-                      "No chats yet. Messages from customers appear here.",
-                      "មិនទាន់មានឆាតទេ។ សារពីអតិថិជននឹងបង្ហាញនៅទីនេះ។",
-                    )}
+                  : tab === "chats" && flt !== "all" && (rows || []).length
+                    ? tr("No chats in this filter.", "គ្មានឆាតក្នុងតម្រងនេះទេ។")
+                    : tr(
+                        "No chats yet. Messages from customers appear here.",
+                        "មិនទាន់មានឆាតទេ។ សារពីអតិថិជននឹងបង្ហាញនៅទីនេះ។",
+                      )}
               </p>
             )}
-            {(rows || []).map((r) => (
+            {shown.map((r) => (
               <button
                 key={r.customer_id}
                 type="button"
@@ -62402,6 +63442,29 @@ function CustomerChatPage() {
                       </span>
                     )}
                   </span>
+                  {threads[r.customer_id] && (
+                    <span className="mt-1 flex flex-wrap items-center gap-1">
+                      <ChatStatusBadge
+                        status={threads[r.customer_id].status}
+                        tr={tr}
+                      />
+                      {threads[r.customer_id].assigned_name && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                          <Icons.User size={10} />
+                          {threads[r.customer_id].assigned_auth_id === myAuthId
+                            ? tr("You", "អ្នក")
+                            : String(
+                                threads[r.customer_id].assigned_name,
+                              ).split(" ")[0]}
+                        </span>
+                      )}
+                      {(threads[r.customer_id].tags || [])
+                        .slice(0, 3)
+                        .map((t) => (
+                          <ChatTagChip key={t} tag={t} />
+                        ))}
+                    </span>
+                  )}
                 </span>
               </button>
             ))}
@@ -62436,7 +63499,7 @@ function CustomerChatPage() {
 
         {/* Conversation */}
         <div
-          className={`min-h-0 flex-col bg-[#f3f5f9] ${selId ? "flex" : "hidden md:flex"}`}
+          className={`min-h-0 flex-col bg-[#f3f5f9] ${selId ? "flex" : embedded ? "hidden" : "hidden md:flex"}`}
         >
           {selId ? (
             <>
@@ -62444,7 +63507,7 @@ function CustomerChatPage() {
                 <button
                   type="button"
                   onClick={() => open(null)}
-                  className="grid h-9 w-9 place-items-center rounded-full hover:bg-slate-100 md:hidden"
+                  className={`grid h-9 w-9 place-items-center rounded-full hover:bg-slate-100 ${embedded ? "" : "md:hidden"}`}
                   aria-label="Back"
                 >
                   <Icons.ArrowLeft size={18} />
@@ -62479,7 +63542,7 @@ function CustomerChatPage() {
                 <button
                   type="button"
                   onClick={() => setInfo(true)}
-                  className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100 2xl:hidden"
+                  className={`grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100 ${embedded ? "" : "2xl:hidden"}`}
                   title={tr("Customer details", "ព័ត៌មានអតិថិជន")}
                 >
                   <Icons.Info size={18} />
@@ -62494,6 +63557,12 @@ function CustomerChatPage() {
                   </a>
                 )}
               </div>
+              <ChatThreadBar
+                customerId={selId}
+                thread={threads[selId]}
+                tr={tr}
+                myAuthId={myAuthId}
+              />
               <JzChatThread
                 key={selId}
                 customerId={selId}
@@ -62523,7 +63592,9 @@ function CustomerChatPage() {
         </div>
 
         {/* Customer info */}
-        <div className="hidden min-h-0 flex-col border-l border-slate-200 bg-white 2xl:flex">
+        <div
+          className={`hidden min-h-0 flex-col border-l border-slate-200 bg-white ${embedded ? "" : "2xl:flex"}`}
+        >
           {selId ? (
             <ChatCustomerPanel key={selId} customerId={selId} tr={tr} />
           ) : (
@@ -62547,6 +63618,246 @@ function CustomerChatPage() {
     </div>
   );
 }
+function ChatBroadcastModal({ onClose, tr }) {
+  const [body, setBody] = useState("");
+  const [mode, setMode] = useState("pick"); // "pick" | "all"
+  const [q, setQ] = useState("");
+  const [list, setList] = useState(null);
+  const [picked, setPicked] = useState(() => new Map()); // id -> name
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    const t = setTimeout(async () => {
+      const { data, error } = await supabase.rpc("chat_inbox2", {
+        p_search: q.trim() || null,
+        p_all: true,
+        p_limit: 2000,
+      });
+      if (!alive) return;
+      if (error) setErr(error.message);
+      setList(data || []);
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [q]);
+  const total = mode === "all" ? null : picked.size;
+  const toggle = (r) =>
+    setPicked((m) => {
+      const n = new Map(m);
+      if (n.has(r.customer_id)) n.delete(r.customer_id);
+      else n.set(r.customer_id, r.customer_name || r.customer_code);
+      return n;
+    });
+  const send = async () => {
+    setBusy(true);
+    setErr("");
+    const { data, error } = await supabase.rpc("chat_broadcast", {
+      p_body: body.trim(),
+      p_customers: mode === "all" ? null : [...picked.keys()],
+      p_all: mode === "all",
+    });
+    setBusy(false);
+    if (error) return setErr(error.message);
+    setDone(Number(data) || 0);
+  };
+  const ready = body.trim() && (mode === "all" || picked.size > 0);
+  return (
+    <ChatModal
+      title={tr("Broadcast message", "ផ្ញើសារទៅភ្ញៀវច្រើននាក់")}
+      onClose={onClose}
+      footer={
+        done != null ? (
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl bg-[#14284b] px-5 py-2 text-sm font-semibold text-[#FFD43B]"
+          >
+            {tr("Done", "រួចរាល់")}
+          </button>
+        ) : confirm ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setConfirm(false)}
+              className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+            >
+              {tr("Back", "ត្រឡប់")}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={send}
+              className="rounded-xl bg-red-600 px-5 py-2 text-sm font-semibold text-white disabled:opacity-50"
+            >
+              {busy
+                ? tr("Sending…", "កំពុងផ្ញើ…")
+                : mode === "all"
+                  ? tr(
+                      "Yes, send to ALL customers",
+                      "បាទ/ចាស ផ្ញើទៅភ្ញៀវទាំងអស់",
+                    )
+                  : tr(`Yes, send to ${total}`, `បាទ/ចាស ផ្ញើទៅ ${total} នាក់`)}
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+            >
+              {tr("Cancel", "បោះបង់")}
+            </button>
+            <button
+              type="button"
+              disabled={!ready}
+              onClick={() => setConfirm(true)}
+              className="rounded-xl bg-[#14284b] px-5 py-2 text-sm font-semibold text-[#FFD43B] disabled:opacity-40"
+            >
+              {tr("Next", "បន្ទាប់")}
+            </button>
+          </>
+        )
+      }
+    >
+      {err && (
+        <div className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
+          {err}
+        </div>
+      )}
+      {done != null ? (
+        <div className="py-8 text-center">
+          <Icons.CheckCircle2 size={44} className="mx-auto text-emerald-500" />
+          <p className="mt-3 font-bold text-slate-900">
+            {tr(`Sent to ${done} customers`, `បានផ្ញើទៅភ្ញៀវ ${done} នាក់`)}
+          </p>
+          <p className="mt-1 text-sm text-slate-500">
+            {tr(
+              "Each customer got it in their own chat, with a push notification.",
+              "ភ្ញៀវម្នាក់ៗទទួលបានក្នុងឆាតរបស់ខ្លួន ព្រមទាំង push notification។",
+            )}
+          </p>
+        </div>
+      ) : confirm ? (
+        <div className="space-y-3">
+          <p className="text-sm text-slate-600">
+            {mode === "all"
+              ? tr(
+                  "This message will be sent to EVERY active customer and cannot be undone (each copy can be deleted one by one).",
+                  "សារនេះនឹងផ្ញើទៅភ្ញៀវសកម្មទាំងអស់ ហើយមិនអាចដកវិញបានទេ (អាចលុបម្តងមួយៗ)។",
+                )
+              : tr(
+                  `This message will be sent to ${total} customers:`,
+                  `សារនេះនឹងផ្ញើទៅភ្ញៀវ ${total} នាក់៖`,
+                )}
+          </p>
+          {mode !== "all" && (
+            <p className="text-xs text-slate-500">
+              {[...picked.values()].slice(0, 20).join(", ")}
+              {picked.size > 20 ? " …" : ""}
+            </p>
+          )}
+          <div className="whitespace-pre-wrap rounded-xl bg-[#FFD43B]/30 p-3 text-sm text-slate-800">
+            {body.trim()}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <label className="block">
+            <span className="text-sm font-semibold text-slate-700">
+              {tr("Message", "សារ")}
+            </span>
+            <textarea
+              rows={4}
+              maxLength={4000}
+              className={`${chatInputCls} mt-1.5`}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              placeholder={tr(
+                "e.g. New AIR price from 1 January…",
+                "ឧ. តម្លៃ AIR ថ្មីចាប់ពីថ្ងៃទី 1 មករា…",
+              )}
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm font-semibold">
+            {[
+              ["pick", tr("Choose customers", "ជ្រើសរើសភ្ញៀវ")],
+              ["all", tr("All customers", "ភ្ញៀវទាំងអស់")],
+            ].map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setMode(k)}
+                className={`h-9 rounded-lg ${mode === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {mode === "pick" && (
+            <div>
+              <div className="mb-2 flex items-center gap-2">
+                <input
+                  className={chatInputCls}
+                  placeholder={tr(
+                    "Search name, ID or phone",
+                    "ស្វែងរកឈ្មោះ ID ឬលេខទូរស័ព្ទ",
+                  )}
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                />
+                <span className="shrink-0 rounded-full bg-[#14284b] px-2.5 py-1 text-xs font-bold text-[#FFD43B]">
+                  {picked.size}
+                </span>
+              </div>
+              <div className="max-h-64 overflow-y-auto rounded-xl border border-slate-200">
+                {list === null && (
+                  <div className="grid place-items-center py-6 text-slate-400">
+                    <Icons.Loader2 className="animate-spin" size={18} />
+                  </div>
+                )}
+                {(list || []).map((r) => (
+                  <label
+                    key={r.customer_id}
+                    className="flex cursor-pointer items-center gap-3 border-b border-slate-50 px-3 py-2 hover:bg-slate-50"
+                  >
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-[#14284b]"
+                      checked={picked.has(r.customer_id)}
+                      onChange={() => toggle(r)}
+                    />
+                    <ChatAvatar
+                      name={r.customer_name}
+                      url={r.avatar_url}
+                      size={30}
+                      online={chatIsOnline(r.last_seen_at)}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold text-slate-800">
+                        {r.customer_name}
+                      </span>
+                      <span className="block text-[11px] text-slate-400">
+                        {r.customer_code}
+                        {r.phone ? ` · ${r.phone}` : ""}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </ChatModal>
+  );
+}
+
 function ChatNavBadge() {
   const n = useChatUnread(true);
   if (!n) return null;
@@ -116902,6 +118213,12 @@ function StaffShell() {
       tr("Delivery", "ដឹកជញ្ជូន"),
       hasPermission(user, "delivery.view"),
     ],
+    [
+      SP("/chat"),
+      "MessageCircle",
+      tr("Chat", "ឆាត"),
+      hasPermission(user, "chat.view"),
+    ],
     [SP("/me"), "User", tr("Me", "គណនី"), true],
   ].filter((t) => t[3]);
   const norm = (x) => x.replace(/\/+$/, "") || "/";
@@ -116920,6 +118237,7 @@ function StaffShell() {
       >
         <Outlet />
       </div>
+      <ChatStaffNotifier chatPath={SP("/chat")} tr={tr} />
       {!hideNav && (
         <nav className="stf-nav" aria-label="Main navigation">
           {tabs.map(([to, ic, label]) => {
@@ -116929,9 +118247,11 @@ function StaffShell() {
                 key={to}
                 to={to}
                 aria-current={isOn(to) ? "page" : undefined}
+                style={{ position: "relative" }}
               >
                 <I size={23} />
                 {label}
+                {to === SP("/chat") && <StaffNavBadge on />}
               </Link>
             );
           })}
@@ -118848,6 +120168,31 @@ function StaffDeliveryDetail() {
   );
 }
 
+function StaffChat() {
+  const { tr } = useStaff();
+  return (
+    <>
+      <StaffTop title={tr("Customer Chat", "ឆាតជាមួយអតិថិជន")} />
+      <div className="stf-wrap pt-1">
+        <StaffPushToggle tr={tr} variant="banner" />
+        <CustomerChatPage embedded tr={tr} />
+      </div>
+    </>
+  );
+}
+function StaffNavBadge({ on }) {
+  const n = useChatUnread(on);
+  if (!on || !n) return null;
+  return (
+    <span
+      className="absolute top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white ring-2 ring-white"
+      style={{ left: "calc(50% + 4px)" }}
+    >
+      {n > 99 ? "99+" : n}
+    </span>
+  );
+}
+
 function StaffMe() {
   const { user, logout } = useAuth();
   const { tr, lang, setLang } = useStaff();
@@ -118899,6 +120244,7 @@ function StaffMe() {
             {lang === "km" ? "ខ្មែរ" : "English"}
           </span>
         </button>
+        <StaffPushToggle tr={tr} variant="row" />
         <div className="stf-row" style={{ alignItems: "flex-start" }}>
           <span className="ic" style={{ background: "#111" }}>
             <Phone size={21} className="text-[#FFD43B]" />
@@ -118967,6 +120313,7 @@ function StaffMobileApp() {
                     path="delivery/:id"
                     element={<StaffDeliveryDetail />}
                   />
+                  <Route path="chat" element={<StaffChat />} />
                   <Route path="me" element={<StaffMe />} />
                 </Route>
                 <Route path="*" element={<Navigate to={SP()} replace />} />
