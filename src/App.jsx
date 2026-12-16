@@ -2892,6 +2892,8 @@ const ChatIc = {
   Empty: Icons.MessagesSquare || Icons.MessageSquare || Icons.MessageCircle,
   Seen: Icons.CheckCheck || Icons.Check,
   More: Icons.MoreHorizontal || Icons.Ellipsis || Icons.MoreVertical,
+  ZoomIn: Icons.ZoomIn || Icons.Plus,
+  ZoomOut: Icons.ZoomOut || Icons.Minus,
 };
 const CHAT_MAX_BYTES = 25 * 1024 * 1024;
 const chatUrlCache = new Map(); // file_path -> { url, at }
@@ -2979,6 +2981,7 @@ async function chatShrinkImage(file) {
 }
 function ChatMedia({ m, mine, tr }) {
   const [url, setUrl] = useState("");
+  const [big, setBig] = useState(false);
   useEffect(() => {
     let alive = true;
     if (m.file_path) chatFileUrl(m.file_path).then((u) => alive && setUrl(u));
@@ -2988,13 +2991,26 @@ function ChatMedia({ m, mine, tr }) {
   }, [m.file_path]);
   if (m.kind === "image")
     return url ? (
-      <a href={url} target="_blank" rel="noopener noreferrer" className="block">
-        <img
-          src={url}
-          alt={m.file_name || "photo"}
-          className="max-w-[230px] max-h-[300px] rounded-xl object-cover bg-slate-100"
-        />
-      </a>
+      <>
+        <button
+          type="button"
+          onClick={() => setBig(true)}
+          className="block cursor-zoom-in"
+        >
+          <img
+            src={url}
+            alt={m.file_name || "photo"}
+            className="max-w-[230px] max-h-[300px] rounded-xl object-cover bg-slate-100"
+          />
+        </button>
+        {big && (
+          <ChatLightbox
+            url={url}
+            name={m.file_name}
+            onClose={() => setBig(false)}
+          />
+        )}
+      </>
     ) : (
       <div className="w-[200px] h-[150px] rounded-xl bg-slate-200/70 animate-pulse" />
     );
@@ -3166,7 +3182,13 @@ function JzChatThread({
   canReply = true,
   canEdit = false,
   canDelete = false,
+  welcome = "",
+  offlineNote = "",
+  shipments = null, // customer: [{ meta }] they can attach
+  onOpenRef, // customer: open an attached shipment
+  quickReplies = null, // staff: [{ id, title, body }]
 }) {
+  const [picker, setPicker] = useState(null); // "ship" | "quick"
   const [msgs, setMsgs] = useState(null);
   const [menuId, setMenuId] = useState(null); // message whose ⋯ menu is open
   const [confirmDel, setConfirmDel] = useState(false);
@@ -3428,7 +3450,19 @@ function JzChatThread({
             <Icons.Loader2 className="animate-spin" size={22} />
           </div>
         )}
-        {msgs !== null && list.length === 0 && (
+        {msgs !== null && welcome && (
+          <div className="flex justify-start pb-1">
+            <div className="max-w-[80%]">
+              <span className="text-[11px] text-slate-500 mb-0.5 ml-2 block">
+                {tr("Auto message", "សារស្វ័យប្រវត្តិ")}
+              </span>
+              <div className="rounded-2xl rounded-bl-md border border-slate-100 bg-white px-3 py-2 text-[15px] leading-snug text-slate-800 whitespace-pre-wrap break-words shadow-sm">
+                <ChatLinkify text={welcome} />
+              </div>
+            </div>
+          </div>
+        )}
+        {msgs !== null && list.length === 0 && !welcome && (
           <div className="py-12 text-center text-sm text-slate-400 px-6">
             {emptyHint ||
               tr(
@@ -3529,10 +3563,25 @@ function JzChatThread({
                         </div>
                       ) : (
                         <>
-                          {m.kind !== "text" && (
-                            <ChatMedia m={m} mine={mine} tr={tr} />
+                          {m.kind === "shipment" ? (
+                            <ChatShipmentCard
+                              meta={m.meta}
+                              mine={mine}
+                              tr={tr}
+                              onOpen={() => {
+                                if (side === "staff") {
+                                  const path = chatRefPath(m.meta, "staff");
+                                  if (path)
+                                    window.open(path, "_blank", "noopener");
+                                } else onOpenRef?.(m.meta);
+                              }}
+                            />
+                          ) : (
+                            m.kind !== "text" && (
+                              <ChatMedia m={m} mine={mine} tr={tr} />
+                            )
                           )}
-                          {m.body && (
+                          {m.body && m.kind !== "shipment" && (
                             <div className={m.kind !== "text" ? "mt-1.5" : ""}>
                               <ChatLinkify text={m.body} mine={mine} />
                             </div>
@@ -3647,7 +3696,101 @@ function JzChatThread({
         </div>
       )}
 
-      <div className="border-t border-slate-100 bg-white px-2 pt-2 pb-2">
+      {offlineNote && (
+        <div className="mx-3 mb-1.5 flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <Icons.Moon size={14} className="mt-0.5 shrink-0" />
+          <span>{offlineNote}</span>
+        </div>
+      )}
+
+      <div className="relative border-t border-slate-100 bg-white px-2 pt-2 pb-2">
+        {picker && (
+          <>
+            <div
+              className="fixed inset-0 z-10"
+              onClick={() => setPicker(null)}
+              aria-hidden="true"
+            />
+            <div className="absolute bottom-full left-2 right-2 z-20 mb-2 max-h-[50vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl">
+              <div className="px-2.5 pb-1.5 pt-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                {picker === "ship"
+                  ? tr("Send a shipment / order", "ផ្ញើ Shipment / Order")
+                  : tr("Quick replies", "សារឆ្លើយរហ័ស")}
+              </div>
+              {picker === "ship" &&
+                (shipments || []).map(({ meta }) => (
+                  <button
+                    key={`${meta.type}-${meta.order_id || meta.tk}`}
+                    type="button"
+                    onClick={async () => {
+                      setPicker(null);
+                      try {
+                        await insert({
+                          kind: "shipment",
+                          body: meta.tk || meta.order_id || meta.title,
+                          meta,
+                        });
+                      } catch (e) {
+                        setErr(
+                          e?.message || tr("Could not send.", "ផ្ញើមិនបានទេ។"),
+                        );
+                      }
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left hover:bg-slate-50 active:bg-slate-100"
+                  >
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#14284b] text-[#FFD43B]">
+                      {meta.type === "air" ? (
+                        <Icons.Plane size={17} />
+                      ) : meta.type === "cn" ? (
+                        <Icons.ShoppingCart size={17} />
+                      ) : (
+                        <Icons.Package size={17} />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold text-slate-800">
+                        {meta.title}
+                      </span>
+                      <span className="block truncate text-xs text-slate-500">
+                        {[meta.status, meta.sub].filter(Boolean).join(" · ")}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              {picker === "ship" && !(shipments || []).length && (
+                <p className="px-3 py-4 text-center text-sm text-slate-400">
+                  {tr(
+                    "You have no shipments yet.",
+                    "អ្នកមិនទាន់មានការដឹកជញ្ជូនទេ។",
+                  )}
+                </p>
+              )}
+              {picker === "quick" &&
+                (quickReplies || []).map((q) => (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => {
+                      setPicker(null);
+                      setText((t) =>
+                        t.trim() ? `${t.trim()} ${q.body}` : q.body,
+                      );
+                    }}
+                    className="block w-full rounded-xl px-2.5 py-2 text-left hover:bg-slate-50"
+                  >
+                    {q.title && (
+                      <span className="block text-xs font-bold text-slate-500">
+                        {q.title}
+                      </span>
+                    )}
+                    <span className="block text-sm text-slate-800 line-clamp-2">
+                      {q.body}
+                    </span>
+                  </button>
+                ))}
+            </div>
+          </>
+        )}
         {!canReply ? (
           <div className="flex h-11 items-center justify-center gap-2 text-sm text-slate-400">
             <Icons.Eye size={16} />
@@ -3719,6 +3862,28 @@ function JzChatThread({
             >
               <Icons.Image size={21} />
             </button>
+            {shipments && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setPicker(picker === "ship" ? null : "ship")}
+                aria-label={tr("Send a shipment", "ផ្ញើ Shipment")}
+                className="w-10 h-11 grid place-items-center rounded-full text-slate-500 active:bg-slate-100 disabled:opacity-40"
+              >
+                <Icons.Package size={21} />
+              </button>
+            )}
+            {quickReplies && quickReplies.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setPicker(picker === "quick" ? null : "quick")}
+                aria-label={tr("Quick replies", "សារឆ្លើយរហ័ស")}
+                title={tr("Quick replies", "សារឆ្លើយរហ័ស")}
+                className="w-10 h-11 grid place-items-center rounded-full text-amber-500 active:bg-slate-100"
+              >
+                <Icons.Zap size={21} />
+              </button>
+            )}
             <textarea
               value={text}
               rows={1}
@@ -3764,6 +3929,1005 @@ function JzChatThread({
   );
 }
 // Unread count (staff: customers waiting; customer: replies not read yet).
+// ---------- Chat settings (welcome, working hours) — table chat_settings, part47 ----------
+const CHAT_DEFAULT_SETTINGS = {
+  welcome_text: "",
+  hours_enabled: false,
+  hours: { days: [1, 2, 3, 4, 5, 6], start: "08:00", end: "17:00" },
+  auto_reply: true,
+  offline_text: "",
+};
+const chatSettingsStore = { value: null, at: 0, subs: new Set() };
+async function chatLoadSettings(force = false) {
+  if (!supabase) return CHAT_DEFAULT_SETTINGS;
+  if (
+    !force &&
+    chatSettingsStore.value &&
+    Date.now() - chatSettingsStore.at < 60000
+  )
+    return chatSettingsStore.value;
+  const { data, error } = await supabase
+    .from("chat_settings")
+    .select("*")
+    .eq("id", 1)
+    .maybeSingle();
+  const v = {
+    ...CHAT_DEFAULT_SETTINGS,
+    ...(error ? chatSettingsStore.value || {} : data || {}),
+  };
+  v.hours = { ...CHAT_DEFAULT_SETTINGS.hours, ...(v.hours || {}) };
+  chatSettingsStore.value = v;
+  chatSettingsStore.at = Date.now();
+  chatSettingsStore.subs.forEach((fn) => fn(v));
+  return v;
+}
+function useChatSettings() {
+  const [v, setV] = useState(chatSettingsStore.value || CHAT_DEFAULT_SETTINGS);
+  useEffect(() => {
+    chatSettingsStore.subs.add(setV);
+    chatLoadSettings();
+    return () => chatSettingsStore.subs.delete(setV);
+  }, []);
+  useRealtimeRefresh(["chat_settings"], () => chatLoadSettings(true), 300);
+  return v;
+}
+const CHAT_DAYS = [
+  [1, "Mon", "ច័ន្ទ"],
+  [2, "Tue", "អង្គារ"],
+  [3, "Wed", "ពុធ"],
+  [4, "Thu", "ព្រហស្បតិ៍"],
+  [5, "Fri", "សុក្រ"],
+  [6, "Sat", "សៅរ៍"],
+  [0, "Sun", "អាទិត្យ"],
+];
+// Is the support team working now? (Cambodia time)
+function chatIsOpenNow(s) {
+  if (!s?.hours_enabled) return true;
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Phnom_Penh",
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date());
+    const get = (t) => parts.find((p) => p.type === t)?.value || "";
+    const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(
+      get("weekday"),
+    );
+    const now = `${get("hour").padStart(2, "0")}:${get("minute")}`;
+    const days = s.hours?.days || [];
+    if (!days.includes(day)) return false;
+    return (
+      now >= (s.hours?.start || "00:00") && now < (s.hours?.end || "23:59")
+    );
+  } catch {
+    return true;
+  }
+}
+function chatHoursText(s, tr) {
+  const days = CHAT_DAYS.filter(([d]) => (s?.hours?.days || []).includes(d));
+  if (!days.length) return "";
+  const name = (x) => tr(x[1], x[2]);
+  // Consecutive run (Mon–Sat) reads nicer than a list.
+  const idx = days.map((x) => CHAT_DAYS.indexOf(x));
+  const run = idx.every((v, i) => i === 0 || v === idx[i - 1] + 1);
+  const dayText =
+    days.length === 7
+      ? tr("Every day", "រៀងរាល់ថ្ងៃ")
+      : run && days.length > 2
+        ? `${name(days[0])} – ${name(days[days.length - 1])}`
+        : days.map(name).join(", ");
+  return `${dayText} · ${s.hours.start} – ${s.hours.end}`;
+}
+
+// Shipment / order shared in the chat (kind 'shipment', meta jsonb).
+function chatRefPath(meta, side) {
+  if (!meta) return "";
+  const id = encodeURIComponent(meta.order_id || "");
+  if (side === "staff") {
+    if (meta.type === "cn") return `/cn-orders/${id}`;
+    if (meta.type === "air") return `/air-shipments/${id}`;
+    return `/packages/${encodeURIComponent(meta.tk || "")}`;
+  }
+  return "";
+}
+function ChatShipmentCard({ meta, mine, tr, onOpen }) {
+  const m = meta || {};
+  const typeLabel =
+    m.type === "cn"
+      ? tr("Parse Link order", "Parse Link")
+      : m.type === "air"
+        ? tr("AIR order", "AIR Order")
+        : tr("Shipment", "ការដឹកជញ្ជូន");
+  const I =
+    m.type === "air"
+      ? Icons.Plane
+      : m.type === "cn"
+        ? Icons.ShoppingCart
+        : Icons.Package;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className={`flex w-[250px] max-w-full items-center gap-2.5 rounded-xl p-2 text-left ${mine ? "bg-white/55" : "bg-slate-50"} active:scale-[.98] transition-transform`}
+    >
+      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#14284b] text-[#FFD43B]">
+        <I size={20} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[11px] font-semibold uppercase tracking-wide opacity-60">
+          {typeLabel}
+        </span>
+        <span className="block truncate text-sm font-bold">
+          {m.title || m.tk || m.order_id}
+        </span>
+        {m.sub && (
+          <span className="block truncate text-xs opacity-70">{m.sub}</span>
+        )}
+        {m.status && (
+          <span className="mt-0.5 inline-block rounded-full bg-[#14284b]/10 px-2 py-0.5 text-[10.5px] font-semibold">
+            {m.status}
+          </span>
+        )}
+      </span>
+      <Icons.ChevronRight size={16} className="shrink-0 opacity-50" />
+    </button>
+  );
+}
+
+// ---------- Admin: chat settings + quick replies modals ----------
+function ChatModal({ title, onClose, children, footer }) {
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[80] grid place-items-center bg-slate-900/40 p-4"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <h2 className="text-lg font-bold text-slate-900">{title}</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="grid h-9 w-9 place-items-center rounded-full hover:bg-slate-100"
+            aria-label="Close"
+          >
+            <Icons.X size={18} />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        {footer && (
+          <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-3">
+            {footer}
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+const chatInputCls =
+  "w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-slate-400";
+function ChatSettingsModal({ onClose, tr }) {
+  const [v, setV] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    chatLoadSettings(true).then((s) => setV(JSON.parse(JSON.stringify(s))));
+  }, []);
+  const set = (p) => setV((x) => ({ ...x, ...p }));
+  const setH = (p) => setV((x) => ({ ...x, hours: { ...x.hours, ...p } }));
+  const save = async () => {
+    setBusy(true);
+    setErr("");
+    const { error } = await supabase
+      .from("chat_settings")
+      .update({
+        welcome_text: v.welcome_text || "",
+        hours_enabled: !!v.hours_enabled,
+        hours: v.hours,
+        auto_reply: !!v.auto_reply,
+        offline_text: v.offline_text || "",
+      })
+      .eq("id", 1);
+    setBusy(false);
+    if (error) return setErr(error.message);
+    await chatLoadSettings(true);
+    onClose();
+  };
+  return (
+    <ChatModal
+      title={tr("Chat settings", "ការកំណត់ឆាត")}
+      onClose={onClose}
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+          >
+            {tr("Cancel", "បោះបង់")}
+          </button>
+          <button
+            type="button"
+            disabled={!v || busy}
+            onClick={save}
+            className="rounded-xl bg-[#14284b] px-5 py-2 text-sm font-semibold text-[#FFD43B] disabled:opacity-50"
+          >
+            {busy ? tr("Saving…", "កំពុងរក្សាទុក…") : tr("Save", "រក្សាទុក")}
+          </button>
+        </>
+      }
+    >
+      {!v ? (
+        <div className="grid place-items-center py-10 text-slate-400">
+          <Icons.Loader2 className="animate-spin" />
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {err && (
+            <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
+              {err}
+            </div>
+          )}
+          <label className="block">
+            <span className="text-sm font-semibold text-slate-700">
+              {tr("Welcome message", "សារស្វាគមន៍")}
+            </span>
+            <span className="block text-xs text-slate-400">
+              {tr(
+                "Shown at the top of every customer's chat. Leave empty to hide.",
+                "បង្ហាញនៅខាងលើឆាតរបស់ភ្ញៀវគ្រប់គ្នា។ ទុកទទេដើម្បីលាក់។",
+              )}
+            </span>
+            <textarea
+              rows={3}
+              maxLength={500}
+              className={`${chatInputCls} mt-1.5`}
+              value={v.welcome_text}
+              onChange={(e) => set({ welcome_text: e.target.value })}
+            />
+          </label>
+          <div className="rounded-xl border border-slate-200 p-4">
+            <label className="flex items-center justify-between gap-3">
+              <span>
+                <span className="block text-sm font-semibold text-slate-700">
+                  {tr("Working hours", "ម៉ោងធ្វើការ")}
+                </span>
+                <span className="block text-xs text-slate-400">
+                  {tr(
+                    "Cambodia time. Outside these hours customers see that you are offline.",
+                    "ម៉ោងកម្ពុជា។ ក្រៅម៉ោងនេះ ភ្ញៀវឃើញថាយើងមិននៅទេ។",
+                  )}
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                className="h-5 w-5 accent-[#14284b]"
+                checked={!!v.hours_enabled}
+                onChange={(e) => set({ hours_enabled: e.target.checked })}
+              />
+            </label>
+            {v.hours_enabled && (
+              <div className="mt-4 space-y-4">
+                <div className="flex flex-wrap gap-1.5">
+                  {CHAT_DAYS.map(([d, en, km]) => {
+                    const on = v.hours.days.includes(d);
+                    return (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() =>
+                          setH({
+                            days: on
+                              ? v.hours.days.filter((x) => x !== d)
+                              : [...v.hours.days, d],
+                          })
+                        }
+                        className={`rounded-full px-3 py-1.5 text-xs font-semibold ${on ? "bg-[#14284b] text-[#FFD43B]" : "bg-slate-100 text-slate-500"}`}
+                      >
+                        {tr(en, km)}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="time"
+                    className={chatInputCls}
+                    value={v.hours.start}
+                    onChange={(e) => setH({ start: e.target.value })}
+                  />
+                  <span className="text-slate-400">–</span>
+                  <input
+                    type="time"
+                    className={chatInputCls}
+                    value={v.hours.end}
+                    onChange={(e) => setH({ end: e.target.value })}
+                  />
+                </div>
+                <label className="flex items-center justify-between gap-3">
+                  <span className="text-sm font-semibold text-slate-700">
+                    {tr(
+                      "Auto-reply outside working hours",
+                      "ឆ្លើយស្វ័យប្រវត្តិក្រៅម៉ោងធ្វើការ",
+                    )}
+                  </span>
+                  <input
+                    type="checkbox"
+                    className="h-5 w-5 accent-[#14284b]"
+                    checked={!!v.auto_reply}
+                    onChange={(e) => set({ auto_reply: e.target.checked })}
+                  />
+                </label>
+                {v.auto_reply && (
+                  <label className="block">
+                    <span className="text-xs text-slate-400">
+                      {tr(
+                        "Sent once (at most every 3 hours) when a customer writes outside working hours.",
+                        "ផ្ញើម្តង (យ៉ាងច្រើនរៀងរាល់ ៣ ម៉ោង) ពេលភ្ញៀវសរសេរមកក្រៅម៉ោងធ្វើការ។",
+                      )}
+                    </span>
+                    <textarea
+                      rows={3}
+                      maxLength={500}
+                      className={`${chatInputCls} mt-1.5`}
+                      value={v.offline_text}
+                      onChange={(e) => set({ offline_text: e.target.value })}
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </ChatModal>
+  );
+}
+function ChatQuickRepliesModal({ onClose, tr, onSaved }) {
+  const [rows, setRows] = useState(null);
+  const [orig, setOrig] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    supabase
+      .from("chat_quick_replies")
+      .select("id,title,body,sort")
+      .order("sort")
+      .then(({ data, error }) => {
+        if (error) setErr(error.message);
+        setRows(data || []);
+        setOrig(data || []);
+      });
+  }, []);
+  const patch = (i, p) =>
+    setRows((r) => r.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const move = (i, d) =>
+    setRows((r) => {
+      const n = r.slice();
+      const j = i + d;
+      if (j < 0 || j >= n.length) return r;
+      [n[i], n[j]] = [n[j], n[i]];
+      return n;
+    });
+  const save = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      const keep = rows.filter((r) => r.body.trim());
+      const gone = orig
+        .filter((o) => !keep.some((r) => r.id === o.id))
+        .map((o) => o.id);
+      if (gone.length) {
+        const { error } = await supabase
+          .from("chat_quick_replies")
+          .delete()
+          .in("id", gone);
+        if (error) throw error;
+      }
+      const up = keep.map((r, i) => ({
+        ...(r.id ? { id: r.id } : {}),
+        title: r.title.trim(),
+        body: r.body.trim(),
+        sort: i + 1,
+      }));
+      const olds = up.filter((r) => r.id);
+      const news = up.filter((r) => !r.id);
+      if (olds.length) {
+        const { error } = await supabase
+          .from("chat_quick_replies")
+          .upsert(olds);
+        if (error) throw error;
+      }
+      if (news.length) {
+        const { error } = await supabase
+          .from("chat_quick_replies")
+          .insert(news);
+        if (error) throw error;
+      }
+      onSaved?.();
+      onClose();
+    } catch (e) {
+      setErr(e?.message || String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <ChatModal
+      title={tr("Quick replies", "សារឆ្លើយរហ័ស")}
+      onClose={onClose}
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100"
+          >
+            {tr("Cancel", "បោះបង់")}
+          </button>
+          <button
+            type="button"
+            disabled={!rows || busy}
+            onClick={save}
+            className="rounded-xl bg-[#14284b] px-5 py-2 text-sm font-semibold text-[#FFD43B] disabled:opacity-50"
+          >
+            {busy ? tr("Saving…", "កំពុងរក្សាទុក…") : tr("Save", "រក្សាទុក")}
+          </button>
+        </>
+      }
+    >
+      {err && (
+        <div className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
+          {err}
+        </div>
+      )}
+      <p className="mb-3 text-xs text-slate-400">
+        {tr(
+          "Staff tap ⚡ in the chat box to send one of these.",
+          "Staff ចុច ⚡ នៅប្រអប់ឆាត ដើម្បីផ្ញើសារទាំងនេះ។",
+        )}
+      </p>
+      {!rows ? (
+        <div className="grid place-items-center py-10 text-slate-400">
+          <Icons.Loader2 className="animate-spin" />
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {rows.map((r, i) => (
+            <div
+              key={r.id || `n${i}`}
+              className="rounded-xl border border-slate-200 p-3"
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  className={chatInputCls}
+                  placeholder={tr(
+                    "Short name (e.g. Greeting)",
+                    "ឈ្មោះខ្លី (ឧ. ស្វាគមន៍)",
+                  )}
+                  value={r.title}
+                  maxLength={40}
+                  onChange={(e) => patch(i, { title: e.target.value })}
+                />
+                <button
+                  type="button"
+                  onClick={() => move(i, -1)}
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-slate-100"
+                  aria-label="Up"
+                >
+                  <Icons.ChevronUp size={16} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => move(i, 1)}
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-slate-100"
+                  aria-label="Down"
+                >
+                  <Icons.ChevronDown size={16} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRows((x) => x.filter((_, j) => j !== i))}
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600"
+                  aria-label="Remove"
+                >
+                  <Icons.Trash2 size={16} />
+                </button>
+              </div>
+              <textarea
+                rows={2}
+                maxLength={2000}
+                className={`${chatInputCls} mt-2`}
+                placeholder={tr("Message", "សារ")}
+                value={r.body}
+                onChange={(e) => patch(i, { body: e.target.value })}
+              />
+            </div>
+          ))}
+          <button
+            type="button"
+            onClick={() => setRows((x) => [...x, { title: "", body: "" }])}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-200"
+          >
+            <Icons.Plus size={15} />{" "}
+            {tr("Add quick reply", "បន្ថែមសារឆ្លើយរហ័ស")}
+          </button>
+        </div>
+      )}
+    </ChatModal>
+  );
+}
+
+const CHAT_KF_CSS =
+  "@keyframes jzFabIn{from{opacity:0;transform:translateY(10px) scale(.92)}to{opacity:1;transform:none}}@keyframes jzFabFade{from{opacity:0}to{opacity:1}}";
+
+// ---------- Chat: full-screen photo viewer ----------
+function ChatLightbox({ url, name, onClose }) {
+  const [zoom, setZoom] = useState(false);
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[120] flex flex-col bg-black/95"
+      style={{ animation: "jzFabFade .18s ease both" }}
+    >
+      <style>{CHAT_KF_CSS}</style>
+      <div
+        className="flex items-center justify-end gap-2 px-3 py-2 text-white"
+        style={{ paddingTop: "max(0.5rem, env(safe-area-inset-top))" }}
+      >
+        <button
+          type="button"
+          onClick={() => setZoom((z) => !z)}
+          className="grid h-10 w-10 place-items-center rounded-full bg-white/10 hover:bg-white/20"
+          aria-label={zoom ? "Zoom out" : "Zoom in"}
+        >
+          {zoom ? <ChatIc.ZoomOut size={20} /> : <ChatIc.ZoomIn size={20} />}
+        </button>
+        <a
+          href={url}
+          download={name || true}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="grid h-10 w-10 place-items-center rounded-full bg-white/10 hover:bg-white/20"
+          aria-label="Download"
+        >
+          <Icons.Download size={20} />
+        </a>
+        <button
+          type="button"
+          onClick={onClose}
+          className="grid h-10 w-10 place-items-center rounded-full bg-white/10 hover:bg-white/20"
+          aria-label="Close"
+        >
+          <Icons.X size={22} />
+        </button>
+      </div>
+      <div
+        className={`flex-1 min-h-0 ${zoom ? "overflow-auto" : "grid place-items-center overflow-hidden"}`}
+        onClick={(e) => {
+          if (e.target === e.currentTarget && !zoom) onClose();
+        }}
+        style={{ touchAction: zoom ? "pan-x pan-y pinch-zoom" : "pinch-zoom" }}
+      >
+        <img
+          src={url}
+          alt={name || ""}
+          onClick={() => setZoom((z) => !z)}
+          className={
+            zoom
+              ? "max-w-none w-[200%] md:w-auto md:max-w-[200%] cursor-zoom-out"
+              : "max-h-full max-w-full object-contain cursor-zoom-in select-none"
+          }
+          draggable={false}
+        />
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+// ---------- Admin: new chat message alerts (sound + pop-up + tab title) ----------
+let chatBeepCtx = null;
+function chatBeep() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    chatBeepCtx = chatBeepCtx || new AC();
+    const ctx = chatBeepCtx;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    const t0 = ctx.currentTime;
+    [
+      [880, 0],
+      [1320, 0.13],
+    ].forEach(([f, d]) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "sine";
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t0 + d);
+      g.gain.exponentialRampToValueAtTime(0.22, t0 + d + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.22);
+      o.connect(g).connect(ctx.destination);
+      o.start(t0 + d);
+      o.stop(t0 + d + 0.25);
+    });
+  } catch {
+    /* sound is optional */
+  }
+}
+function ChatStaffNotifier() {
+  const { user } = useAuth();
+  const tr = useAdminTr();
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const on = !!user && hasPermission(user, "chat.view");
+  const unread = useChatUnread(on);
+  const [toasts, setToasts] = useState([]);
+  const where = useRef("");
+  where.current = pathname + search;
+
+  // Tab title shows waiting customers: "(2) BT Logistics".
+  useEffect(() => {
+    if (!on) return undefined;
+    const base = document.title.replace(/^\(\d+\)\s*/, "");
+    document.title = unread > 0 ? `(${unread}) ${base}` : base;
+    return undefined;
+  }, [unread, on]);
+
+  useEffect(() => {
+    if (!on || !supabase) return undefined;
+    const ch = supabase
+      .channel(rtChannelName("chat-staff-alerts"))
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "customer_chat_messages",
+          filter: "sender=eq.customer",
+        },
+        async (p) => {
+          const m = p.new || {};
+          if (!m.customer_id) return;
+          const viewing =
+            document.visibilityState === "visible" &&
+            where.current.startsWith("/customer-chat") &&
+            where.current.includes(m.customer_id);
+          if (viewing) return;
+          let name = "";
+          try {
+            const { data } = await supabase
+              .from("customers")
+              .select("name,customer_code")
+              .eq("id", m.customer_id)
+              .maybeSingle();
+            name = data?.name || data?.customer_code || "";
+          } catch {
+            /* name is optional */
+          }
+          const text =
+            m.kind === "image"
+              ? tr("📷 Photo", "📷 រូបភាព")
+              : m.kind === "voice"
+                ? tr("🎤 Voice message", "🎤 សារសំឡេង")
+                : m.kind === "file"
+                  ? `📎 ${m.file_name || tr("File", "ឯកសារ")}`
+                  : m.kind === "shipment"
+                    ? `📦 ${m.body || ""}`
+                    : String(m.body || "").slice(0, 120);
+          chatBeep();
+          const id = m.id || String(Date.now());
+          setToasts((t) => [
+            ...t.filter((x) => x.customerId !== m.customer_id).slice(-2),
+            { id, customerId: m.customer_id, name, text },
+          ]);
+          setTimeout(
+            () => setToasts((t) => t.filter((x) => x.id !== id)),
+            9000,
+          );
+          // Desktop notification when the admin tab is in the background.
+          try {
+            if (
+              document.visibilityState !== "visible" &&
+              "Notification" in window &&
+              Notification.permission === "granted"
+            ) {
+              const n = new Notification(
+                name ? `${name}` : tr("New chat message", "សារថ្មី"),
+                { body: text, tag: `chat-${m.customer_id}` },
+              );
+              n.onclick = () => {
+                window.focus();
+                navigate(`/customer-chat?c=${m.customer_id}`);
+                n.close();
+              };
+            }
+          } catch {
+            /* optional */
+          }
+        },
+      )
+      .subscribe();
+    return () => {
+      try {
+        supabase.removeChannel(ch);
+      } catch {
+        /* ignore */
+      }
+    };
+  }, [on]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!on || !toasts.length) return null;
+  return createPortal(
+    <div className="fixed right-4 top-20 z-[90] flex w-[320px] max-w-[calc(100vw-2rem)] flex-col gap-2">
+      <style>{CHAT_KF_CSS}</style>
+      {toasts.map((t) => (
+        <div
+          key={t.id}
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            setToasts((x) => x.filter((y) => y.id !== t.id));
+            navigate(`/customer-chat?c=${t.customerId}`);
+          }}
+          className="flex cursor-pointer items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl hover:bg-slate-50"
+          style={{ animation: "jzFabIn .28s cubic-bezier(.22,1.2,.36,1) both" }}
+        >
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#FFD43B] text-[#14284b]">
+            <Icons.MessageCircle size={20} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              {tr("New chat message", "សារថ្មីពីភ្ញៀវ")}
+            </span>
+            <span className="block truncate text-sm font-bold text-slate-900">
+              {t.name || tr("Customer", "អតិថិជន")}
+            </span>
+            <span className="block truncate text-sm text-slate-600">
+              {t.text}
+            </span>
+          </span>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={(e) => {
+              e.stopPropagation();
+              setToasts((x) => x.filter((y) => y.id !== t.id));
+            }}
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-slate-100"
+          >
+            <Icons.X size={14} />
+          </button>
+        </div>
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
+// ---------- Admin: customer info beside the chat ----------
+const chatMoney = (n) =>
+  `$${(Number(n) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+function ChatCustomerPanel({ customerId, tr }) {
+  const [d, setD] = useState(null);
+  const load = React.useCallback(async () => {
+    if (!customerId) return;
+    const q = (p) => p.then((r) => r.data || []).catch(() => []);
+    const [cust, pk, air, cn] = await Promise.all([
+      supabase
+        .from("customers")
+        .select("id,name,customer_code,phone,balance,created_at,status")
+        .eq("id", customerId)
+        .maybeSingle()
+        .then((r) => r.data)
+        .catch(() => null),
+      q(
+        supabase
+          .from("packages")
+          .select(
+            "tk,status,created_at,product_name,origin_country,freight_fee",
+          )
+          .eq("customer_id", customerId)
+          .order("created_at", { ascending: false })
+          .limit(5),
+      ),
+      q(
+        supabase
+          .from("air_orders")
+          .select(
+            "order_id,status,created_at,product_name,total_due_usd,payment_status,ship_fee_usd,ship_paid_usd",
+          )
+          .eq("customer_id", customerId)
+          .order("created_at", { ascending: false })
+          .limit(4),
+      ),
+      q(
+        supabase
+          .from("cn_orders")
+          .select(
+            "order_id,status,created_at,product_name,total_due_usd,payment_status",
+          )
+          .eq("customer_id", customerId)
+          .order("created_at", { ascending: false })
+          .limit(4),
+      ),
+    ]);
+    setD({ cust, pk, air, cn });
+  }, [customerId]);
+  useEffect(() => {
+    setD(null);
+    load();
+  }, [load]);
+  useRealtimeRefresh(
+    ["customers", "packages", "air_orders", "cn_orders"],
+    load,
+    1200,
+  );
+
+  const Row = ({ href, title, sub, status }) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-50"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[13px] font-semibold text-slate-800">
+          {title}
+        </span>
+        {sub && (
+          <span className="block truncate text-[11px] text-slate-400">
+            {sub}
+          </span>
+        )}
+      </span>
+      {status && (
+        <span className="max-w-[110px] shrink-0 truncate rounded-full bg-slate-100 px-2 py-0.5 text-[10.5px] font-semibold text-slate-600">
+          {status}
+        </span>
+      )}
+    </a>
+  );
+  const Section = ({ icon: I, title, children, empty }) => (
+    <div className="border-t border-slate-100 px-2 py-3">
+      <div className="mb-1 flex items-center gap-1.5 px-2 text-[11px] font-bold uppercase tracking-wide text-slate-400">
+        <I size={13} /> {title}
+      </div>
+      {children}
+      {empty && (
+        <p className="px-2 py-1 text-xs text-slate-400">
+          {tr("None yet", "មិនទាន់មាន")}
+        </p>
+      )}
+    </div>
+  );
+  if (!d)
+    return (
+      <div className="grid place-items-center py-10 text-slate-400">
+        <Icons.Loader2 className="animate-spin" size={18} />
+      </div>
+    );
+  const c = d.cust || {};
+  const unpaid = (r) =>
+    r.payment_status &&
+    !/paid|cancel/i.test(r.payment_status) &&
+    Number(r.total_due_usd) > 0;
+  return (
+    <div className="min-h-0 overflow-y-auto">
+      <div className="p-4">
+        <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
+          {tr("Customer", "អតិថិជន")}
+        </div>
+        <div className="mt-1 truncate text-base font-bold text-slate-900">
+          {c.name || "—"}
+        </div>
+        <div className="text-xs text-slate-500">
+          ID {c.customer_code || "—"}
+          {c.phone ? ` · ${c.phone}` : ""}
+        </div>
+        <div className="mt-3 rounded-xl bg-[#14284b] p-3 text-white">
+          <div className="text-[11px] text-white/60">
+            {tr("Wallet balance", "សមតុល្យកាបូប")}
+          </div>
+          <div className="text-xl font-extrabold text-[#FFD43B]">
+            {chatMoney(c.balance)}
+          </div>
+        </div>
+        {c.customer_code && (
+          <a
+            href={`/customers/${encodeURIComponent(c.customer_code)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2 flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Icons.ExternalLink size={14} />{" "}
+            {tr("Open customer profile", "បើកព័ត៌មានអតិថិជន")}
+          </a>
+        )}
+      </div>
+      <Section
+        icon={Icons.Package}
+        title={tr("Recent shipments", "ការដឹកជញ្ជូនថ្មីៗ")}
+        empty={!d.pk.length}
+      >
+        {d.pk.map((r) => (
+          <Row
+            key={r.tk}
+            href={`/packages/${encodeURIComponent(r.tk)}`}
+            title={r.tk}
+            sub={[r.origin_country, r.product_name].filter(Boolean).join(" · ")}
+            status={r.status}
+          />
+        ))}
+      </Section>
+      <Section
+        icon={Icons.ShoppingCart}
+        title="Parse Link"
+        empty={!d.cn.length}
+      >
+        {d.cn.map((r) => (
+          <Row
+            key={r.order_id}
+            href={`/cn-orders/${encodeURIComponent(r.order_id)}`}
+            title={r.order_id}
+            sub={[
+              r.product_name,
+              unpaid(r)
+                ? `${tr("Due", "ត្រូវបង់")} ${chatMoney(r.total_due_usd)}`
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            status={r.status}
+          />
+        ))}
+      </Section>
+      <Section icon={Icons.Plane} title="AIR" empty={!d.air.length}>
+        {d.air.map((r) => {
+          const shipDue = Math.max(
+            0,
+            (Number(r.ship_fee_usd) || 0) - (Number(r.ship_paid_usd) || 0),
+          );
+          return (
+            <Row
+              key={r.order_id}
+              href={`/air-shipments/${encodeURIComponent(r.order_id)}`}
+              title={r.order_id}
+              sub={[
+                r.product_name,
+                shipDue > 0
+                  ? `${tr("Ship fee due", "ថ្លៃដឹកត្រូវបង់")} ${chatMoney(shipDue)}`
+                  : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              status={r.status}
+            />
+          );
+        })}
+      </Section>
+    </div>
+  );
+}
+
 function useChatUnread(enabled = true) {
   const [n, setN] = useState(0);
   const load = React.useCallback(async () => {
@@ -4621,6 +5785,7 @@ const PERMISSION_GROUPS = [
       ["chat.reply", "Reply to customers (text, link, photo, file, voice)"],
       ["chat.edit", "Edit staff messages"],
       ["chat.delete", "Delete messages"],
+      ["chat.manage", "Manage quick replies, welcome message & working hours"],
     ],
   },
   {
@@ -19590,6 +20755,9 @@ const JZ_FETCHED = {};
 const JZ_DIRTY = {};
 let JZ_RT_STARTED = false;
 // Tables published to Supabase Realtime (see sql/part41_realtime_publication.sql).
+// BT Logistics app mark (pin + box) for the customer header lockup.
+const BT_MARK_ICON =
+  "data:image/jpeg;base64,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";
 const JZ_RT_TABLES = [
   "packages",
   "status_history",
@@ -19625,6 +20793,7 @@ const JZ_RT_TABLES = [
   "package_logs",
   "sla_notifications",
   "customer_chat_messages",
+  "chat_settings",
 ];
 // Live-update bus: one shared realtime channel. A change in any table marks
 // it "dirty" (so Refresh buttons know to hit the server) and is broadcast to
@@ -25194,6 +26363,7 @@ function Layout() {
       <div className="flex-1 flex flex-col min-w-0 overflow-x-clip">
         <SlaNotificationSync />
         <SlaAirNotificationSync />
+        <ChatStaffNotifier />
         <Topbar title={title} onMenuClick={() => setSidebarOpen(true)} />
         <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-x-none p-4 lg:p-6 xl:p-7">
           <div
@@ -48225,6 +49395,24 @@ const CustomerApp = (() => {
   // ---------- Shell (bottom nav) ----------
   function Shell() {
     const { me, toast, loading, refreshMoney, tr } = useApp();
+    // "Online" for Admin → Customer Chat: heartbeat every minute while open.
+    useEffect(() => {
+      if (!supabase || !me?.id) return undefined;
+      const beat = () => {
+        if (document.visibilityState === "visible")
+          supabase.rpc("customer_heartbeat").then(
+            () => {},
+            () => {},
+          );
+      };
+      beat();
+      const t = setInterval(beat, 60000);
+      document.addEventListener("visibilitychange", beat);
+      return () => {
+        clearInterval(t);
+        document.removeEventListener("visibilitychange", beat);
+      };
+    }, [me?.id]);
     const { pathname } = useLocation();
     const first = useRef(true);
     const shellRef = useRef(null);
@@ -48825,6 +50013,52 @@ const CustomerApp = (() => {
   // Horizontal brand lockup (JZ mark + wordmark) used in the customer Home header.
   function BrandLockup({ brandName, brandLogo }) {
     if (!/jen-?\s?z/i.test(brandName || "")) {
+      // Premium lockup: glossy app-icon mark + two-tone wordmark
+      // ("BT" heavy + spaced "LOGISTICS") + gold rule and tagline.
+      const name = String(brandName || "").trim();
+      const [first, ...rest] = name.split(/\s+/);
+      const isBt = /^bt\b/i.test(name);
+      const mark = isBt ? BT_MARK_ICON : brandLogo;
+      if (mark && first)
+        return (
+          <div className="flex items-center gap-3 min-w-0" aria-label={name}>
+            <span className="relative h-12 w-12 shrink-0 rounded-[15px] p-[2px] bg-gradient-to-br from-[#FFE680] via-[#F5C400] to-[#C99700] shadow-[0_8px_18px_-8px_rgba(201,151,0,.85),0_2px_4px_-2px_rgba(20,40,75,.35)]">
+              <img
+                src={mark}
+                alt=""
+                className="h-full w-full rounded-[13px] object-cover"
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-[2px] rounded-[13px] bg-gradient-to-b from-white/45 via-white/0 to-transparent [mask-image:linear-gradient(to_bottom,#000_0%,transparent_55%)]"
+              />
+            </span>
+            <div className="min-w-0 leading-none">
+              <p
+                className="flex items-baseline gap-1.5 truncate"
+                style={{ fontFamily: "'Poppins','Inter',system-ui,sans-serif" }}
+              >
+                <span className="text-[22px] font-black tracking-tight text-[color:var(--jz-c-text,#14284b)]">
+                  {first}
+                </span>
+                {rest.length > 0 && (
+                  <span className="text-[12.5px] font-extrabold uppercase tracking-[.22em] text-[color:var(--jz-c-text,#14284b)] opacity-85">
+                    {rest.join(" ")}
+                  </span>
+                )}
+              </p>
+              <p className="mt-1.5 flex items-center gap-1.5 truncate text-[11px] font-semibold text-slate-500">
+                <span
+                  aria-hidden="true"
+                  className="h-[3px] w-4 shrink-0 rounded-full bg-gradient-to-r from-[#F5C400] to-[#FFE066]"
+                />
+                <span className="truncate">
+                  សេវាជួយទិញ &amp; ដឹកជញ្ជូនទំនិញក្រៅប្រទេស
+                </span>
+              </p>
+            </div>
+          </div>
+        );
       return brandLogo ? (
         <div
           className="flex items-center gap-2.5 min-w-0"
@@ -57105,7 +58339,79 @@ const CustomerApp = (() => {
   // /customer/chat — talk to BT Logistics staff: text, links, photos, files,
   // voice messages. Staff answer from Admin → Customer Chat.
   function CustomerChat() {
-    const { me, tr } = useApp();
+    const { me, tr, ships, airShips, cnOrders } = useApp();
+    const feat = useCustomerFeatures();
+    const nav = useNavigate();
+    const cs = useChatSettings();
+    const open = chatIsOpenNow(cs);
+    const hours = chatHoursText(cs, tr);
+    const offlineNote =
+      cs.hours_enabled && !open
+        ? `${tr("We're offline now. We'll reply during working hours", "ពេលនេះក្រៅម៉ោងធ្វើការ។ យើងនឹងឆ្លើយតបក្នុងម៉ោងធ្វើការ")}${hours ? ` (${hours})` : ""}.`
+        : "";
+    // Shipments / orders the customer can share in the chat (newest first).
+    const shipments = React.useMemo(() => {
+      const t = (v) => (v ? new Date(v).getTime() || 0 : 0);
+      const list = [
+        ...(feat("tab_shipments") ? ships || [] : []).map((s) => ({
+          t: t(s.createdAt),
+          meta: {
+            type: "sea",
+            tk: s.tk,
+            order_id: s.orderNo || "",
+            title: s.tk,
+            sub: [s.shop, s.desc].filter(Boolean).join(" · ").slice(0, 80),
+            status: (() => {
+              try {
+                return statusOf(s.step)[0];
+              } catch {
+                return "";
+              }
+            })(),
+          },
+        })),
+        ...(feat("tab_cn_orders") ? cnOrders || [] : []).map((s) => ({
+          t: t(s.updated_at || s.created_at),
+          meta: {
+            type: "cn",
+            tk: s.tk || "",
+            order_id: s.order_id,
+            title: s.order_id,
+            sub: String(s.product_name || s.shop_name || "").slice(0, 80),
+            status: s.status || "",
+          },
+        })),
+        ...(feat("tab_air") ? airShips || [] : []).map((s) => ({
+          t: t(s.updated_at || s.created_at),
+          meta: {
+            type: "air",
+            tk: s.tk || "",
+            order_id: s.order_id,
+            title: s.order_id,
+            sub: String(s.product_name || s.shop_name || "").slice(0, 80),
+            status: (() => {
+              try {
+                return airDisplayStatus(s);
+              } catch {
+                return s.status || "";
+              }
+            })(),
+          },
+        })),
+      ];
+      return list
+        .filter((x) => x.meta.title)
+        .sort((a, b) => b.t - a.t)
+        .slice(0, 40);
+    }, [ships, airShips, cnOrders]); // eslint-disable-line react-hooks/exhaustive-deps
+    const openRef = (m) => {
+      if (!m) return;
+      if (m.type === "cn")
+        nav(P("/cn-orders/" + encodeURIComponent(m.order_id)));
+      else if (m.type === "air")
+        nav(P("/air-shipments/" + encodeURIComponent(m.order_id)));
+      else nav(P("/shipments/" + m.tk));
+    };
     const company = useSystemSettings()?.company || {};
     const logo = company.logoUrl || company.logoDataUrl || "";
     const brand = company.name || "BT Logistics";
@@ -57148,8 +58454,18 @@ const CustomerApp = (() => {
               <span className="min-w-0 leading-tight">
                 <span className="block truncate">{brand}</span>
                 <span className="flex items-center gap-1 text-xs font-medium opacity-80">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  {tr("Customer support", "ផ្នែកបម្រើអតិថិជន")}
+                  <span
+                    className={`w-2 h-2 rounded-full ${open ? "bg-emerald-400" : "bg-slate-400"}`}
+                  />
+                  {open
+                    ? tr(
+                        "Customer support · Online",
+                        "ផ្នែកបម្រើអតិថិជន · Online",
+                      )
+                    : tr(
+                        "Offline · back in working hours",
+                        "Offline · ត្រឡប់មកវិញក្នុងម៉ោងធ្វើការ",
+                      )}
                 </span>
               </span>
             </span>
@@ -57160,6 +58476,10 @@ const CustomerApp = (() => {
           side="customer"
           tr={tr}
           className="flex-1"
+          welcome={cs.welcome_text || ""}
+          offlineNote={offlineNote}
+          shipments={shipments}
+          onOpenRef={openRef}
           emptyHint={tr(
             "Ask us anything: send a message, a link, a photo, a file or a voice message. Our team will reply here.",
             "សួរយើងបានគ្រប់យ៉ាង៖ ផ្ញើសារ link រូបភាព ឯកសារ ឬសារសំឡេង។ ក្រុមការងាររបស់យើងនឹងឆ្លើយតបនៅទីនេះ។",
@@ -60692,7 +62012,42 @@ function AnnouncementCreateModal({ onClose, onCreated, user, edit }) {
 // Inbox of customers who wrote in the app + the conversation. Replies are
 // stamped with the staff user's email (server trigger), live via Realtime.
 // ------------------------------------------------------------
-function ChatAvatar({ name, url, size = 40 }) {
+// Online = customer app sent a heartbeat in the last 2.5 minutes.
+const CHAT_ONLINE_MS = 150000;
+const chatIsOnline = (iso) =>
+  !!iso && Date.now() - new Date(iso).getTime() < CHAT_ONLINE_MS;
+function chatSeenText(iso, tr) {
+  if (!iso) return tr("Not active yet", "មិនទាន់ចូល app");
+  const ms = Date.now() - new Date(iso).getTime();
+  if (ms < CHAT_ONLINE_MS) return tr("Active now", "កំពុង Online");
+  const m = Math.floor(ms / 60000);
+  if (m < 60) return tr(`Active ${m}m ago`, `Online ${m} នាទីមុន`);
+  const h = Math.floor(m / 60);
+  if (h < 24) return tr(`Active ${h}h ago`, `Online ${h} ម៉ោងមុន`);
+  const d = Math.floor(h / 24);
+  if (d < 30) return tr(`Active ${d}d ago`, `Online ${d} ថ្ងៃមុន`);
+  return tr(
+    `Active ${new Date(iso).toLocaleDateString()}`,
+    `Online ${new Date(iso).toLocaleDateString()}`,
+  );
+}
+function ChatAvatar({ name, url, size = 40, online = false }) {
+  return (
+    <span className="relative shrink-0" style={{ width: size, height: size }}>
+      <ChatAvatarImg name={name} url={url} size={size} />
+      {online && (
+        <span
+          className="absolute bottom-0 right-0 rounded-full bg-emerald-500 ring-2 ring-white"
+          style={{
+            width: Math.max(10, size * 0.28),
+            height: Math.max(10, size * 0.28),
+          }}
+        />
+      )}
+    </span>
+  );
+}
+function ChatAvatarImg({ name, url, size = 40 }) {
   return url ? (
     <img
       src={url}
@@ -60710,6 +62065,7 @@ function ChatAvatar({ name, url, size = 40 }) {
   );
 }
 function chatPreview(r, tr) {
+  if (!r.last_at) return tr("No messages yet", "មិនទាន់មានសារ");
   const who = r.last_sender === "staff" ? tr("You: ", "អ្នក៖ ") : "";
   const what =
     r.last_kind === "image"
@@ -60718,9 +62074,11 @@ function chatPreview(r, tr) {
         ? tr("🎤 Voice message", "🎤 សារសំឡេង")
         : r.last_kind === "file"
           ? tr("📎 File", "📎 ឯកសារ")
-          : r.last_body === "🚫"
-            ? tr("🚫 Message deleted", "🚫 សារត្រូវបានលុប")
-            : r.last_body || "";
+          : r.last_kind === "shipment"
+            ? `📦 ${r.last_body || ""}`
+            : r.last_body === "🚫"
+              ? tr("🚫 Message deleted", "🚫 សារត្រូវបានលុប")
+              : r.last_body || "";
   return who + what;
 }
 function chatAgo(iso) {
@@ -60737,8 +62095,30 @@ function CustomerChatPage() {
   const canReply = hasPermission(user, "chat.reply");
   const canEdit = hasPermission(user, "chat.edit");
   const canDelete = hasPermission(user, "chat.delete");
+  const canManage = hasPermission(user, "chat.manage");
+  const [quick, setQuick] = useState([]);
+  const [modal, setModal] = useState(null); // "settings" | "quick"
+  const [info, setInfo] = useState(false);
+  const [notifPerm, setNotifPerm] = useState(() =>
+    typeof Notification === "undefined"
+      ? "unsupported"
+      : Notification.permission,
+  );
+  const loadQuick = React.useCallback(async () => {
+    if (!canReply && !canManage) return;
+    const { data } = await supabase
+      .from("chat_quick_replies")
+      .select("id,title,body,sort")
+      .order("sort");
+    setQuick(data || []);
+  }, [canReply, canManage]);
+  useEffect(() => {
+    loadQuick();
+  }, [loadQuick]);
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState("");
+  const [tab, setTab] = useState("chats"); // "chats" | "all"
+  const [, setTick] = useState(0);
   const [rows, setRows] = useState(null);
   const [more, setMore] = useState([]); // customers matching search with no chat yet
   const [err, setErr] = useState("");
@@ -60746,10 +62126,16 @@ function CustomerChatPage() {
   const selId = params.get("c") || "";
 
   const load = React.useCallback(async () => {
-    const { data, error } = await supabase.rpc("chat_inbox", {
+    let { data, error } = await supabase.rpc("chat_inbox2", {
       p_search: q.trim() || null,
-      p_limit: 300,
+      p_all: tab === "all",
+      p_limit: tab === "all" ? 1000 : 300,
     });
+    if (error && /chat_inbox2/.test(error.message || ""))
+      ({ data, error } = await supabase.rpc("chat_inbox", {
+        p_search: q.trim() || null,
+        p_limit: 300,
+      }));
     if (error) {
       setErr(error.message);
       setRows((r) => r || []);
@@ -60758,7 +62144,7 @@ function CustomerChatPage() {
     setErr("");
     setRows(data || []);
     const s = q.trim().replace(/[%_,()]/g, "");
-    if (s.length >= 2) {
+    if (s.length >= 2 && tab !== "all") {
       const { data: cs } = await supabase
         .from("customers")
         .select("id,name,customer_code,phone,avatar_url")
@@ -60767,7 +62153,19 @@ function CustomerChatPage() {
       const have = new Set((data || []).map((r) => r.customer_id));
       setMore((cs || []).filter((c) => !have.has(c.id)));
     } else setMore([]);
-  }, [q]);
+  }, [q, tab]);
+  // Keep "Active now / 5m ago" fresh.
+  useEffect(() => {
+    const a = setInterval(() => setTick((x) => x + 1), 30000);
+    const b = setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, 60000);
+    return () => {
+      clearInterval(a);
+      clearInterval(b);
+    };
+  }, [load]);
+  const activeNow = (rows || []).filter((r) => chatIsOnline(r.last_seen_at));
   useEffect(() => {
     const t = setTimeout(load, 250);
     return () => clearTimeout(t);
@@ -60817,14 +62215,58 @@ function CustomerChatPage() {
             {unreadTotal} {tr("unread", "មិនទាន់អាន")}
           </span>
         )}
+        {notifPerm === "default" && (
+          <button
+            type="button"
+            onClick={() =>
+              Notification.requestPermission()
+                .then((p) => setNotifPerm(p))
+                .catch(() => {})
+            }
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-amber-50 px-3 text-xs font-semibold text-amber-700 hover:bg-amber-100"
+          >
+            <Icons.BellRing size={15} />
+            {tr("Turn on desktop alerts", "បើកការជូនដំណឹងលើកុំព្យូទ័រ")}
+          </button>
+        )}
+        {canManage && (
+          <div className="ml-auto flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setModal("quick")}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Icons.Zap size={16} className="text-amber-500" />
+              {tr("Quick replies", "សារឆ្លើយរហ័ស")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setModal("settings")}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Icons.Settings size={16} />
+              {tr("Welcome & hours", "សារស្វាគមន៍ & ម៉ោង")}
+            </button>
+          </div>
+        )}
       </div>
+      {modal === "settings" && (
+        <ChatSettingsModal tr={tr} onClose={() => setModal(null)} />
+      )}
+      {modal === "quick" && (
+        <ChatQuickRepliesModal
+          tr={tr}
+          onClose={() => setModal(null)}
+          onSaved={loadQuick}
+        />
+      )}
       {err && (
         <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {err}
         </div>
       )}
       <div
-        className="grid overflow-hidden rounded-2xl border border-slate-200 bg-white md:grid-cols-[340px_1fr]"
+        className="grid overflow-hidden rounded-2xl border border-slate-200 bg-white md:grid-cols-[320px_1fr] 2xl:grid-cols-[320px_1fr_300px]"
         style={{ height: "calc(100dvh - 170px)", minHeight: 480 }}
       >
         {/* Inbox */}
@@ -60844,7 +62286,57 @@ function CustomerChatPage() {
                 className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none"
               />
             </div>
+            <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm font-semibold">
+              {[
+                ["chats", tr("Chats", "ឆាត")],
+                ["all", tr("All customers", "ភ្ញៀវទាំងអស់")],
+              ].map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    setRows(null);
+                    setTab(k);
+                  }}
+                  className={`h-8 rounded-lg ${tab === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
+          {activeNow.length > 0 && (
+            <div className="border-b border-slate-100 px-3 py-2.5">
+              <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-400">
+                {tr("Active now", "កំពុង Online")} · {activeNow.length}
+              </div>
+              <div className="flex gap-3 overflow-x-auto pb-1">
+                {activeNow.slice(0, 30).map((r) => (
+                  <button
+                    key={r.customer_id}
+                    type="button"
+                    onClick={() => open(r.customer_id)}
+                    className="flex w-14 shrink-0 flex-col items-center gap-1"
+                    title={r.customer_name}
+                  >
+                    <ChatAvatar
+                      name={r.customer_name}
+                      url={r.avatar_url}
+                      size={44}
+                      online
+                    />
+                    <span className="w-full truncate text-center text-[11px] text-slate-600">
+                      {
+                        String(r.customer_name || r.customer_code || "").split(
+                          " ",
+                        )[0]
+                      }
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="min-h-0 flex-1 overflow-y-auto">
             {rows === null && (
               <div className="grid place-items-center py-10 text-slate-400">
@@ -60868,7 +62360,11 @@ function CustomerChatPage() {
                 onClick={() => open(r.customer_id)}
                 className={`flex w-full items-center gap-3 border-b border-slate-50 px-3 py-3 text-left hover:bg-slate-50 ${selId === r.customer_id ? "bg-amber-50" : ""}`}
               >
-                <ChatAvatar name={r.customer_name} url={r.avatar_url} />
+                <ChatAvatar
+                  name={r.customer_name}
+                  url={r.avatar_url}
+                  online={chatIsOnline(r.last_seen_at)}
+                />
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center justify-between gap-2">
                     <span
@@ -60877,7 +62373,7 @@ function CustomerChatPage() {
                       {r.customer_name || r.customer_code}
                     </span>
                     <span className="shrink-0 text-[11px] text-slate-400">
-                      {chatAgo(r.last_at)}
+                      {r.last_at ? chatAgo(r.last_at) : ""}
                     </span>
                   </span>
                   <span className="mt-0.5 flex items-center justify-between gap-2">
@@ -60892,8 +62388,19 @@ function CustomerChatPage() {
                       </span>
                     )}
                   </span>
-                  <span className="text-[11px] text-slate-400">
-                    {r.customer_code}
+                  <span className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                    <span>{r.customer_code}</span>
+                    {"last_seen_at" in r && (
+                      <span
+                        className={
+                          chatIsOnline(r.last_seen_at)
+                            ? "font-semibold text-emerald-600"
+                            : ""
+                        }
+                      >
+                        · {chatSeenText(r.last_seen_at, tr)}
+                      </span>
+                    )}
                   </span>
                 </span>
               </button>
@@ -60942,17 +62449,41 @@ function CustomerChatPage() {
                 >
                   <Icons.ArrowLeft size={18} />
                 </button>
-                <ChatAvatar name={sel?.name} url={sel?.avatar_url} />
+                <ChatAvatar
+                  name={sel?.name}
+                  url={sel?.avatar_url}
+                  online={chatIsOnline(
+                    (rows || []).find((x) => x.customer_id === selId)
+                      ?.last_seen_at,
+                  )}
+                />
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-bold text-slate-900">
                     {sel?.name || "…"}
                   </div>
                   <div className="truncate text-xs text-slate-500">
-                    {[sel?.customer_code, sel?.phone]
-                      .filter(Boolean)
-                      .join(" · ")}
+                    {(() => {
+                      const r = (rows || []).find(
+                        (x) => x.customer_id === selId,
+                      );
+                      const seen =
+                        r && "last_seen_at" in r
+                          ? chatSeenText(r.last_seen_at, tr)
+                          : "";
+                      return [seen, sel?.customer_code, sel?.phone]
+                        .filter(Boolean)
+                        .join(" · ");
+                    })()}
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setInfo(true)}
+                  className="grid h-9 w-9 place-items-center rounded-full text-slate-500 hover:bg-slate-100 2xl:hidden"
+                  title={tr("Customer details", "ព័ត៌មានអតិថិជន")}
+                >
+                  <Icons.Info size={18} />
+                </button>
                 {sel?.phone && (
                   <a
                     href={`tel:${String(sel.phone).replace(/[^\d+]/g, "")}`}
@@ -60972,6 +62503,7 @@ function CustomerChatPage() {
                 canReply={canReply}
                 canEdit={canEdit}
                 canDelete={canDelete}
+                quickReplies={canReply ? quick : null}
                 emptyHint={tr(
                   "No messages yet. Send the first message to this customer.",
                   "មិនទាន់មានសារទេ។ ផ្ញើសារដំបូងទៅអតិថិជននេះ។",
@@ -60989,7 +62521,29 @@ function CustomerChatPage() {
             </div>
           )}
         </div>
+
+        {/* Customer info */}
+        <div className="hidden min-h-0 flex-col border-l border-slate-200 bg-white 2xl:flex">
+          {selId ? (
+            <ChatCustomerPanel key={selId} customerId={selId} tr={tr} />
+          ) : (
+            <p className="px-4 py-10 text-center text-sm text-slate-400">
+              {tr(
+                "Customer details appear here.",
+                "ព័ត៌មានអតិថិជននឹងបង្ហាញនៅទីនេះ។",
+              )}
+            </p>
+          )}
+        </div>
       </div>
+      {info && selId && (
+        <ChatModal
+          title={tr("Customer", "អតិថិជន")}
+          onClose={() => setInfo(false)}
+        >
+          <ChatCustomerPanel customerId={selId} tr={tr} />
+        </ChatModal>
+      )}
     </div>
   );
 }
