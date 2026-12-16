@@ -2891,6 +2891,7 @@ const ChatIc = {
   Plus: Icons.MessageCirclePlus || Icons.UserPlus || Icons.Plus,
   Empty: Icons.MessagesSquare || Icons.MessageSquare || Icons.MessageCircle,
   Seen: Icons.CheckCheck || Icons.Check,
+  More: Icons.MoreHorizontal || Icons.Ellipsis || Icons.MoreVertical,
 };
 const CHAT_MAX_BYTES = 25 * 1024 * 1024;
 const chatUrlCache = new Map(); // file_path -> { url, at }
@@ -3156,8 +3157,21 @@ function useChatRecorder() {
   return { recording: !!rec, elapsed, start, stop };
 }
 
-function JzChatThread({ customerId, side, tr, className = "", emptyHint }) {
+function JzChatThread({
+  customerId,
+  side,
+  tr,
+  className = "",
+  emptyHint,
+  canReply = true,
+  canEdit = false,
+  canDelete = false,
+}) {
   const [msgs, setMsgs] = useState(null);
+  const [menuId, setMenuId] = useState(null); // message whose ⋯ menu is open
+  const [confirmDel, setConfirmDel] = useState(false);
+  const [editId, setEditId] = useState(null);
+  const [editText, setEditText] = useState("");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -3368,6 +3382,39 @@ function JzChatThread({ customerId, side, tr, className = "", emptyHint }) {
     await upload(file, "voice", { duration_ms: Math.round(r.ms) });
   };
 
+  const patchLocal = (id, p) =>
+    setMsgs((l) => (l || []).map((x) => (x.id === id ? { ...x, ...p } : x)));
+  const saveEdit = async () => {
+    const body = editText.trim();
+    if (!body) return;
+    const id = editId;
+    setEditId(null);
+    const { error } = await supabase.rpc("chat_edit_message", {
+      p_id: id,
+      p_body: body,
+    });
+    if (error) setErr(error.message);
+    else patchLocal(id, { body, edited_at: new Date().toISOString() });
+  };
+  const doDelete = async (m) => {
+    setMenuId(null);
+    setConfirmDel(false);
+    const { data, error } = await supabase.rpc("chat_delete_message", {
+      p_id: m.id,
+    });
+    if (error) return setErr(error.message);
+    patchLocal(m.id, {
+      deleted_at: new Date().toISOString(),
+      body: null,
+      file_path: null,
+    });
+    if (data)
+      supabase.storage
+        .from(CHAT_BUCKET)
+        .remove([data])
+        .catch(() => {});
+  };
+
   const list = msgs || [];
   return (
     <div className={`flex flex-col min-h-0 ${className}`}>
@@ -3431,32 +3478,152 @@ function JzChatThread({ customerId, side, tr, className = "", emptyHint }) {
                       </span>
                     )}
                   <div
-                    className={`rounded-2xl px-3 py-2 text-[15px] leading-snug whitespace-pre-wrap break-words shadow-sm ${
-                      mine
-                        ? "bg-[#FFD43B] text-[#14284b] rounded-br-md"
-                        : "bg-white text-slate-800 rounded-bl-md border border-slate-100"
-                    } ${m._tmp ? "opacity-60" : ""}`}
+                    className={`group relative flex items-center gap-1 ${mine ? "flex-row-reverse" : ""}`}
                   >
-                    {m.kind !== "text" && (
-                      <ChatMedia m={m} mine={mine} tr={tr} />
-                    )}
-                    {m.body && (
-                      <div className={m.kind !== "text" ? "mt-1.5" : ""}>
-                        <ChatLinkify text={m.body} mine={mine} />
-                      </div>
-                    )}
                     <div
-                      className={`mt-0.5 flex items-center justify-end gap-1 text-[10.5px] ${mine ? "text-[#14284b]/60" : "text-slate-400"}`}
+                      className={`rounded-2xl px-3 py-2 text-[15px] leading-snug whitespace-pre-wrap break-words shadow-sm ${
+                        m.deleted_at
+                          ? "bg-slate-100 text-slate-400 italic border border-slate-200"
+                          : mine
+                            ? "bg-[#FFD43B] text-[#14284b] rounded-br-md"
+                            : "bg-white text-slate-800 rounded-bl-md border border-slate-100"
+                      } ${m._tmp ? "opacity-60" : ""}`}
                     >
-                      {chatFmtTime(m.created_at)}
-                      {mine &&
-                        !m._tmp &&
-                        (m.read_at ? (
-                          <ChatIc.Seen size={13} className="text-sky-600" />
-                        ) : (
-                          <Icons.Check size={13} />
-                        ))}
+                      {m.deleted_at ? (
+                        <div className="flex items-center gap-1.5 text-sm">
+                          <Icons.Ban size={14} />
+                          {tr("This message was deleted", "សារនេះត្រូវបានលុប")}
+                        </div>
+                      ) : editId === m.id ? (
+                        <div className="w-[260px] max-w-full">
+                          <textarea
+                            autoFocus
+                            value={editText}
+                            onChange={(e) => setEditText(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !e.shiftKey) {
+                                e.preventDefault();
+                                saveEdit();
+                              }
+                              if (e.key === "Escape") setEditId(null);
+                            }}
+                            rows={3}
+                            className="w-full rounded-lg bg-white/80 p-2 text-sm text-slate-800 outline-none"
+                          />
+                          <div className="mt-1 flex justify-end gap-1.5 text-xs font-semibold">
+                            <button
+                              type="button"
+                              onClick={() => setEditId(null)}
+                              className="rounded-md px-2 py-1 hover:bg-black/5"
+                            >
+                              {tr("Cancel", "បោះបង់")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={saveEdit}
+                              className="rounded-md bg-[#14284b] px-2.5 py-1 text-[#FFD43B]"
+                            >
+                              {tr("Save", "រក្សាទុក")}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          {m.kind !== "text" && (
+                            <ChatMedia m={m} mine={mine} tr={tr} />
+                          )}
+                          {m.body && (
+                            <div className={m.kind !== "text" ? "mt-1.5" : ""}>
+                              <ChatLinkify text={m.body} mine={mine} />
+                            </div>
+                          )}
+                        </>
+                      )}
+                      <div
+                        className={`mt-0.5 flex items-center justify-end gap-1 text-[10.5px] ${mine && !m.deleted_at ? "text-[#14284b]/60" : "text-slate-400"}`}
+                      >
+                        {m.edited_at && !m.deleted_at && (
+                          <span className="not-italic">
+                            {tr("edited", "បានកែ")} ·
+                          </span>
+                        )}
+                        {chatFmtTime(m.created_at)}
+                        {mine &&
+                          !m._tmp &&
+                          (m.read_at ? (
+                            <ChatIc.Seen size={13} className="text-sky-600" />
+                          ) : (
+                            <Icons.Check size={13} />
+                          ))}
+                      </div>
                     </div>
+                    {side === "staff" &&
+                      !m.deleted_at &&
+                      !m._tmp &&
+                      editId !== m.id &&
+                      (canDelete ||
+                        (canEdit &&
+                          m.sender === "staff" &&
+                          m.kind === "text")) && (
+                        <div className="relative">
+                          <button
+                            type="button"
+                            aria-label={tr("Message actions", "សកម្មភាពសារ")}
+                            onClick={() => {
+                              setConfirmDel(false);
+                              setMenuId(menuId === m.id ? null : m.id);
+                            }}
+                            className={`grid h-7 w-7 place-items-center rounded-full text-slate-400 hover:bg-slate-200 hover:text-slate-600 ${menuId === m.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100"}`}
+                          >
+                            <ChatIc.More size={16} />
+                          </button>
+                          {menuId === m.id && (
+                            <div
+                              className={`absolute z-20 top-8 ${mine ? "right-0" : "left-0"} w-44 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-sm shadow-lg not-italic`}
+                            >
+                              {canEdit &&
+                                m.sender === "staff" &&
+                                m.kind === "text" && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setMenuId(null);
+                                      setEditText(m.body || "");
+                                      setEditId(m.id);
+                                    }}
+                                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-slate-700 hover:bg-slate-50"
+                                  >
+                                    <Icons.Pencil size={14} />{" "}
+                                    {tr("Edit", "កែសម្រួល")}
+                                  </button>
+                                )}
+                              {canDelete &&
+                                (confirmDel ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => doDelete(m)}
+                                    className="flex w-full items-center gap-2 bg-red-50 px-3 py-2 text-left font-semibold text-red-600 hover:bg-red-100"
+                                  >
+                                    <Icons.Trash2 size={14} />{" "}
+                                    {tr(
+                                      "Tap again to delete",
+                                      "ចុចម្តងទៀតដើម្បីលុប",
+                                    )}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDel(true)}
+                                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-red-600 hover:bg-red-50"
+                                  >
+                                    <Icons.Trash2 size={14} />{" "}
+                                    {tr("Delete", "លុប")}
+                                  </button>
+                                ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                   </div>
                   {lastMine && m.read_at && (
                     <span className="text-[10.5px] text-slate-400 mt-0.5 mr-1">
@@ -3481,7 +3648,15 @@ function JzChatThread({ customerId, side, tr, className = "", emptyHint }) {
       )}
 
       <div className="border-t border-slate-100 bg-white px-2 pt-2 pb-2">
-        {recorder.recording ? (
+        {!canReply ? (
+          <div className="flex h-11 items-center justify-center gap-2 text-sm text-slate-400">
+            <Icons.Eye size={16} />
+            {tr(
+              "You can view this chat but not reply.",
+              "អ្នកអាចមើលឆាតនេះបាន ប៉ុន្តែមិនអាចឆ្លើយតបទេ។",
+            )}
+          </div>
+        ) : recorder.recording ? (
           <div className="flex items-center gap-2 h-12">
             <button
               type="button"
@@ -4439,6 +4614,16 @@ const PERMISSION_GROUPS = [
     ],
   },
   {
+    key: "chat",
+    label: "Customer Chat",
+    perms: [
+      ["chat.view", "View Customer Chat (menu + messages)"],
+      ["chat.reply", "Reply to customers (text, link, photo, file, voice)"],
+      ["chat.edit", "Edit staff messages"],
+      ["chat.delete", "Delete messages"],
+    ],
+  },
+  {
     key: "support",
     label: "Support Tools",
     perms: [
@@ -4458,7 +4643,6 @@ const PERMISSION_GROUPS = [
       ["user.delete", "Delete User"],
       ["user.assign_role", "Assign Role / Department / Warehouse"],
       ["role.view", "View Role Management"],
-      ["chat.view", "Customer Chat: view & reply to customers"],
       ["announcement.view", "View Announcements"],
       ["announcement.manage", "Create & Delete Announcements"],
       ["announcement.send", "Send Announcements to Customers (push)"],
@@ -60534,7 +60718,9 @@ function chatPreview(r, tr) {
         ? tr("🎤 Voice message", "🎤 សារសំឡេង")
         : r.last_kind === "file"
           ? tr("📎 File", "📎 ឯកសារ")
-          : r.last_body || "";
+          : r.last_body === "🚫"
+            ? tr("🚫 Message deleted", "🚫 សារត្រូវបានលុប")
+            : r.last_body || "";
   return who + what;
 }
 function chatAgo(iso) {
@@ -60547,6 +60733,10 @@ function chatAgo(iso) {
 }
 function CustomerChatPage() {
   const tr = useAdminTr();
+  const { user } = useAuth();
+  const canReply = hasPermission(user, "chat.reply");
+  const canEdit = hasPermission(user, "chat.edit");
+  const canDelete = hasPermission(user, "chat.delete");
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState("");
   const [rows, setRows] = useState(null);
@@ -60779,6 +60969,9 @@ function CustomerChatPage() {
                 side="staff"
                 tr={tr}
                 className="flex-1"
+                canReply={canReply}
+                canEdit={canEdit}
+                canDelete={canDelete}
                 emptyHint={tr(
                   "No messages yet. Send the first message to this customer.",
                   "មិនទាន់មានសារទេ។ ផ្ញើសារដំបូងទៅអតិថិជននេះ។",
