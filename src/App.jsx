@@ -42920,6 +42920,13 @@ const CUSTOMER_FEATURES = [
     desc: "Latest shipments list at the bottom of Home.",
   },
   {
+    group: "Home dashboard",
+    key: "home_chat",
+    label: "Chat / support button",
+    kh: "ប៊ូតុង Chat សួរព័ត៌មាន",
+    desc: "Floating chat button on Home. Uses the contacts in System Settings → Help & Support; hidden when none are set.",
+  },
+  {
     group: "Wallet & Payment",
     key: "wallet",
     label: "My Wallet",
@@ -48296,6 +48303,7 @@ const CustomerApp = (() => {
             </>
           )}
         </div>
+        {feat("home_chat") && <HomeChatFab />}
       </>
     );
   }
@@ -55940,6 +55948,162 @@ const CustomerApp = (() => {
           )}
         </div>
       </>
+    );
+  }
+
+  // ---------- Home floating chat button ----------
+  // Same contacts as Profile → Help & Support (System Settings → Help &
+  // Support). Tap → quick menu of chat links + phone numbers. Hidden when the
+  // admin has not added any contact yet.
+  function HomeChatFab() {
+    const { tr } = useApp();
+    const sup = useSystemSettings()?.company?.support || {};
+    const phones = (sup.phones || []).filter((p) => p.number?.trim());
+    const socials = (sup.socials || []).filter((s) => s.url?.trim());
+    const [open, setOpen] = useState(false);
+    useEffect(() => {
+      if (!open) return undefined;
+      const onKey = (e) => e.key === "Escape" && setOpen(false);
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
+    }, [open]);
+    if (!phones.length && !socials.length) return null;
+    const FabIcon = Icons.MessageCircleMore || Icons.MessageCircle;
+    const nameOf = (type) =>
+      SUPPORT_SOCIAL_TYPES.find(([k]) => k === type)?.[1] || type;
+    const items = [
+      ...socials.map((s) => {
+        const [bg, G] = SOCIAL_LOOK[s.type] || SOCIAL_LOOK.website;
+        return {
+          key: s.id,
+          href: supportSocialUrl(s.type, s.url),
+          ext: true,
+          label: s.label?.trim() || nameOf(s.type),
+          bg,
+          icon: G ? (
+            <G
+              size={20}
+              fill={s.type === "youtube" ? "currentColor" : "none"}
+            />
+          ) : (
+            <span className="font-extrabold text-xl leading-none">f</span>
+          ),
+        };
+      }),
+      ...phones.map((p) => ({
+        key: p.id,
+        href: supportTelUrl(p.number),
+        ext: false,
+        label: p.label?.trim() ? `${p.label} · ${p.number}` : p.number,
+        bg: "bg-emerald-500",
+        icon: <Icons.PhoneCall size={19} />,
+      })),
+    ];
+    const intro =
+      sup.serviceText ||
+      tr(
+        "Chat or call to our customer support.",
+        "ទាក់ទង ឬហៅមកក្រុមការងាររបស់យើង។",
+      );
+    return createPortal(
+      <>
+        <style>{`
+@keyframes jzFabPulse{0%{transform:scale(1);opacity:.55}100%{transform:scale(1.75);opacity:0}}
+@keyframes jzFabIn{from{opacity:0;transform:translateY(10px) scale(.92)}to{opacity:1;transform:none}}
+@keyframes jzFabFade{from{opacity:0}to{opacity:1}}
+@keyframes jzFabWiggle{0%,86%,100%{transform:rotate(0)}89%{transform:rotate(-14deg)}92%{transform:rotate(12deg)}95%{transform:rotate(-8deg)}}
+.jz-fab-pulse{animation:jzFabPulse 2s ease-out infinite}
+.jz-fab-item{animation:jzFabIn .28s cubic-bezier(.22,1.2,.36,1) both}
+.jz-fab-wiggle{animation:jzFabWiggle 4s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.jz-fab-pulse,.jz-fab-wiggle,.jz-fab-item{animation:none}}
+`}</style>
+        {open && (
+          <div
+            aria-hidden="true"
+            onClick={() => setOpen(false)}
+            className="fixed inset-0 z-[45] bg-slate-900/45 backdrop-blur-[2px]"
+            style={{ animation: "jzFabFade .2s ease both" }}
+          />
+        )}
+        <div
+          className="fixed inset-x-0 z-[46] mx-auto max-w-[448px] px-4 pointer-events-none flex flex-col items-end gap-2.5"
+          style={{ bottom: "calc(88px + env(safe-area-inset-bottom))" }}
+        >
+          {open && (
+            <div
+              role="menu"
+              aria-label={tr("Contact us", "ទាក់ទងយើង")}
+              className="pointer-events-auto flex flex-col items-end gap-2.5 max-h-[60vh] overflow-y-auto p-1 -m-1"
+            >
+              <div
+                className="jz-fab-item max-w-[270px] rounded-2xl bg-white px-4 py-3 shadow-xl text-right"
+                style={{ animationDelay: `${items.length * 35}ms` }}
+              >
+                <p className="font-extrabold text-[#14284b] text-[15px]">
+                  {tr("Need help? Chat with us", "ត្រូវការជំនួយ? ឆាតជាមួយយើង")}
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">{intro}</p>
+              </div>
+              {items.map((it, i) => (
+                <a
+                  key={it.key}
+                  role="menuitem"
+                  href={it.href}
+                  {...(it.ext
+                    ? { target: "_blank", rel: "noopener noreferrer" }
+                    : {})}
+                  onClick={() => setOpen(false)}
+                  className="jz-fab-item flex items-center gap-2.5 active:scale-95 transition-transform"
+                  style={{ animationDelay: `${(items.length - 1 - i) * 35}ms` }}
+                >
+                  <span className="max-w-[210px] truncate rounded-full bg-white px-3.5 py-2 text-sm font-semibold text-[#14284b] shadow-lg">
+                    {it.label}
+                  </span>
+                  <span
+                    className={`w-11 h-11 shrink-0 rounded-full grid place-items-center text-white shadow-lg ring-2 ring-white ${it.bg}`}
+                  >
+                    {it.icon}
+                  </span>
+                </a>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={
+              open ? tr("Close", "បិទ") : tr("Chat with us", "ឆាតសួរព័ត៌មាន")
+            }
+            onClick={() => setOpen((v) => !v)}
+            className="pointer-events-auto relative w-[58px] h-[58px] rounded-full grid place-items-center text-[#14284b] bg-gradient-to-br from-[#FFE066] to-[#FFC400] shadow-[0_10px_24px_-6px_rgba(20,40,75,.55)] ring-[3px] ring-white active:scale-90 transition-transform"
+          >
+            {!open && (
+              <span
+                aria-hidden="true"
+                className="jz-fab-pulse absolute inset-0 rounded-full bg-[#FFD43B]"
+              />
+            )}
+            <span
+              className={`relative transition-transform duration-300 ${open ? "rotate-90" : ""}`}
+            >
+              {open ? (
+                <Icons.X size={26} strokeWidth={2.6} />
+              ) : (
+                <span className="jz-fab-wiggle block">
+                  <FabIcon size={28} strokeWidth={2.2} />
+                </span>
+              )}
+            </span>
+            {!open && (
+              <span
+                aria-hidden="true"
+                className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 ring-2 ring-white"
+              />
+            )}
+          </button>
+        </div>
+      </>,
+      document.body,
     );
   }
 
