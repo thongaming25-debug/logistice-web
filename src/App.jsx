@@ -2875,6 +2875,736 @@ function supportSocialUrl(type, raw) {
 }
 const supportTelUrl = (n) => `tel:${String(n || "").replace(/[^\d+]/g, "")}`;
 
+// ------------------------------------------------------------
+// In-app chat (customer ↔ staff). Table customer_chat_messages + private
+// Storage bucket "customer-chat" (<customer_id>/<file>). SQL: part45.
+// Used by the customer app (/customer/chat) and Admin → Customer Chat.
+// Text, links, photos, files and voice messages; live via Realtime.
+// ------------------------------------------------------------
+const CHAT_BUCKET = "customer-chat";
+// Icons with fallbacks (older lucide-react builds lack some names).
+const ChatIc = {
+  Send: Icons.SendHorizontal || Icons.SendHorizonal || Icons.Send,
+  Clip: Icons.Paperclip || Icons.Plus,
+  Mic: Icons.Mic || Icons.Circle,
+  Alert: Icons.AlertCircle || Icons.CircleAlert || Icons.Info,
+  Plus: Icons.MessageCirclePlus || Icons.UserPlus || Icons.Plus,
+  Empty: Icons.MessagesSquare || Icons.MessageSquare || Icons.MessageCircle,
+  Seen: Icons.CheckCheck || Icons.Check,
+};
+const CHAT_MAX_BYTES = 25 * 1024 * 1024;
+const chatUrlCache = new Map(); // file_path -> { url, at }
+async function chatFileUrl(path) {
+  const hit = chatUrlCache.get(path);
+  if (hit && Date.now() - hit.at < 50 * 60 * 1000) return hit.url;
+  const { data, error } = await supabase.storage
+    .from(CHAT_BUCKET)
+    .createSignedUrl(path, 3600);
+  if (error || !data?.signedUrl) return "";
+  chatUrlCache.set(path, { url: data.signedUrl, at: Date.now() });
+  return data.signedUrl;
+}
+const chatFmtSize = (n) =>
+  !n
+    ? ""
+    : n < 1024 * 1024
+      ? `${Math.max(1, Math.round(n / 1024))} KB`
+      : `${(n / 1024 / 1024).toFixed(1)} MB`;
+const chatFmtDur = (ms) => {
+  const s = Math.max(0, Math.round((ms || 0) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+const chatFmtTime = (iso) => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+};
+const chatDayKey = (iso) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+};
+const chatDayLabel = (iso, tr) => {
+  const d = new Date(iso);
+  const today = new Date();
+  const y = new Date();
+  y.setDate(today.getDate() - 1);
+  if (chatDayKey(d) === chatDayKey(today)) return tr("Today", "ថ្ងៃនេះ");
+  if (chatDayKey(d) === chatDayKey(y)) return tr("Yesterday", "ម្សិលមិញ");
+  return d.toLocaleDateString([], {
+    day: "numeric",
+    month: "short",
+    year: d.getFullYear() === today.getFullYear() ? undefined : "numeric",
+  });
+};
+// Text → text + tappable links (https://…, www.…).
+function ChatLinkify({ text, mine }) {
+  const parts = String(text || "").split(/((?:https?:\/\/|www\.)[^\s<]+)/gi);
+  return parts.map((p, i) =>
+    /^(https?:\/\/|www\.)/i.test(p) ? (
+      <a
+        key={i}
+        href={/^www\./i.test(p) ? `https://${p}` : p}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={`underline break-all ${mine ? "text-[#14284b]" : "text-blue-600"}`}
+      >
+        {p}
+      </a>
+    ) : (
+      <React.Fragment key={i}>{p}</React.Fragment>
+    ),
+  );
+}
+// Shrink big photos before upload (keeps chat fast on mobile data).
+async function chatShrinkImage(file) {
+  if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type)) return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const max = 1600;
+    const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+    if (k === 1 && file.size < 1.5 * 1024 * 1024) return file;
+    const c = document.createElement("canvas");
+    c.width = Math.round(bmp.width * k);
+    c.height = Math.round(bmp.height * k);
+    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+    if (!blob) return file;
+    return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", {
+      type: "image/jpeg",
+    });
+  } catch {
+    return file;
+  }
+}
+function ChatMedia({ m, mine, tr }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let alive = true;
+    if (m.file_path) chatFileUrl(m.file_path).then((u) => alive && setUrl(u));
+    return () => {
+      alive = false;
+    };
+  }, [m.file_path]);
+  if (m.kind === "image")
+    return url ? (
+      <a href={url} target="_blank" rel="noopener noreferrer" className="block">
+        <img
+          src={url}
+          alt={m.file_name || "photo"}
+          className="max-w-[230px] max-h-[300px] rounded-xl object-cover bg-slate-100"
+        />
+      </a>
+    ) : (
+      <div className="w-[200px] h-[150px] rounded-xl bg-slate-200/70 animate-pulse" />
+    );
+  if (m.kind === "voice") return <ChatVoice url={url} m={m} mine={mine} />;
+  return (
+    <a
+      href={url || undefined}
+      target="_blank"
+      rel="noopener noreferrer"
+      download={m.file_name || true}
+      className="flex items-center gap-2.5 min-w-[190px] max-w-[250px]"
+    >
+      <span
+        className={`w-10 h-10 shrink-0 rounded-xl grid place-items-center ${mine ? "bg-[#14284b] text-[#FFD43B]" : "bg-blue-50 text-blue-600"}`}
+      >
+        <Icons.FileText size={20} />
+      </span>
+      <span className="min-w-0">
+        <span className="block truncate text-sm font-semibold">
+          {m.file_name || tr("File", "ឯកសារ")}
+        </span>
+        <span className="block text-[11px] opacity-70">
+          {chatFmtSize(m.file_size)} · {tr("Open", "បើក")}
+        </span>
+      </span>
+    </a>
+  );
+}
+function ChatVoice({ url, m, mine }) {
+  const ref = useRef(null);
+  const [playing, setPlaying] = useState(false);
+  const [pos, setPos] = useState(0);
+  const [dur, setDur] = useState((m.duration_ms || 0) / 1000);
+  const toggle = () => {
+    const a = ref.current;
+    if (!a || !url) return;
+    if (a.paused) a.play().catch(() => {});
+    else a.pause();
+  };
+  const pct = dur ? Math.min(100, (pos / dur) * 100) : 0;
+  return (
+    <div className="flex items-center gap-2.5 w-[210px]">
+      <audio
+        ref={ref}
+        src={url || undefined}
+        preload="metadata"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => {
+          setPlaying(false);
+          setPos(0);
+        }}
+        onTimeUpdate={(e) => setPos(e.currentTarget.currentTime)}
+        onLoadedMetadata={(e) => {
+          const d = e.currentTarget.duration;
+          if (Number.isFinite(d) && d > 0) setDur(d);
+        }}
+      />
+      <button
+        type="button"
+        onClick={toggle}
+        aria-label={playing ? "Pause" : "Play"}
+        className={`w-10 h-10 shrink-0 rounded-full grid place-items-center ${mine ? "bg-[#14284b] text-[#FFD43B]" : "bg-blue-600 text-white"}`}
+      >
+        {playing ? (
+          <Icons.Pause size={18} fill="currentColor" />
+        ) : (
+          <Icons.Play size={18} fill="currentColor" className="ml-0.5" />
+        )}
+      </button>
+      <div className="flex-1 min-w-0">
+        <div
+          className={`h-1.5 rounded-full overflow-hidden ${mine ? "bg-[#14284b]/20" : "bg-slate-300"}`}
+        >
+          <div
+            className={`h-full rounded-full ${mine ? "bg-[#14284b]" : "bg-blue-600"}`}
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+        <div className="mt-1 text-[11px] opacity-70">
+          {chatFmtDur((playing || pos ? pos : dur) * 1000)}
+        </div>
+      </div>
+    </div>
+  );
+}
+// Voice recorder: tap mic → recording bar (cancel / send).
+function useChatRecorder() {
+  const [rec, setRec] = useState(null); // { started }
+  const [elapsed, setElapsed] = useState(0);
+  const mr = useRef(null);
+  const chunks = useRef([]);
+  const stream = useRef(null);
+  const done = useRef(null);
+  useEffect(() => {
+    if (!rec) return undefined;
+    const t = setInterval(() => setElapsed(Date.now() - rec.started), 250);
+    return () => clearInterval(t);
+  }, [rec]);
+  const cleanup = () => {
+    try {
+      stream.current?.getTracks().forEach((t) => t.stop());
+    } catch {
+      /* ignore */
+    }
+    stream.current = null;
+    mr.current = null;
+    setRec(null);
+    setElapsed(0);
+  };
+  useEffect(() => () => cleanup(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const start = async () => {
+    if (
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    )
+      throw new Error("unsupported");
+    const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.current = s;
+    const mime = [
+      "audio/mp4",
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/ogg",
+    ].find((t) => MediaRecorder.isTypeSupported?.(t));
+    const r = new MediaRecorder(s, mime ? { mimeType: mime } : undefined);
+    chunks.current = [];
+    r.ondataavailable = (e) => e.data?.size && chunks.current.push(e.data);
+    r.onstop = () => {
+      const type = r.mimeType || mime || "audio/webm";
+      const blob = new Blob(chunks.current, { type });
+      const fn = done.current;
+      done.current = null;
+      fn?.(blob);
+    };
+    r.start(250);
+    mr.current = r;
+    setRec({ started: Date.now() });
+  };
+  // Resolves the recording (or null when cancelled).
+  const stop = (keep) =>
+    new Promise((resolve) => {
+      const r = mr.current;
+      const ms = rec ? Date.now() - rec.started : 0;
+      if (!r) {
+        cleanup();
+        return resolve(null);
+      }
+      done.current = (blob) => {
+        cleanup();
+        resolve(keep && blob.size > 0 ? { blob, ms } : null);
+      };
+      try {
+        r.stop();
+      } catch {
+        cleanup();
+        resolve(null);
+      }
+    });
+  return { recording: !!rec, elapsed, start, stop };
+}
+
+function JzChatThread({ customerId, side, tr, className = "", emptyHint }) {
+  const [msgs, setMsgs] = useState(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const listRef = useRef(null);
+  const fileRef = useRef(null);
+  const photoRef = useRef(null);
+  const atBottom = useRef(true);
+  const recorder = useChatRecorder();
+  const mineSender = side === "staff" ? "staff" : "customer";
+
+  const markRead = React.useCallback(() => {
+    if (!supabase || !customerId) return;
+    supabase
+      .rpc("chat_mark_read", side === "staff" ? { p_customer: customerId } : {})
+      .then(() => {
+        try {
+          window.dispatchEvent(new Event("jz-chat-read"));
+        } catch {
+          /* ignore */
+        }
+      });
+  }, [customerId, side]);
+
+  const load = React.useCallback(async () => {
+    if (!supabase || !customerId) return;
+    const { data, error } = await supabase
+      .from("customer_chat_messages")
+      .select("*")
+      .eq("customer_id", customerId)
+      .order("created_at", { ascending: false })
+      .limit(300);
+    if (error) {
+      setErr(error.message);
+      setMsgs((m) => m || []);
+      return;
+    }
+    setMsgs((data || []).reverse());
+    if ((data || []).some((m) => m.sender !== mineSender && !m.read_at))
+      markRead();
+  }, [customerId, mineSender, markRead]);
+
+  useEffect(() => {
+    setMsgs(null);
+    setErr("");
+    load();
+    if (!supabase || !customerId) return undefined;
+    const ch = supabase
+      .channel(rtChannelName(`chat-${customerId}`))
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "customer_chat_messages",
+          filter: `customer_id=eq.${customerId}`,
+        },
+        (p) => {
+          const row = p.new;
+          if (!row?.id) return;
+          setMsgs((list) => {
+            const cur = list || [];
+            const i = cur.findIndex((x) => x.id === row.id);
+            if (i >= 0) {
+              const next = cur.slice();
+              const { _tmp, ...was } = cur[i]; // eslint-disable-line no-unused-vars
+              next[i] = { ...was, ...row };
+              return next;
+            }
+            return [...cur, row];
+          });
+          if (p.eventType === "INSERT" && row.sender !== mineSender) markRead();
+        },
+      )
+      .subscribe((status) => {
+        // Re-joined after a drop: fetch what was missed.
+        if (status === "SUBSCRIBED") load();
+      });
+    const onVis = () => document.visibilityState === "visible" && load();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      try {
+        supabase.removeChannel(ch);
+      } catch {
+        /* ignore */
+      }
+    };
+  }, [customerId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Stick to the newest message (unless the user scrolled up to read).
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
+  }, [msgs]);
+  const onScroll = (e) => {
+    const el = e.currentTarget;
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+
+  const insert = async (row) => {
+    const id = crypto.randomUUID();
+    const tmp = {
+      ...row,
+      id,
+      _tmp: id,
+      customer_id: customerId,
+      sender: mineSender,
+      created_at: new Date().toISOString(),
+    };
+    atBottom.current = true;
+    setMsgs((l) => [...(l || []), tmp]);
+    const { data, error } = await supabase
+      .from("customer_chat_messages")
+      .insert({ id, customer_id: customerId, sender: mineSender, ...row })
+      .select()
+      .single();
+    if (error) {
+      setMsgs((l) => (l || []).filter((x) => x.id !== id));
+      throw error;
+    }
+    setMsgs((l) => (l || []).map((x) => (x.id === id ? data : x)));
+  };
+
+  const sendText = async () => {
+    const body = text.trim();
+    if (!body || busy) return;
+    setErr("");
+    setText("");
+    try {
+      await insert({ kind: "text", body: body.slice(0, 4000) });
+    } catch (e) {
+      setText(body);
+      setErr(e?.message || tr("Could not send.", "ផ្ញើមិនបានទេ។"));
+    }
+  };
+
+  const upload = async (file, kind, extra = {}) => {
+    if (!file) return;
+    if (file.size > CHAT_MAX_BYTES) {
+      setErr(tr("File is too big (max 25 MB).", "ឯកសារធំពេក (អតិបរមា 25 MB)។"));
+      return;
+    }
+    setBusy(true);
+    setErr("");
+    try {
+      const ext =
+        (file.name && /\.([\w]{1,8})$/.exec(file.name)?.[1]) ||
+        (file.type.split("/")[1] || "bin").split(";")[0];
+      const path = `${customerId}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+      const { error } = await supabase.storage
+        .from(CHAT_BUCKET)
+        .upload(path, file, {
+          contentType: file.type || "application/octet-stream",
+          upsert: false,
+        });
+      if (error) throw error;
+      await insert({
+        kind,
+        file_path: path,
+        file_name: file.name || `${kind}.${ext}`,
+        file_mime: file.type || null,
+        file_size: file.size,
+        ...extra,
+      });
+    } catch (e) {
+      setErr(e?.message || tr("Upload failed.", "បញ្ជូនឯកសារមិនបានទេ។"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onPick = async (e, photo) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    for (const f of files) {
+      const isImg =
+        photo || /^image\/(jpeg|png|gif|webp|heic|heif)$/i.test(f.type);
+      await upload(
+        isImg ? await chatShrinkImage(f) : f,
+        isImg ? "image" : "file",
+      );
+    }
+  };
+
+  const startRec = async () => {
+    setErr("");
+    try {
+      await recorder.start();
+    } catch {
+      setErr(
+        tr(
+          "Microphone is not available. Please allow microphone access.",
+          "មិនអាចប្រើមីក្រូហ្វូនបានទេ។ សូមអនុញ្ញាតឱ្យប្រើមីក្រូហ្វូន។",
+        ),
+      );
+    }
+  };
+  const finishRec = async (keep) => {
+    const r = await recorder.stop(keep);
+    if (!r || r.ms < 700) return;
+    const type = r.blob.type || "audio/webm";
+    const ext = /mp4|aac|m4a/.test(type)
+      ? "m4a"
+      : /ogg/.test(type)
+        ? "ogg"
+        : "webm";
+    const file = new File([r.blob], `voice-${Date.now()}.${ext}`, { type });
+    await upload(file, "voice", { duration_ms: Math.round(r.ms) });
+  };
+
+  const list = msgs || [];
+  return (
+    <div className={`flex flex-col min-h-0 ${className}`}>
+      <div
+        ref={listRef}
+        onScroll={onScroll}
+        className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-1.5"
+      >
+        {msgs === null && (
+          <div className="py-10 grid place-items-center text-slate-400">
+            <Icons.Loader2 className="animate-spin" size={22} />
+          </div>
+        )}
+        {msgs !== null && list.length === 0 && (
+          <div className="py-12 text-center text-sm text-slate-400 px-6">
+            {emptyHint ||
+              tr(
+                "No messages yet. Say hello!",
+                "មិនទាន់មានសារទេ។ ចាប់ផ្តើមសួរបាន!",
+              )}
+          </div>
+        )}
+        {list.map((m, i) => {
+          const mine = m.sender === mineSender;
+          const prev = list[i - 1];
+          const newDay =
+            !prev || chatDayKey(prev.created_at) !== chatDayKey(m.created_at);
+          const showName =
+            side === "customer" &&
+            !mine &&
+            m.staff_name &&
+            (newDay ||
+              prev?.sender !== m.sender ||
+              prev?.staff_name !== m.staff_name);
+          const lastMine =
+            mine && !list.slice(i + 1).some((x) => x.sender === mineSender);
+          return (
+            <React.Fragment key={m.id}>
+              {newDay && (
+                <div className="flex justify-center py-2">
+                  <span className="text-[11px] font-semibold text-slate-500 bg-slate-200/70 rounded-full px-3 py-0.5">
+                    {chatDayLabel(m.created_at, tr)}
+                  </span>
+                </div>
+              )}
+              <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+                <div
+                  className={`max-w-[80%] ${mine ? "items-end" : "items-start"} flex flex-col`}
+                >
+                  {showName && (
+                    <span className="text-[11px] text-slate-500 mb-0.5 ml-2">
+                      {m.staff_name}
+                    </span>
+                  )}
+                  {side === "staff" &&
+                    mine &&
+                    m.staff_email &&
+                    (prev?.staff_email !== m.staff_email || newDay) && (
+                      <span className="text-[11px] text-slate-400 mb-0.5 mr-2">
+                        {m.staff_email}
+                      </span>
+                    )}
+                  <div
+                    className={`rounded-2xl px-3 py-2 text-[15px] leading-snug whitespace-pre-wrap break-words shadow-sm ${
+                      mine
+                        ? "bg-[#FFD43B] text-[#14284b] rounded-br-md"
+                        : "bg-white text-slate-800 rounded-bl-md border border-slate-100"
+                    } ${m._tmp ? "opacity-60" : ""}`}
+                  >
+                    {m.kind !== "text" && (
+                      <ChatMedia m={m} mine={mine} tr={tr} />
+                    )}
+                    {m.body && (
+                      <div className={m.kind !== "text" ? "mt-1.5" : ""}>
+                        <ChatLinkify text={m.body} mine={mine} />
+                      </div>
+                    )}
+                    <div
+                      className={`mt-0.5 flex items-center justify-end gap-1 text-[10.5px] ${mine ? "text-[#14284b]/60" : "text-slate-400"}`}
+                    >
+                      {chatFmtTime(m.created_at)}
+                      {mine &&
+                        !m._tmp &&
+                        (m.read_at ? (
+                          <ChatIc.Seen size={13} className="text-sky-600" />
+                        ) : (
+                          <Icons.Check size={13} />
+                        ))}
+                    </div>
+                  </div>
+                  {lastMine && m.read_at && (
+                    <span className="text-[10.5px] text-slate-400 mt-0.5 mr-1">
+                      {tr("Seen", "បានឃើញ")}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </React.Fragment>
+          );
+        })}
+      </div>
+
+      {err && (
+        <div className="mx-3 mb-1 rounded-lg bg-red-50 text-red-600 text-xs px-3 py-2 flex items-start gap-2">
+          <ChatIc.Alert size={14} className="mt-0.5 shrink-0" />
+          <span className="flex-1">{err}</span>
+          <button type="button" onClick={() => setErr("")} aria-label="Close">
+            <Icons.X size={14} />
+          </button>
+        </div>
+      )}
+
+      <div className="border-t border-slate-100 bg-white px-2 pt-2 pb-2">
+        {recorder.recording ? (
+          <div className="flex items-center gap-2 h-12">
+            <button
+              type="button"
+              onClick={() => finishRec(false)}
+              aria-label={tr("Cancel", "បោះបង់")}
+              className="w-11 h-11 grid place-items-center rounded-full text-red-500 bg-red-50"
+            >
+              <Icons.Trash2 size={20} />
+            </button>
+            <div className="flex-1 flex items-center gap-2 rounded-full bg-slate-100 h-11 px-4">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
+              <span className="text-sm font-semibold text-slate-700 tabular-nums">
+                {chatFmtDur(recorder.elapsed)}
+              </span>
+              <span className="text-xs text-slate-400 truncate">
+                {tr("Recording…", "កំពុងថត…")}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => finishRec(true)}
+              aria-label={tr("Send", "ផ្ញើ")}
+              className="w-11 h-11 grid place-items-center rounded-full bg-[#14284b] text-[#FFD43B]"
+            >
+              <ChatIc.Send size={20} />
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-end gap-1.5">
+            <input
+              ref={photoRef}
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              onChange={(e) => onPick(e, true)}
+            />
+            <input
+              ref={fileRef}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => onPick(e, false)}
+            />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => fileRef.current?.click()}
+              aria-label={tr("Attach file", "ភ្ជាប់ឯកសារ")}
+              className="w-10 h-11 grid place-items-center rounded-full text-slate-500 active:bg-slate-100 disabled:opacity-40"
+            >
+              <ChatIc.Clip size={21} />
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => photoRef.current?.click()}
+              aria-label={tr("Send photo", "ផ្ញើរូបភាព")}
+              className="w-10 h-11 grid place-items-center rounded-full text-slate-500 active:bg-slate-100 disabled:opacity-40"
+            >
+              <Icons.Image size={21} />
+            </button>
+            <textarea
+              value={text}
+              rows={1}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && side === "staff") {
+                  e.preventDefault();
+                  sendText();
+                }
+              }}
+              placeholder={tr("Type a message…", "សរសេរសារ…")}
+              className="flex-1 min-w-0 resize-none max-h-32 rounded-2xl bg-slate-100 px-4 py-2.5 text-[16px] leading-snug text-slate-800 outline-none focus:ring-2 focus:ring-[#FFD43B]"
+              style={{ fieldSizing: "content" }}
+            />
+            {text.trim() ? (
+              <button
+                type="button"
+                onClick={sendText}
+                aria-label={tr("Send", "ផ្ញើ")}
+                className="w-11 h-11 shrink-0 grid place-items-center rounded-full bg-[#14284b] text-[#FFD43B] active:scale-95 transition-transform"
+              >
+                <ChatIc.Send size={20} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={startRec}
+                aria-label={tr("Record voice message", "ថតសារសំឡេង")}
+                className="w-11 h-11 shrink-0 grid place-items-center rounded-full bg-[#FFD43B] text-[#14284b] active:scale-95 transition-transform disabled:opacity-50"
+              >
+                {busy ? (
+                  <Icons.Loader2 size={20} className="animate-spin" />
+                ) : (
+                  <ChatIc.Mic size={21} />
+                )}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+// Unread count (staff: customers waiting; customer: replies not read yet).
+function useChatUnread(enabled = true) {
+  const [n, setN] = useState(0);
+  const load = React.useCallback(async () => {
+    if (!supabase || !enabled) return;
+    const { data, error } = await supabase.rpc("chat_unread_total");
+    if (!error) setN(Number(data) || 0);
+  }, [enabled]);
+  useEffect(() => {
+    load();
+    window.addEventListener("jz-chat-read", load);
+    return () => window.removeEventListener("jz-chat-read", load);
+  }, [load]);
+  useRealtimeRefresh(enabled ? ["customer_chat_messages"] : [], load, 400);
+  return n;
+}
+
 function SupportSettingsPanel({ settings, update }) {
   const sup = settings.company.support;
   const set = (next) => update("company", "support", { ...sup, ...next });
@@ -3324,6 +4054,11 @@ const NAV_SECTIONS = [
         icon: "ToggleRight",
         path: "/customer-features",
       },
+      {
+        label: "Customer Chat",
+        icon: "MessageCircle",
+        path: "/customer-chat",
+      },
       { label: "Telegram Bots", icon: "Send", path: "/telegram-bots" },
       { label: "Announcement", icon: "Megaphone", path: "/announcements" },
       { label: "Banner", icon: "Images", path: "/banners" },
@@ -3723,6 +4458,7 @@ const PERMISSION_GROUPS = [
       ["user.delete", "Delete User"],
       ["user.assign_role", "Assign Role / Department / Warehouse"],
       ["role.view", "View Role Management"],
+      ["chat.view", "Customer Chat: view & reply to customers"],
       ["announcement.view", "View Announcements"],
       ["announcement.manage", "Create & Delete Announcements"],
       ["announcement.send", "Send Announcements to Customers (push)"],
@@ -3787,6 +4523,7 @@ const PATH_VIEW = {
   "/roles": "role.view",
   "/customer-features": "role.view",
   "/telegram-bots": "role.manage",
+  "/customer-chat": "chat.view",
   "/banners": "banner.view",
   "/announcements": "announcement.view",
   "/permissions": "role.view",
@@ -18703,6 +19440,7 @@ const JZ_RT_TABLES = [
   "packages_deleted",
   "package_logs",
   "sla_notifications",
+  "customer_chat_messages",
 ];
 // Live-update bus: one shared realtime channel. A change in any table marks
 // it "dirty" (so Refresh buttons know to hit the server) and is broadcast to
@@ -20980,6 +21718,7 @@ const ADMIN_KM_EXTRA = {
   "Main Banner": "Banner មេ",
   "This action cannot be undone.": "សកម្មភាពនេះមិនអាចត្រឡប់វិញបានទេ។",
   "Help & Support": "ជំនួយ និងការគាំទ្រ",
+  "Customer Chat": "ឆាតជាមួយអតិថិជន",
   "Intro text": "អត្ថបទណែនាំ",
   "Phone numbers": "លេខទូរស័ព្ទ",
   "Add phone": "បន្ថែមលេខទូរស័ព្ទ",
@@ -23020,6 +23759,7 @@ function Sidebar({ open, onClose, collapsed = false, onToggleCollapse }) {
                           className="shrink-0"
                         />
                         <span className="cbx-label truncate">{label}</span>
+                        {item.path === "/customer-chat" && <ChatNavBadge />}
                       </NavLink>
                     );
                   })}
@@ -42921,6 +43661,13 @@ const CUSTOMER_FEATURES = [
   },
   {
     group: "Home dashboard",
+    key: "chat",
+    label: "In-app chat",
+    kh: "ឆាតក្នុង App",
+    desc: "Customers chat with staff inside the app (text, links, photos, files, voice messages). Staff reply at Admin → Customer Chat.",
+  },
+  {
+    group: "Home dashboard",
     key: "home_chat",
     label: "Chat / support button",
     kh: "ប៊ូតុង Chat សួរព័ត៌មាន",
@@ -47323,7 +48070,7 @@ const CustomerApp = (() => {
     // China warehouse, change password / PIN) are detail pages too: no dock.
     const hideNav =
       /\/(shipments|cn-orders|air-shipments)\/[^/]+\/?$/.test(pathname) ||
-      /\/(wallet(\/[^/]+)?|points|addresses|notifications(\/[^/]+){0,2}|warehouse|change-password|change-pin|biometric|search-tracking|profile\/(settings|help))\/?$/.test(
+      /\/(wallet(\/[^/]+)?|points|addresses|notifications(\/[^/]+){0,2}|warehouse|change-password|change-pin|biometric|search-tracking|chat|profile\/(settings|help))\/?$/.test(
         pathname,
       );
     // Use the actual dock height: language, enabled tabs and screen size can
@@ -55839,6 +56586,8 @@ const CustomerApp = (() => {
   };
   function CustomerHelp() {
     const { tr } = useApp();
+    const feat = useCustomerFeatures();
+    const nav = useNavigate();
     const sup = useSystemSettings()?.company?.support || {};
     const phones = (sup.phones || []).filter((p) => p.number?.trim());
     const socials = (sup.socials || []).filter((s) => s.url?.trim());
@@ -55865,6 +56614,30 @@ const CustomerApp = (() => {
               </p>
             </div>
           </Card>
+
+          {feat("chat") && (
+            <button
+              type="button"
+              onClick={() => nav(P("/chat"))}
+              className="w-full text-left rounded-2xl p-4 flex items-center gap-3.5 bg-[#14284b] text-white shadow-[0_8px_20px_-10px_rgba(20,40,75,.7)] active:scale-[.99] transition-transform"
+            >
+              <span className="w-12 h-12 rounded-full grid place-items-center bg-[#FFD43B] text-[#14284b] shrink-0">
+                <Icons.MessageCircle size={24} />
+              </span>
+              <span className="flex-1 min-w-0">
+                <span className="block font-bold text-[#FFD43B]">
+                  {tr("Chat with us in the app", "ឆាតជាមួយយើងក្នុង App")}
+                </span>
+                <span className="block text-xs text-white/75 mt-0.5">
+                  {tr(
+                    "Message, photo, file or voice message",
+                    "ផ្ញើសារ រូបភាព ឯកសារ ឬសារសំឡេង",
+                  )}
+                </span>
+              </span>
+              <Icons.ChevronRight size={20} className="text-white/60" />
+            </button>
+          )}
 
           {phones.length > 0 && (
             <section>
@@ -55938,7 +56711,7 @@ const CustomerApp = (() => {
             </section>
           )}
 
-          {phones.length === 0 && socials.length === 0 && (
+          {phones.length === 0 && socials.length === 0 && !feat("chat") && (
             <p className="text-center text-sm text-slate-400 py-10">
               {tr(
                 "Contact details are not available yet.",
@@ -55961,17 +56734,33 @@ const CustomerApp = (() => {
     const phones = (sup.phones || []).filter((p) => p.number?.trim());
     const socials = (sup.socials || []).filter((s) => s.url?.trim());
     const [open, setOpen] = useState(false);
+    const feat = useCustomerFeatures();
+    const chatOn = feat("chat");
+    const unread = useChatUnread(chatOn);
+    const nav = useNavigate();
     useEffect(() => {
       if (!open) return undefined;
       const onKey = (e) => e.key === "Escape" && setOpen(false);
       window.addEventListener("keydown", onKey);
       return () => window.removeEventListener("keydown", onKey);
     }, [open]);
-    if (!phones.length && !socials.length) return null;
+    if (!chatOn && !phones.length && !socials.length) return null;
     const FabIcon = Icons.MessageCircleMore || Icons.MessageCircle;
     const nameOf = (type) =>
       SUPPORT_SOCIAL_TYPES.find(([k]) => k === type)?.[1] || type;
     const items = [
+      ...(chatOn
+        ? [
+            {
+              key: "in-app-chat",
+              onClick: () => nav(P("/chat")),
+              label: tr("Chat with us in the app", "ឆាតជាមួយយើងក្នុង App"),
+              bg: "bg-[#14284b] !text-[#FFD43B]",
+              icon: <Icons.MessageCircle size={20} />,
+              badge: unread,
+            },
+          ]
+        : []),
       ...socials.map((s) => {
         const [bg, G] = SOCIAL_LOOK[s.type] || SOCIAL_LOOK.website;
         return {
@@ -56048,11 +56837,17 @@ const CustomerApp = (() => {
                 <a
                   key={it.key}
                   role="menuitem"
-                  href={it.href}
+                  href={it.href || P("/chat")}
                   {...(it.ext
                     ? { target: "_blank", rel: "noopener noreferrer" }
                     : {})}
-                  onClick={() => setOpen(false)}
+                  onClick={(e) => {
+                    setOpen(false);
+                    if (it.onClick) {
+                      e.preventDefault();
+                      it.onClick();
+                    }
+                  }}
                   className="jz-fab-item flex items-center gap-2.5 active:scale-95 transition-transform"
                   style={{ animationDelay: `${(items.length - 1 - i) * 35}ms` }}
                 >
@@ -56060,9 +56855,14 @@ const CustomerApp = (() => {
                     {it.label}
                   </span>
                   <span
-                    className={`w-11 h-11 shrink-0 rounded-full grid place-items-center text-white shadow-lg ring-2 ring-white ${it.bg}`}
+                    className={`relative w-11 h-11 shrink-0 rounded-full grid place-items-center text-white shadow-lg ring-2 ring-white ${it.bg}`}
                   >
                     {it.icon}
+                    {it.badge > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold grid place-items-center ring-2 ring-white">
+                        {it.badge > 99 ? "99+" : it.badge}
+                      </span>
+                    )}
                   </span>
                 </a>
               ))}
@@ -56074,7 +56874,12 @@ const CustomerApp = (() => {
             aria-label={
               open ? tr("Close", "បិទ") : tr("Chat with us", "ឆាតសួរព័ត៌មាន")
             }
-            onClick={() => setOpen((v) => !v)}
+            onClick={() =>
+              // Only the in-app chat is set up: open it straight away.
+              items.length === 1 && items[0].onClick
+                ? items[0].onClick()
+                : setOpen((v) => !v)
+            }
             className="pointer-events-auto relative w-[58px] h-[58px] rounded-full grid place-items-center text-[#14284b] bg-gradient-to-br from-[#FFE066] to-[#FFC400] shadow-[0_10px_24px_-6px_rgba(20,40,75,.55)] ring-[3px] ring-white active:scale-90 transition-transform"
           >
             {!open && (
@@ -56094,16 +56899,93 @@ const CustomerApp = (() => {
                 </span>
               )}
             </span>
-            {!open && (
-              <span
-                aria-hidden="true"
-                className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 ring-2 ring-white"
-              />
-            )}
+            {!open &&
+              (unread > 0 ? (
+                <span className="absolute -top-1 -right-1 min-w-[22px] h-[22px] px-1 rounded-full bg-red-500 text-white text-[11px] font-bold grid place-items-center ring-2 ring-white">
+                  {unread > 99 ? "99+" : unread}
+                </span>
+              ) : (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 ring-2 ring-white"
+                />
+              ))}
           </button>
         </div>
       </>,
       document.body,
+    );
+  }
+
+  // ---------- In-app chat (customer) ----------
+  // /customer/chat — talk to BT Logistics staff: text, links, photos, files,
+  // voice messages. Staff answer from Admin → Customer Chat.
+  function CustomerChat() {
+    const { me, tr } = useApp();
+    const company = useSystemSettings()?.company || {};
+    const logo = company.logoUrl || company.logoDataUrl || "";
+    const brand = company.name || "BT Logistics";
+    // Follow the visible height so the message box stays above the keyboard.
+    const [h, setH] = useState(() =>
+      typeof window === "undefined"
+        ? 700
+        : window.visualViewport?.height || window.innerHeight,
+    );
+    useEffect(() => {
+      const vv = window.visualViewport;
+      const on = () => {
+        setH(vv?.height || window.innerHeight);
+        window.scrollTo(0, 0);
+      };
+      (vv || window).addEventListener("resize", on);
+      return () => (vv || window).removeEventListener("resize", on);
+    }, []);
+    return (
+      <div
+        data-no-pull-refresh
+        className="flex flex-col bg-[#f3f5f9]"
+        style={{ height: h }}
+      >
+        <Top
+          back
+          title={
+            <span className="flex items-center gap-2.5 min-w-0">
+              {logo ? (
+                <img
+                  src={logo}
+                  alt=""
+                  className="w-9 h-9 rounded-full object-cover bg-white shrink-0"
+                />
+              ) : (
+                <span className="w-9 h-9 rounded-full grid place-items-center bg-white/20 shrink-0">
+                  <Icons.Headset size={18} />
+                </span>
+              )}
+              <span className="min-w-0 leading-tight">
+                <span className="block truncate">{brand}</span>
+                <span className="flex items-center gap-1 text-xs font-medium opacity-80">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  {tr("Customer support", "ផ្នែកបម្រើអតិថិជន")}
+                </span>
+              </span>
+            </span>
+          }
+        />
+        <JzChatThread
+          customerId={me?.id}
+          side="customer"
+          tr={tr}
+          className="flex-1"
+          emptyHint={tr(
+            "Ask us anything: send a message, a link, a photo, a file or a voice message. Our team will reply here.",
+            "សួរយើងបានគ្រប់យ៉ាង៖ ផ្ញើសារ link រូបភាព ឯកសារ ឬសារសំឡេង។ ក្រុមការងាររបស់យើងនឹងឆ្លើយតបនៅទីនេះ។",
+          )}
+        />
+        <div
+          className="bg-white"
+          style={{ height: "env(safe-area-inset-bottom)" }}
+        />
+      </div>
     );
   }
 
@@ -57928,6 +58810,14 @@ const CustomerApp = (() => {
                 </Gate>
               }
             />
+            <Route
+              path="chat"
+              element={
+                <Gate k="chat">
+                  <CustomerChat />
+                </Gate>
+              }
+            />
           </Route>
           <Route path="*" element={<Navigate to={P()} replace />} />
         </Routes>
@@ -59610,6 +60500,313 @@ function AnnouncementCreateModal({ onClose, onCreated, user, edit }) {
         </div>
       </div>
     </AppModal>
+  );
+}
+
+// ------------------------------------------------------------
+// CUSTOMER CHAT — /customer-chat (permission chat.view)
+// Inbox of customers who wrote in the app + the conversation. Replies are
+// stamped with the staff user's email (server trigger), live via Realtime.
+// ------------------------------------------------------------
+function ChatAvatar({ name, url, size = 40 }) {
+  return url ? (
+    <img
+      src={url}
+      alt=""
+      className="rounded-full object-cover shrink-0 bg-slate-100"
+      style={{ width: size, height: size }}
+    />
+  ) : (
+    <span
+      className="rounded-full grid place-items-center shrink-0 bg-[#FFD43B] text-[#14284b] font-bold text-sm"
+      style={{ width: size, height: size }}
+    >
+      {nameInitials(name)}
+    </span>
+  );
+}
+function chatPreview(r, tr) {
+  const who = r.last_sender === "staff" ? tr("You: ", "អ្នក៖ ") : "";
+  const what =
+    r.last_kind === "image"
+      ? tr("📷 Photo", "📷 រូបភាព")
+      : r.last_kind === "voice"
+        ? tr("🎤 Voice message", "🎤 សារសំឡេង")
+        : r.last_kind === "file"
+          ? tr("📎 File", "📎 ឯកសារ")
+          : r.last_body || "";
+  return who + what;
+}
+function chatAgo(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const today = new Date();
+  if (d.toDateString() === today.toDateString())
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+function CustomerChatPage() {
+  const tr = useAdminTr();
+  const [params, setParams] = useSearchParams();
+  const [q, setQ] = useState("");
+  const [rows, setRows] = useState(null);
+  const [more, setMore] = useState([]); // customers matching search with no chat yet
+  const [err, setErr] = useState("");
+  const [sel, setSel] = useState(null);
+  const selId = params.get("c") || "";
+
+  const load = React.useCallback(async () => {
+    const { data, error } = await supabase.rpc("chat_inbox", {
+      p_search: q.trim() || null,
+      p_limit: 300,
+    });
+    if (error) {
+      setErr(error.message);
+      setRows((r) => r || []);
+      return;
+    }
+    setErr("");
+    setRows(data || []);
+    const s = q.trim().replace(/[%_,()]/g, "");
+    if (s.length >= 2) {
+      const { data: cs } = await supabase
+        .from("customers")
+        .select("id,name,customer_code,phone,avatar_url")
+        .or(`name.ilike.%${s}%,customer_code.ilike.%${s}%,phone.ilike.%${s}%`)
+        .limit(8);
+      const have = new Set((data || []).map((r) => r.customer_id));
+      setMore((cs || []).filter((c) => !have.has(c.id)));
+    } else setMore([]);
+  }, [q]);
+  useEffect(() => {
+    const t = setTimeout(load, 250);
+    return () => clearTimeout(t);
+  }, [load]);
+  useRealtimeRefresh(["customer_chat_messages"], load, 500);
+  useEffect(() => {
+    window.addEventListener("jz-chat-read", load);
+    return () => window.removeEventListener("jz-chat-read", load);
+  }, [load]);
+
+  // Selected customer details (works for a customer not in the inbox yet).
+  useEffect(() => {
+    if (!selId) return setSel(null);
+    const r = (rows || []).find((x) => x.customer_id === selId);
+    if (r)
+      return setSel({
+        id: r.customer_id,
+        name: r.customer_name,
+        customer_code: r.customer_code,
+        phone: r.phone,
+        avatar_url: r.avatar_url,
+      });
+    if (sel?.id === selId) return undefined;
+    let alive = true;
+    supabase
+      .from("customers")
+      .select("id,name,customer_code,phone,avatar_url")
+      .eq("id", selId)
+      .maybeSingle()
+      .then(({ data }) => alive && setSel(data || null));
+    return () => {
+      alive = false;
+    };
+  }, [selId, rows]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const open = (id) => setParams(id ? { c: id } : {}, { replace: !!selId });
+  const unreadTotal = (rows || []).reduce((n, r) => n + (r.unread || 0), 0);
+
+  return (
+    <div className="cb-page-enter">
+      <div className="mb-4 flex items-center gap-3">
+        <h1 className="text-[26px] font-bold text-slate-900">
+          {tr("Customer Chat", "ឆាតជាមួយអតិថិជន")}
+        </h1>
+        {unreadTotal > 0 && (
+          <span className="rounded-full bg-red-500 px-2.5 py-0.5 text-xs font-bold text-white">
+            {unreadTotal} {tr("unread", "មិនទាន់អាន")}
+          </span>
+        )}
+      </div>
+      {err && (
+        <div className="mb-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          {err}
+        </div>
+      )}
+      <div
+        className="grid overflow-hidden rounded-2xl border border-slate-200 bg-white md:grid-cols-[340px_1fr]"
+        style={{ height: "calc(100dvh - 170px)", minHeight: 480 }}
+      >
+        {/* Inbox */}
+        <div
+          className={`min-h-0 flex-col border-r border-slate-200 ${selId ? "hidden md:flex" : "flex"}`}
+        >
+          <div className="border-b border-slate-100 p-3">
+            <div className="flex h-10 items-center gap-2 rounded-xl bg-slate-100 px-3">
+              <Icons.Search size={16} className="text-slate-400" />
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder={tr(
+                  "Search name, ID or phone",
+                  "ស្វែងរកឈ្មោះ ID ឬលេខទូរស័ព្ទ",
+                )}
+                className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none"
+              />
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {rows === null && (
+              <div className="grid place-items-center py-10 text-slate-400">
+                <Icons.Loader2 className="animate-spin" size={20} />
+              </div>
+            )}
+            {rows !== null && rows.length === 0 && more.length === 0 && (
+              <p className="px-4 py-10 text-center text-sm text-slate-400">
+                {q.trim()
+                  ? tr("No match.", "រកមិនឃើញ។")
+                  : tr(
+                      "No chats yet. Messages from customers appear here.",
+                      "មិនទាន់មានឆាតទេ។ សារពីអតិថិជននឹងបង្ហាញនៅទីនេះ។",
+                    )}
+              </p>
+            )}
+            {(rows || []).map((r) => (
+              <button
+                key={r.customer_id}
+                type="button"
+                onClick={() => open(r.customer_id)}
+                className={`flex w-full items-center gap-3 border-b border-slate-50 px-3 py-3 text-left hover:bg-slate-50 ${selId === r.customer_id ? "bg-amber-50" : ""}`}
+              >
+                <ChatAvatar name={r.customer_name} url={r.avatar_url} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-2">
+                    <span
+                      className={`truncate text-sm ${r.unread ? "font-bold text-slate-900" : "font-semibold text-slate-800"}`}
+                    >
+                      {r.customer_name || r.customer_code}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-slate-400">
+                      {chatAgo(r.last_at)}
+                    </span>
+                  </span>
+                  <span className="mt-0.5 flex items-center justify-between gap-2">
+                    <span
+                      className={`truncate text-xs ${r.unread ? "font-semibold text-slate-700" : "text-slate-500"}`}
+                    >
+                      {chatPreview(r, tr)}
+                    </span>
+                    {r.unread > 0 && (
+                      <span className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-red-500 px-1.5 text-[11px] font-bold text-white">
+                        {r.unread}
+                      </span>
+                    )}
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    {r.customer_code}
+                  </span>
+                </span>
+              </button>
+            ))}
+            {more.length > 0 && (
+              <>
+                <div className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  {tr("Start a new chat", "ចាប់ផ្តើមឆាតថ្មី")}
+                </div>
+                {more.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => open(c.id)}
+                    className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-slate-50"
+                  >
+                    <ChatAvatar name={c.name} url={c.avatar_url} size={34} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold text-slate-800">
+                        {c.name}
+                      </span>
+                      <span className="block text-[11px] text-slate-400">
+                        {c.customer_code} · {c.phone}
+                      </span>
+                    </span>
+                    <ChatIc.Plus size={18} className="text-slate-400" />
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Conversation */}
+        <div
+          className={`min-h-0 flex-col bg-[#f3f5f9] ${selId ? "flex" : "hidden md:flex"}`}
+        >
+          {selId ? (
+            <>
+              <div className="flex items-center gap-3 border-b border-slate-200 bg-white px-3 py-2.5">
+                <button
+                  type="button"
+                  onClick={() => open(null)}
+                  className="grid h-9 w-9 place-items-center rounded-full hover:bg-slate-100 md:hidden"
+                  aria-label="Back"
+                >
+                  <Icons.ArrowLeft size={18} />
+                </button>
+                <ChatAvatar name={sel?.name} url={sel?.avatar_url} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-bold text-slate-900">
+                    {sel?.name || "…"}
+                  </div>
+                  <div className="truncate text-xs text-slate-500">
+                    {[sel?.customer_code, sel?.phone]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </div>
+                </div>
+                {sel?.phone && (
+                  <a
+                    href={`tel:${String(sel.phone).replace(/[^\d+]/g, "")}`}
+                    className="grid h-9 w-9 place-items-center rounded-full text-emerald-600 hover:bg-emerald-50"
+                    title={tr("Call", "ហៅទូរស័ព្ទ")}
+                  >
+                    <Icons.Phone size={18} />
+                  </a>
+                )}
+              </div>
+              <JzChatThread
+                key={selId}
+                customerId={selId}
+                side="staff"
+                tr={tr}
+                className="flex-1"
+                emptyHint={tr(
+                  "No messages yet. Send the first message to this customer.",
+                  "មិនទាន់មានសារទេ។ ផ្ញើសារដំបូងទៅអតិថិជននេះ។",
+                )}
+              />
+            </>
+          ) : (
+            <div className="grid flex-1 place-items-center text-center text-slate-400">
+              <div>
+                <ChatIc.Empty size={40} className="mx-auto mb-2 opacity-60" />
+                <p className="text-sm">
+                  {tr("Select a chat on the left.", "ជ្រើសរើសឆាតនៅខាងឆ្វេង។")}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+function ChatNavBadge() {
+  const n = useChatUnread(true);
+  if (!n) return null;
+  return (
+    <span className="ml-auto grid h-5 min-w-5 place-items-center rounded-full bg-red-500 px-1.5 text-[11px] font-bold text-white">
+      {n > 99 ? "99+" : n}
+    </span>
   );
 }
 
@@ -111904,6 +113101,7 @@ function AdminApp() {
               <Route path="/telegram-bots" element={<TelegramBotsPage />} />
               <Route path="/banners" element={<BannerManagementPage />} />
               <Route path="/announcements" element={<AnnouncementPage />} />
+              <Route path="/customer-chat" element={<CustomerChatPage />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/overview" element={<BusinessOverviewPage />} />
               <Route
@@ -111999,6 +113197,7 @@ function AdminApp() {
                     "/telegram-bots",
                     "/banners",
                     "/announcements", // custom page above
+                    "/customer-chat", // custom page above
                     "/deleted-accounts", // custom page above
                     "/customer-recovery", // custom page above
                     "/settings",
