@@ -2743,6 +2743,13 @@ const DEFAULT_CARGO_POLICIES = {
   },
 };
 
+const TERMS_EMPTY_DEFAULT = {
+  enabled: false,
+  title: "",
+  titleKm: "",
+  body: "",
+  bodyKm: "",
+};
 const DEFAULT_SYSTEM_SETTINGS = {
   company: {
     name: "Cargo Bridge",
@@ -2755,6 +2762,10 @@ const DEFAULT_SYSTEM_SETTINGS = {
     website: "",
     currency: "USD",
     support: { serviceText: "", phones: [], socials: [] },
+    terms: {
+      china: { ...TERMS_EMPTY_DEFAULT },
+      indo: { ...TERMS_EMPTY_DEFAULT },
+    },
   },
   shipping: {
     pricingMethod: "fixed_size",
@@ -5891,6 +5902,356 @@ function useChatUnread(enabled = true) {
   }, [load]);
   useRealtimeRefresh(enabled ? ["customer_chat_messages"] : [], load, 400);
   return n;
+}
+
+// ------------------------------------------------------------
+// Company Terms & Conditions shown on the customer Shipment detail.
+// Stored in system_settings.company.terms (no extra table):
+//   { china: { enabled, title, titleKm, body, bodyKm }, indo: { … } }
+// Body format (simple): "# Heading", "- bullet", "**bold**", blank line =
+// new paragraph. Admin edits it at Settings → Terms & Policy.
+// ------------------------------------------------------------
+const TERMS_KEYS = [
+  ["china", "Shipment China", "ការដឹកជញ្ជូនពីចិន"],
+  ["indo", "Shipment Indonesia", "ការដឹកជញ្ជូនពីឥណ្ឌូនេស៊ី"],
+];
+const TERMS_EMPTY = {
+  enabled: false,
+  title: "",
+  titleKm: "",
+  body: "",
+  bodyKm: "",
+};
+function termsOf(settings, key) {
+  const t = settings?.company?.terms?.[key];
+  return { ...TERMS_EMPTY, ...(t && typeof t === "object" ? t : {}) };
+}
+function termsInline(text, keyBase) {
+  const parts = String(text).split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((p, i) =>
+    /^\*\*[^*]+\*\*$/.test(p) ? (
+      <b key={`${keyBase}-${i}`} className="font-bold text-slate-900">
+        {p.slice(2, -2)}
+      </b>
+    ) : (
+      <React.Fragment key={`${keyBase}-${i}`}>{p}</React.Fragment>
+    ),
+  );
+}
+function TermsBody({ text, compact = false }) {
+  const lines = String(text || "")
+    .replace(/\r/g, "")
+    .split("\n");
+  const out = [];
+  let para = [];
+  let list = [];
+  const flushPara = () => {
+    if (para.length) {
+      out.push(
+        <p
+          key={`p${out.length}`}
+          className="text-[15px] leading-relaxed text-slate-700"
+        >
+          {termsInline(para.join(" "), `p${out.length}`)}
+        </p>,
+      );
+      para = [];
+    }
+  };
+  const flushList = () => {
+    if (list.length) {
+      out.push(
+        <ul
+          key={`u${out.length}`}
+          className="list-disc space-y-1 pl-5 text-[15px] leading-relaxed text-slate-700"
+        >
+          {list.map((li, i) => (
+            <li key={i}>{termsInline(li, `l${out.length}-${i}`)}</li>
+          ))}
+        </ul>,
+      );
+      list = [];
+    }
+  };
+  for (const raw of lines) {
+    const ln = raw.trim();
+    if (!ln) {
+      flushPara();
+      flushList();
+    } else if (/^#{1,3}\s+/.test(ln)) {
+      flushPara();
+      flushList();
+      out.push(
+        <h3
+          key={`h${out.length}`}
+          className="pt-1 text-[16px] font-extrabold text-slate-900"
+        >
+          {termsInline(ln.replace(/^#{1,3}\s+/, ""), `h${out.length}`)}
+        </h3>,
+      );
+    } else if (/^[-•*]\s+/.test(ln)) {
+      flushPara();
+      list.push(ln.replace(/^[-•*]\s+/, ""));
+    } else {
+      flushList();
+      para.push(ln);
+    }
+  }
+  flushPara();
+  flushList();
+  return <div className={compact ? "space-y-2" : "space-y-3.5"}>{out}</div>;
+}
+
+// Customer side: a short card + full-screen sheet with the whole text.
+function CustomerTermsCard({ indo = false, tr, Card }) {
+  const settings = useSystemSettings();
+  const t = termsOf(settings, indo ? "indo" : "china");
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return undefined;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  const body = tr(t.body, t.bodyKm || t.body);
+  if (!t.enabled || !String(body || "").trim()) return null;
+  const title =
+    tr(t.title, t.titleKm || t.title) ||
+    tr("Terms & Conditions", "លក្ខខណ្ឌ និងគោលការណ៍");
+  const company = settings?.company || {};
+  const logo = company.logoUrl || company.logoDataUrl || "";
+  const preview = String(body)
+    .split("\n")
+    .map((l) =>
+      l
+        .replace(/^#{1,3}\s+|^[-•*]\s+/, "")
+        .replace(/\*\*/g, "")
+        .trim(),
+    )
+    .filter(Boolean)
+    .join(" ");
+  const Wrap =
+    Card ||
+    (({ children, className }) => <div className={className}>{children}</div>);
+  return (
+    <>
+      <Wrap className="relative overflow-hidden p-5">
+        <span className="absolute right-0 top-0 grid h-14 w-14 place-items-center rounded-bl-[22px] bg-[#FFD43B] text-black">
+          <Icons.ShieldCheck size={24} />
+        </span>
+        <h2 className="pr-14 font-bold">{title}</h2>
+        <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-slate-500">
+          {preview}
+        </p>
+        <button
+          type="button"
+          data-haptic
+          onClick={() => setOpen(true)}
+          className="mt-3 inline-flex h-10 items-center gap-1.5 rounded-xl bg-black px-4 text-sm font-bold text-[#FFD43B] active:scale-[.97]"
+        >
+          <Icons.FileText size={16} />
+          {tr("Read full terms", "អានលក្ខខណ្ឌទាំងអស់")}
+        </button>
+      </Wrap>
+      {open &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[200] flex items-end justify-center bg-black/40"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setOpen(false)}
+          >
+            <div
+              className="flex max-h-[92dvh] w-full max-w-[560px] flex-col overflow-hidden rounded-t-[28px] bg-white"
+              style={{
+                animation: "cbTermsUp .28s cubic-bezier(.22,1,.36,1) both",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <style>{`@keyframes cbTermsUp{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}`}</style>
+              <div className="relative border-b border-slate-100 px-5 pb-4 pt-5 text-center">
+                <button
+                  type="button"
+                  aria-label="Close"
+                  onClick={() => setOpen(false)}
+                  className="absolute left-4 top-4 grid h-11 w-11 place-items-center rounded-full border border-slate-200 bg-white text-slate-800"
+                >
+                  <Icons.X size={22} />
+                </button>
+                {logo ? (
+                  <img
+                    src={logo}
+                    alt=""
+                    className="mx-auto h-14 w-14 rounded-2xl object-cover"
+                  />
+                ) : (
+                  <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-black text-xl font-black text-[#FFD43B]">
+                    {String(company.shortName || company.name || "B").charAt(0)}
+                  </span>
+                )}
+                {company.name && (
+                  <div className="mt-2 text-xs font-semibold uppercase tracking-[.18em] text-slate-500">
+                    {company.name}
+                  </div>
+                )}
+                <h2 className="mt-1 text-[18px] font-extrabold leading-snug text-slate-900">
+                  {title}
+                </h2>
+              </div>
+              <div
+                className="overflow-y-auto px-5 py-5"
+                style={{
+                  paddingBottom: "calc(24px + env(safe-area-inset-bottom))",
+                }}
+              >
+                <TermsBody text={body} />
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+// Admin: Settings → Terms & Policy (China and Indonesia edited separately).
+function TermsSettingsPanel({ settings, update }) {
+  const [which, setWhich] = useState("china");
+  const [lang, setLang] = useState("en");
+  const all = settings.company.terms || {};
+  const t = termsOf(settings, which);
+  const set = (patch) =>
+    update("company", "terms", { ...all, [which]: { ...t, ...patch } });
+  const input =
+    "w-full h-11 rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-800 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10";
+  const titleKey = lang === "km" ? "titleKm" : "title";
+  const bodyKey = lang === "km" ? "bodyKm" : "body";
+  const previewBody = lang === "km" ? t.bodyKm || t.body : t.body;
+  const previewTitle =
+    (lang === "km" ? t.titleKm || t.title : t.title) || "Terms & Conditions";
+  return (
+    <div className="space-y-5">
+      <div className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              Terms &amp; Policy
+            </h2>
+            <p className="text-sm text-slate-500">
+              Shown as a card on the customer Shipment detail. China and
+              Indonesia have their own text.
+            </p>
+          </div>
+          <div className="flex gap-1 rounded-xl bg-slate-100 p-1">
+            {TERMS_KEYS.map(([k, en]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setWhich(k)}
+                className={`h-9 rounded-lg px-4 text-sm font-semibold ${which === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <OriginFlag indo={k === "indo"} size={16} /> {en}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="mb-4 flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 px-4 py-3">
+          <span>
+            <span className="block text-sm font-semibold text-slate-800">
+              Show to customers
+            </span>
+            <span className="block text-xs text-slate-500">
+              Off = the card is hidden on this kind of shipment.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            className="h-5 w-5 accent-blue-600"
+            checked={!!t.enabled}
+            onChange={(e) => set({ enabled: e.target.checked })}
+          />
+        </label>
+        <div className="mb-3 flex gap-2">
+          {[
+            ["en", "English"],
+            ["km", "ខ្មែរ"],
+          ].map(([k, l]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setLang(k)}
+              className={`h-9 rounded-lg border px-4 text-sm font-semibold ${lang === k ? "border-blue-600 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600"}`}
+            >
+              {l}
+            </button>
+          ))}
+          <span className="self-center text-xs text-slate-400">
+            Khmer text is optional; English is shown when it is empty.
+          </span>
+        </div>
+        <div className="grid gap-5 lg:grid-cols-2">
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+                Title
+              </label>
+              <input
+                className={input}
+                value={t[titleKey] || ""}
+                placeholder="Terms and Conditions of BT Logistics"
+                onChange={(e) => set({ [titleKey]: e.target.value })}
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-semibold text-slate-700">
+                Text
+              </label>
+              <textarea
+                className="min-h-[360px] w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm leading-relaxed text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+                value={t[bodyKey] || ""}
+                placeholder={
+                  "# Condition 1: Shipping\nThe company is responsible for **300%** of the shipping fee…\n\n- Guarantee on goods packaging\n- Tracking and monitoring of goods"
+                }
+                onChange={(e) => set({ [bodyKey]: e.target.value })}
+              />
+              <p className="mt-1.5 text-xs text-slate-500">
+                <b># </b>heading · <b>- </b>bullet · <b>**bold**</b> · empty
+                line = new paragraph
+              </p>
+            </div>
+          </div>
+          <div>
+            <div className="mb-1.5 text-sm font-semibold text-slate-700">
+              Customer preview
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <div className="rounded-2xl bg-white p-5 shadow-sm">
+                <h3 className="text-center text-[17px] font-extrabold text-slate-900">
+                  {previewTitle}
+                </h3>
+                <div className="mt-3 max-h-[420px] overflow-y-auto">
+                  {String(previewBody || "").trim() ? (
+                    <TermsBody text={previewBody} compact />
+                  ) : (
+                    <p className="text-center text-sm text-slate-400">
+                      No text yet.
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function SupportSettingsPanel({ settings, update }) {
@@ -9380,6 +9741,51 @@ function outboundStatusOf(p) {
 // Date helpers: "Created" cell + date-range filter (local time zone)
 // ------------------------------------------------------------
 const EMPTY_DATE_RANGE = { preset: "", from: "", to: "" };
+// ------------------------------------------------------------
+// Remembered filters: a list page keeps its filters (status, tab, date range,
+// rows per page) when staff leave and come back. sessionStorage = per browser
+// tab, cleared when the tab closes, so old filters never linger for days.
+// `override` (e.g. ?quick= from a Dashboard tile) wins over the saved value.
+// ------------------------------------------------------------
+const STICKY_PREFIX = "cb_flt:";
+function stickyRead(key, fallback) {
+  try {
+    const v = sessionStorage.getItem(STICKY_PREFIX + key);
+    return v == null ? fallback : JSON.parse(v);
+  } catch {
+    return fallback;
+  }
+}
+function useSticky(key, fallback, override) {
+  const pick = () =>
+    override !== undefined && override !== null && override !== ""
+      ? override
+      : stickyRead(key, fallback);
+  const [st, setSt] = useState(() => ({ key, v: pick() }));
+  let cur = st;
+  if (st.key !== key) {
+    // same component reused for another page (ListPage): load that page's value
+    cur = { key, v: stickyRead(key, fallback) };
+    setSt(cur);
+  }
+  const setV = React.useCallback(
+    (upd) =>
+      setSt((s0) => ({
+        key: s0.key,
+        v: typeof upd === "function" ? upd(s0.v) : upd,
+      })),
+    [],
+  );
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(STICKY_PREFIX + st.key, JSON.stringify(st.v));
+    } catch {
+      /* private mode / quota: just don't remember */
+    }
+  }, [st]);
+  return [cur.v, setV];
+}
+
 const DATE_PRESETS = [
   { key: "today", label: "Today" },
   { key: "yesterday", label: "Yesterday" },
@@ -10381,6 +10787,36 @@ function useCustomerPhone(code) {
 
 // Customer cell for order tables (like the reference app): no avatar — name + ID on the
 // first line, phone number under it. ID and phone copy on hover.
+// Customer quick view from anywhere: click a customer name in a list
+// (CnCustomerCell) and the side panel opens without leaving the page.
+// Ctrl/Cmd-click still opens the full customer page.
+function openCustomerPeek(code) {
+  if (!code) return;
+  window.dispatchEvent(
+    new CustomEvent("cb-customer-peek", { detail: { code } }),
+  );
+}
+function CustomerPeekHost() {
+  const [code, setCode] = useState(null);
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const f = (e) => setCode(e?.detail?.code || null);
+    window.addEventListener("cb-customer-peek", f);
+    return () => window.removeEventListener("cb-customer-peek", f);
+  }, []);
+  useEffect(() => {
+    setCode(null);
+  }, [pathname]);
+  if (!code) return null;
+  return (
+    <CustomerQuickView
+      key={code}
+      row={{ id: code }}
+      onClose={() => setCode(null)}
+    />
+  );
+}
+
 function CnCustomerCell({ value, phone: phoneProp }) {
   const raw = String(value || "").trim();
   const m = raw.match(/^((?:[A-Za-z]{1,8}-)?\d+)\s*·\s*(.+)$/);
@@ -10395,7 +10831,14 @@ function CnCustomerCell({ value, phone: phoneProp }) {
       <div className="flex min-w-0 items-baseline gap-2">
         <Link
           to={`/customers/${encodeURIComponent(code)}`}
-          className="block max-w-[180px] truncate font-medium text-ink-900 hover:text-signal-blue"
+          title="Quick view (Ctrl/Cmd-click: full page)"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+            e.preventDefault();
+            openCustomerPeek(code);
+          }}
+          className="block max-w-[180px] truncate font-medium text-ink-900 hover:text-signal-blue hover:underline"
         >
           {name}
         </Link>
@@ -23254,6 +23697,28 @@ html.cb-admin-km .leading-tight,html.cb-admin-km .leading-snug,html.cb-admin-km 
 // Extra English → Khmer strings (kept apart from ADMIN_KM so it can grow
 // freely). Used by the page-wide Khmer translator below.
 const ADMIN_KM_EXTRA = {
+  selected: "បានជ្រើស",
+  "Complete AIR Orders": "បញ្ចប់ការបញ្ជាទិញ AIR",
+  "Complete Parse Link Orders": "បញ្ចប់ការបញ្ជាទិញ Parse Link",
+  ready: "រួចរាល់",
+  done: "បានធ្វើរួច",
+  skipped: "រំលង",
+  failed: "បរាជ័យ",
+  "Only orders at Cambodia warehouse can be completed together":
+    "អាចបញ្ចប់ជាក្រុមបានតែការបញ្ជាទិញដែលដល់ឃ្លាំងកម្ពុជា",
+  "Only orders at Inbound Warehouse can be completed together":
+    "អាចបញ្ចប់ជាក្រុមបានតែការបញ្ជាទិញដែលដល់ Inbound Warehouse",
+  "Collect the shipping fee before completing this order.":
+    "សូមប្រមូលថ្លៃដឹកជញ្ជូនមុនបញ្ចប់ការបញ្ជាទិញនេះ។",
+  "Today's tasks": "ការងារត្រូវធ្វើថ្ងៃនេះ",
+  waiting: "កំពុងរង់ចាំ",
+  "All clear": "គ្មានការងាររង់ចាំ",
+  "Parse Link ready to purchase": "Parse Link រង់ចាំទិញ",
+  "AIR orders to process": "AIR ត្រូវដំណើរការ",
+  "AIR at Cambodia warehouse": "AIR ដល់ឃ្លាំងកម្ពុជា",
+  "Deliveries to dispatch": "ការដឹកជញ្ជូនរង់ចាំបញ្ចេញ",
+  "Withdrawals to review": "សំណើដកប្រាក់រង់ចាំពិនិត្យ",
+  "Unread customer chats": "សារអតិថិជនមិនទាន់អាន",
   "Parse Link Orders": "ការបញ្ជាទិញពីចិន",
   "Orders, linked Tracking Number tracking and purchase costs in one workspace.":
     "ការបញ្ជាទិញ លេខ Tracking ដែលភ្ជាប់ និងថ្លៃទិញ នៅក្នុងកន្លែងតែមួយ។",
@@ -24799,6 +25264,26 @@ const adminLangName = (l) =>
 // Extra strings for admin pages that are written directly in English (CN
 // Purchase Orders, statuses, buttons, messages). Applied by the DOM translator.
 const ADMIN_ZH_ALL = {
+  selected: "已选",
+  "Complete AIR Orders": "批量完成 AIR 订单",
+  "Complete Parse Link Orders": "批量完成中国订单",
+  ready: "可处理",
+  done: "已完成",
+  skipped: "已跳过",
+  failed: "失败",
+  "Only orders at Cambodia warehouse can be completed together":
+    "仅已到柬埔寨仓的订单可批量完成",
+  "Only orders at Inbound Warehouse can be completed together":
+    "仅已入仓的订单可批量完成",
+  "Today's tasks": "今日待办",
+  waiting: "待处理",
+  "All clear": "暂无待办",
+  "Parse Link ready to purchase": "中国订单待采购",
+  "AIR orders to process": "AIR 待处理",
+  "AIR at Cambodia warehouse": "AIR 已到柬埔寨仓",
+  "Deliveries to dispatch": "待派送",
+  "Withdrawals to review": "提现待审核",
+  "Unread customer chats": "未读客户消息",
   "Parse Link Orders": "中国采购订单",
   "Orders, linked Tracking Number tracking and purchase costs in one workspace.":
     "订单、关联TK物流跟踪和采购成本，集中在一个工作台。",
@@ -25949,6 +26434,7 @@ const isDesktopViewport = () =>
 function Sidebar({ open, onClose, collapsed = false, onToggleCollapse }) {
   const { user } = useAuth();
   const { t } = useAdminPrefs();
+  const todo = useAdminTodoCounts(!!user);
   const systemSettings = useSystemSettings();
   const company = systemSettings.company || DEFAULT_SYSTEM_SETTINGS.company;
   const sidebarLogo = company.logoUrl || company.logoDataUrl || "";
@@ -26065,6 +26551,9 @@ function Sidebar({ open, onClose, collapsed = false, onToggleCollapse }) {
                         />
                         <span className="cbx-label truncate">{label}</span>
                         {item.path === "/customer-chat" && <ChatNavBadge />}
+                        {ADMIN_TODO_NAV[item.path] && (
+                          <NavCountBadge n={todo[ADMIN_TODO_NAV[item.path]]} />
+                        )}
                       </NavLink>
                     );
                   })}
@@ -27316,6 +27805,7 @@ function Layout() {
         <SlaNotificationSync />
         <SlaAirNotificationSync />
         <ChatStaffNotifier />
+        <CustomerPeekHost />
         <Topbar title={title} onMenuClick={() => setSidebarOpen(true)} />
         <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-x-none p-4 lg:p-6 xl:p-7">
           <div
@@ -31518,7 +32008,8 @@ function ListPage({
   // whatever's already in the registry.
   const [search, setSearch] = useState("");
   // Users opens on "Active" (the reference app default); every other list starts unfiltered.
-  const [statusFilter, setStatusFilter] = useState(
+  const [statusFilter, setStatusFilter] = useSticky(
+    `list:${path}:status`,
     path === "/users" ? "Active" : "",
   );
   const [usersField, setUsersField] = useState("name");
@@ -31526,7 +32017,7 @@ function ListPage({
   const [usersWh, setUsersWh] = useState("");
   const [showFilterMenu, setShowFilterMenu] = useState(false);
   const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(15);
+  const [pageSize, setPageSize] = useSticky(`list:${path}:size`, 15);
   // Package Detail's "Move to Outbound" button lands here with ?tk=...
   const [searchParams] = useSearchParams();
   const prefillTk =
@@ -31555,11 +32046,13 @@ function ListPage({
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [showMoreMenu]);
-  const [dateRange, setDateRange] = useState(EMPTY_DATE_RANGE);
   // Each list page has its own date meaning (Registered / Scan In / Scan Out…),
-  // so a range picked on one page must not carry over to the next.
+  // so the remembered range is kept per page (key includes the path).
+  const [dateRange, setDateRange] = useSticky(
+    `list:${path}:range`,
+    EMPTY_DATE_RANGE,
+  );
   useEffect(() => {
-    setDateRange(EMPTY_DATE_RANGE);
     setPage(0);
   }, [path]);
   const filterRef = useRef(null);
@@ -36127,6 +36620,230 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
   );
 }
 
+// ------------------------------------------------------------
+// Admin to-do counts: Dashboard "Today's tasks" + red sidebar badges.
+// One shared fetch (head counts only) for every subscriber; refreshed live
+// through the Realtime bus. A count the role cannot read (RLS) stays null and
+// its tile / badge is hidden.
+// ------------------------------------------------------------
+const ADMIN_TODO_TABLES = [
+  "cn_orders",
+  "air_orders",
+  "withdrawal_requests",
+  "deliveries",
+];
+const adminTodoStore = { data: null, at: 0, inflight: null, subs: new Set() };
+function adminTodoFetch() {
+  if (!supabase) return Promise.resolve(null);
+  if (adminTodoStore.inflight) return adminTodoStore.inflight;
+  const head = (t) =>
+    supabase.from(t).select("id", { count: "exact", head: true });
+  const n = (r) => (r && !r.error ? Number(r.count) || 0 : null);
+  adminTodoStore.inflight = Promise.all([
+    // Parse Link: paid by the customer, waiting for staff to purchase
+    head("cn_orders")
+      .eq("status", "Order Processing")
+      .eq("payment_status", "Paid"),
+    // AIR: Order Processing and not waiting for the customer's payment
+    head("air_orders")
+      .eq("status", "Order Processing")
+      .or("payment_status.is.null,payment_status.not.in.(Unpaid,Partial)"),
+    // AIR: arrived in Cambodia, waiting to be handed over / completed
+    head("air_orders").in("status", [
+      "Received at Cambodia Warehouse",
+      "Inbound WH KH",
+    ]),
+    head("withdrawal_requests").eq("status", "Pending"),
+    head("deliveries").eq("status", "Pending"),
+  ])
+    .then(([cn, airBuy, airKh, wd, dl]) => {
+      const data = {
+        cnReady: n(cn),
+        airBuy: n(airBuy),
+        airKh: n(airKh),
+        wdPending: n(wd),
+        delivPending: n(dl),
+      };
+      adminTodoStore.data = data;
+      adminTodoStore.at = Date.now();
+      adminTodoStore.subs.forEach((f) => f(data));
+      return data;
+    })
+    .catch(() => adminTodoStore.data)
+    .finally(() => {
+      adminTodoStore.inflight = null;
+    });
+  return adminTodoStore.inflight;
+}
+function useAdminTodoCounts(enabled = true) {
+  const [data, setData] = useState(adminTodoStore.data);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    adminTodoStore.subs.add(setData);
+    if (!adminTodoStore.data || Date.now() - adminTodoStore.at > 30000)
+      adminTodoFetch();
+    else setData(adminTodoStore.data);
+    return () => {
+      adminTodoStore.subs.delete(setData);
+    };
+  }, [enabled]);
+  useRealtimeRefresh(enabled ? ADMIN_TODO_TABLES : [], adminTodoFetch, 800);
+  return data || {};
+}
+// Sidebar path -> to-do count key (Customer Chat keeps its own ChatNavBadge).
+const ADMIN_TODO_NAV = {
+  "/cn-orders": "cnReady",
+  "/air-shipments": "airBuy",
+  "/withdrawals": "wdPending",
+  "/delivery": "delivPending",
+};
+function NavCountBadge({ n }) {
+  if (!n) return null;
+  return (
+    <span className="ml-auto grid h-5 min-w-5 place-items-center rounded-full bg-red-500 px-1.5 text-[11px] font-bold text-white">
+      {n > 99 ? "99+" : n}
+    </span>
+  );
+}
+// Read a one-off filter from the URL (?quick=ready) when a page opens from a
+// Dashboard task tile.
+function urlParam(name, fallback = "") {
+  try {
+    return new URLSearchParams(window.location.search).get(name) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+const ADMIN_TODO_TONES = {
+  sky: ["border-sky-200 bg-sky-50", "text-sky-700"],
+  amber: ["border-amber-200 bg-amber-50", "text-amber-700"],
+  emerald: ["border-emerald-200 bg-emerald-50", "text-emerald-700"],
+  red: ["border-red-200 bg-red-50", "text-red-700"],
+  violet: ["border-violet-200 bg-violet-50", "text-violet-700"],
+};
+function AdminTodoPanel() {
+  const { user } = useAuth();
+  const can = (p) =>
+    user?.allowedPaths === "*" || user?.allowedPaths?.includes(p);
+  const c = useAdminTodoCounts(true);
+  const chat = useChatUnread(can("/customer-chat"));
+  const items = [
+    {
+      key: "cnReady",
+      n: c.cnReady,
+      label: "Parse Link ready to purchase",
+      icon: "ShoppingCart",
+      path: "/cn-orders",
+      to: "/cn-orders?quick=ready",
+      tone: "sky",
+    },
+    {
+      key: "airBuy",
+      n: c.airBuy,
+      label: "AIR orders to process",
+      icon: "Plane",
+      path: "/air-shipments",
+      to: "/air-shipments?quick=processing",
+      tone: "amber",
+    },
+    {
+      key: "airKh",
+      n: c.airKh,
+      label: "AIR at Cambodia warehouse",
+      icon: "Warehouse",
+      path: "/air-shipments",
+      to: "/air-shipments?quick=cambodia",
+      tone: "emerald",
+    },
+    {
+      key: "delivPending",
+      n: c.delivPending,
+      label: "Deliveries to dispatch",
+      icon: "Truck",
+      path: "/delivery",
+      to: "/delivery?tab=Pending",
+      tone: "violet",
+    },
+    {
+      key: "wdPending",
+      n: c.wdPending,
+      label: "Withdrawals to review",
+      icon: "ArrowUpFromLine",
+      path: "/withdrawals",
+      to: "/withdrawals",
+      tone: "red",
+    },
+    {
+      key: "chat",
+      n: chat,
+      label: "Unread customer chats",
+      icon: "MessageCircle",
+      path: "/customer-chat",
+      to: "/customer-chat",
+      tone: "sky",
+    },
+  ].filter((i) => can(i.path) && i.n != null);
+  if (!items.length) return null;
+  const total = items.reduce((a, i) => a + (Number(i.n) || 0), 0);
+  return (
+    <section className="cb-surface p-4 sm:p-5">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-[17px] font-bold text-ink-800">
+          <Icons.ClipboardList size={19} />
+          <span>Today's tasks</span>
+        </h2>
+        <span
+          className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+            total ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"
+          }`}
+        >
+          {total ? (
+            <>
+              {total} <span>waiting</span>
+            </>
+          ) : (
+            <span>All clear</span>
+          )}
+        </span>
+      </div>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        {items.map((i) => {
+          const Icon = Icons[i.icon] || Icons.Circle;
+          const [box, txt] = ADMIN_TODO_TONES[i.tone] || ADMIN_TODO_TONES.sky;
+          const on = Number(i.n) > 0;
+          return (
+            <Link
+              key={i.key}
+              to={i.to}
+              className={`group flex min-h-[96px] flex-col justify-between rounded-xl border p-3 transition hover:-translate-y-0.5 hover:shadow-md ${
+                on ? box : "border-slate-200 bg-white"
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <Icon
+                  size={20}
+                  className={on ? txt : "text-slate-400"}
+                  strokeWidth={2}
+                />
+                <span
+                  className={`text-[26px] font-bold leading-none ${
+                    on ? txt : "text-slate-400"
+                  }`}
+                >
+                  {i.n > 999 ? "999+" : i.n}
+                </span>
+              </div>
+              <div className="mt-2 text-[13px] font-semibold leading-snug text-ink-800">
+                {i.label}
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 function Dashboard() {
   const { user } = useAuth();
   const { refetch } = usePackageTracking();
@@ -36144,23 +36861,27 @@ function Dashboard() {
   };
   if (!showChina && !showAir) {
     return (
-      <div className="cb-surface p-8 text-center">
-        <Icons.LayoutDashboard
-          size={28}
-          className="mx-auto text-ink-600/25 mb-3"
-        />
-        <p className="font-medium text-ink-800">
-          No dashboard sections are assigned to your role.
-        </p>
-        <p className="mt-1 text-sm text-ink-600/50">
-          Ask an administrator to enable Dashboard permissions in Role
-          Management.
-        </p>
+      <div className="space-y-6">
+        <AdminTodoPanel />
+        <div className="cb-surface p-8 text-center">
+          <Icons.LayoutDashboard
+            size={28}
+            className="mx-auto text-ink-600/25 mb-3"
+          />
+          <p className="font-medium text-ink-800">
+            No dashboard sections are assigned to your role.
+          </p>
+          <p className="mt-1 text-sm text-ink-600/50">
+            Ask an administrator to enable Dashboard permissions in Role
+            Management.
+          </p>
+        </div>
       </div>
     );
   }
   return (
     <div className="space-y-6">
+      <AdminTodoPanel />
       {showChina && (
         <FinancialDashboard
           showChina={showChina}
@@ -53672,6 +54393,7 @@ const CustomerApp = (() => {
               );
             })}
           </Card>
+          <CustomerTermsCard indo={!!s.indo} tr={tr} Card={Card} />
           <p className="flex gap-2 text-xs text-slate-500 bg-blue-50 rounded-xl p-3">
             <Info size={16} className="shrink-0 text-blue-500" />
             {tr(
@@ -71427,6 +72149,9 @@ const AIR_SEARCH_FIELDS = [
 function AirShipmentsPage() {
   const { user } = useAuth();
   const canCreate = hasPermission(user, "air_order.create");
+  const canBulk = hasPermission(user, "air_order.process");
+  const [bulkSel, setBulkSel] = useState(() => new Map());
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [rows, setRows] = useState(() =>
     supabase ? [] : airOrderLocalRows().map(normalizeAirRow),
   );
@@ -71435,11 +72160,11 @@ function AirShipmentsPage() {
   const [qField, setQField] = useState("order");
   const [qDraft, setQDraft] = useState("");
   const [q, setQ] = useState("");
-  const [status, setStatus] = useState("");
-  const [quick, setQuick] = useState("");
-  const [dateRange, setDateRange] = useState(EMPTY_DATE_RANGE);
+  const [status, setStatus] = useSticky("air:status", "");
+  const [quick, setQuick] = useSticky("air:quick", "", urlParam("quick"));
+  const [dateRange, setDateRange] = useSticky("air:range", EMPTY_DATE_RANGE);
   const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(CN_PAGE_SIZE);
+  const [pageSize, setPageSize] = useSticky("air:size", CN_PAGE_SIZE);
   const [createOpen, setCreateOpen] = useState(false);
   const [viewer, setViewer] = useState(null);
   const [softSpin, setSoftSpin] = useState(false);
@@ -71955,11 +72680,33 @@ function AirShipmentsPage() {
             </button>
           </div>
         </div>
+        {canBulk && bulkSel.size > 0 && (
+          <BulkSelectBar
+            count={bulkSel.size}
+            onClear={() => setBulkSel(new Map())}
+            onAction={() => setBulkOpen(true)}
+            actionLabel="Complete Order"
+          />
+        )}
         <DataTable
           caption="AIR Indonesia orders"
-          columns={airOrderCols}
+          columns={
+            canBulk
+              ? [
+                  bulkSelectCol(
+                    paged,
+                    bulkSel,
+                    setBulkSel,
+                    airBulkCanPick,
+                    "Only orders at Cambodia warehouse can be completed together",
+                  ),
+                  ...airOrderCols,
+                ]
+              : airOrderCols
+          }
           rows={paged}
           rowKey={(r) => r.id}
+          rowClassName={bulkRowCls(bulkSel)}
           loading={loading || softSpin}
           skeletonRows={Math.min(pageSize, 8)}
           onRowClick={(r, e) => openRow(e, detailHref(r))}
@@ -71995,6 +72742,21 @@ function AirShipmentsPage() {
           open={createOpen}
           onClose={() => setCreateOpen(false)}
           onSaved={() => load()}
+        />
+      )}
+      {bulkOpen && (
+        <BulkRunModal
+          title="Complete AIR Orders"
+          runLabel="Complete Order"
+          rows={[...bulkSel.values()]}
+          labelOf={(r) => `${r.order_id || "—"} · ${r.customer || ""}`}
+          check={airBulkCheck}
+          run={(r) => airBulkComplete(r, user?.email || cnBy(user))}
+          onClose={() => setBulkOpen(false)}
+          onDone={() => {
+            setBulkSel(new Map());
+            load();
+          }}
         />
       )}
     </div>
@@ -76452,6 +77214,234 @@ function CnPaymentModal({ open, row, onClose, onSaved }) {
 // ------------------------------------------------------------
 // Advance status (manual steps only: → Purchased, → Shipping to China WH)
 // ------------------------------------------------------------
+// Parse Link status change core (shared by the Update modal and the bulk
+// Complete Order on the list). Throws on failure; returns the saved order row.
+async function cnApplyAdvance({
+  row,
+  next,
+  patch,
+  by,
+  now,
+  newTracks = [],
+  courier = "",
+  historyNote = null,
+}) {
+  let data = null;
+  if (next === "Complete Order") {
+    // Complete the Parse Link Order and its linked physical TKs together. In
+    // Packages / TK the final stage is named "Completed" (not
+    // "Complete Order"), so keep that canonical package status.
+    const { data: linkedTks, error: linkedTksError } = await supabase
+      .from("packages")
+      .select("id,tk,status")
+      .eq("cn_order_id", row.id);
+    if (linkedTksError) throw linkedTksError;
+    if (!linkedTks?.length) {
+      throw new Error(
+        "No Tracking Number is linked to this Parse Link Order. Link its China tracking number to a Tracking Number before completing the order.",
+      );
+    }
+    const alreadyCompleted = (linkedTks || []).filter(
+      (p) => String(p.status || "").trim() === "Completed",
+    );
+    const needsCompletion = (linkedTks || []).filter(
+      (p) => String(p.status || "").trim() !== "Completed",
+    );
+    const notReady = needsCompletion.filter(
+      (p) => String(p.status || "").trim() !== "Inbound Warehouse",
+    );
+    if (notReady.length) {
+      throw new Error(
+        `All linked Tracking Numbers must reach Inbound Warehouse first. Not ready: ${notReady
+          .map((p) => `${p.tk} (${p.status || "No status"})`)
+          .join(", ")}`,
+      );
+    }
+
+    // Record the TKs changed by this action so we can roll them back if
+    // the Parse Link Order status cannot be committed afterwards.
+    let changedTks = [];
+    let orderWasCompletedHere = false;
+    try {
+      if (needsCompletion.length) {
+        const { data: completedTks, error: completeTksError } = await supabase
+          .from("packages")
+          .update({
+            status: "Completed",
+            updated_by: by,
+            updated_at: now,
+          })
+          .in(
+            "id",
+            needsCompletion.map((p) => p.id),
+          )
+          .select("id,tk,status");
+        if (completeTksError) throw completeTksError;
+        if (!completedTks || completedTks.length !== needsCompletion.length) {
+          throw new Error(
+            "Some linked Tracking Numbers could not be updated. Check Tracking Number permissions/RLS and try again.",
+          );
+        }
+        changedTks = completedTks;
+      }
+
+      // A database trigger may already have synced the Parse Link Order to
+      // Complete Order after its linked TKs changed. Re-read before doing
+      // a guarded fallback update to avoid a conflicting second write.
+      const { data: latestOrder, error: latestOrderError } = await supabase
+        .from("cn_orders")
+        .select("*")
+        .eq("id", row.id)
+        .maybeSingle();
+      if (latestOrderError) throw latestOrderError;
+      if (!latestOrder)
+        throw new Error("Parse Link Order not found. Reload and try again.");
+
+      if (cnNormalizeStatus(latestOrder.status) === "Complete Order") {
+        data = latestOrder;
+      } else {
+        if (cnNormalizeStatus(latestOrder.status) !== "Inbound Warehouse") {
+          throw new Error(
+            `Parse Link Order status changed to ${latestOrder.status || "unknown"}. Reload and try again.`,
+          );
+        }
+        const { data: updatedOrder, error: completeOrderError } = await supabase
+          .from("cn_orders")
+          .update(patch)
+          .eq("id", row.id)
+          .eq("status", latestOrder.status)
+          .select("*")
+          .maybeSingle();
+        if (completeOrderError) throw completeOrderError;
+        if (!updatedOrder) {
+          throw new Error(
+            "Parse Link Order was updated by another user. Please reload and check the order status.",
+          );
+        }
+        data = updatedOrder;
+        orderWasCompletedHere = true;
+      }
+
+      // Shared TK timeline/history must agree with Packages / TK.
+      if (changedTks.length) {
+        const { error: tkHistoryError } = await supabase
+          .from("status_history")
+          .insert(
+            changedTks.map((p) => ({
+              tk: p.tk,
+              status: "Completed",
+              remark: `Completed with Parse Link Order ${row.order_id}`,
+              created_by: by,
+              created_at: now,
+            })),
+          );
+        if (tkHistoryError) {
+          console.error(
+            "[CN Complete Order] Tracking Number history insert failed",
+            tkHistoryError,
+          );
+        }
+      }
+    } catch (completeError) {
+      // Avoid leaving a Parse Link Order and its TKs at different final statuses
+      // if the second half of the operation fails.
+      if (changedTks.length) {
+        const { error: rollbackTksError } = await supabase
+          .from("packages")
+          .update({
+            status: "Inbound Warehouse",
+            updated_by: by,
+            updated_at: new Date().toISOString(),
+          })
+          .in(
+            "id",
+            changedTks.map((p) => p.id),
+          )
+          .eq("status", "Completed");
+        if (rollbackTksError) {
+          console.error(
+            "[CN Complete Order] Tracking Number rollback failed",
+            rollbackTksError,
+          );
+        }
+      }
+      if (orderWasCompletedHere) {
+        const { error: rollbackOrderError } = await supabase
+          .from("cn_orders")
+          .update({
+            status: "Inbound Warehouse",
+            updated_by: by,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", row.id)
+          .eq("status", "Complete Order");
+        if (rollbackOrderError) {
+          console.error(
+            "[CN Complete Order] order rollback failed",
+            rollbackOrderError,
+          );
+        }
+      }
+      throw completeError;
+    }
+  } else {
+    const { data: updatedRow, error } = await supabase
+      .from("cn_orders")
+      .update(patch)
+      .eq("id", row.id)
+      .eq("status", row.status) // someone else may have moved it already
+      .select("*")
+      .single();
+    if (error)
+      throw new Error(
+        error.code === "PGRST116"
+          ? "This order was just updated by someone else. Reload and try again."
+          : error.message,
+      );
+    data = updatedRow;
+  }
+  if (next === "Shipping to China WH" && newTracks.length) {
+    // inserted AFTER the status change: the DB trigger may then pick up
+    // a TK that was already scanned and advance the order further.
+    const { error: pe } = await supabase.from("cn_order_parcels").insert(
+      newTracks.map((t) => ({
+        cn_order_id: row.id,
+        domestic_tracking: t,
+        courier: cnNz(courier),
+        created_by: by,
+      })),
+    );
+    if (pe) {
+      // Do not leave the order in "Shipping to China WH" with 0 TKs:
+      // put the status back so the move can simply be retried.
+      if (next !== row.status) {
+        await supabase
+          .from("cn_orders")
+          .update({
+            status: row.status,
+            updated_by: by,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", row.id)
+          .eq("status", next);
+      }
+      throw new Error(
+        /row-level security/i.test(pe.message || "")
+          ? "Your role is not allowed to save China tracking numbers (cn_order_parcels). The status was not changed. Ask an admin to run the cn_order_parcels_staff SQL."
+          : pe.message,
+      );
+    }
+  }
+  await supabase.from("cn_order_history").insert({
+    cn_order_id: row.id,
+    event: "status",
+    status: next,
+    created_by: by,
+    note: historyNote,
+  });
+  return data;
+}
+
 function CnStatusUpdateModal({ open, row, parcels = [], onClose, onSaved }) {
   const { user } = useAuth();
   const [supplierNo, setSupplierNo] = useState("");
@@ -76533,225 +77523,15 @@ function CnStatusUpdateModal({ open, row, parcels = [], onClose, onSaved }) {
         patch.purchased_by = by;
         patch.purchased_at = now;
       }
-      let data = null;
-      if (next === "Complete Order") {
-        // Complete the Parse Link Order and its linked physical TKs together. In
-        // Packages / TK the final stage is named "Completed" (not
-        // "Complete Order"), so keep that canonical package status.
-        const { data: linkedTks, error: linkedTksError } = await supabase
-          .from("packages")
-          .select("id,tk,status")
-          .eq("cn_order_id", row.id);
-        if (linkedTksError) throw linkedTksError;
-        if (!linkedTks?.length) {
-          throw new Error(
-            "No Tracking Number is linked to this Parse Link Order. Link its China tracking number to a Tracking Number before completing the order.",
-          );
-        }
-        const alreadyCompleted = (linkedTks || []).filter(
-          (p) => String(p.status || "").trim() === "Completed",
-        );
-        const needsCompletion = (linkedTks || []).filter(
-          (p) => String(p.status || "").trim() !== "Completed",
-        );
-        const notReady = needsCompletion.filter(
-          (p) => String(p.status || "").trim() !== "Inbound Warehouse",
-        );
-        if (notReady.length) {
-          throw new Error(
-            `All linked Tracking Numbers must reach Inbound Warehouse first. Not ready: ${notReady
-              .map((p) => `${p.tk} (${p.status || "No status"})`)
-              .join(", ")}`,
-          );
-        }
-
-        // Record the TKs changed by this action so we can roll them back if
-        // the Parse Link Order status cannot be committed afterwards.
-        let changedTks = [];
-        let orderWasCompletedHere = false;
-        try {
-          if (needsCompletion.length) {
-            const { data: completedTks, error: completeTksError } =
-              await supabase
-                .from("packages")
-                .update({
-                  status: "Completed",
-                  updated_by: by,
-                  updated_at: now,
-                })
-                .in(
-                  "id",
-                  needsCompletion.map((p) => p.id),
-                )
-                .select("id,tk,status");
-            if (completeTksError) throw completeTksError;
-            if (
-              !completedTks ||
-              completedTks.length !== needsCompletion.length
-            ) {
-              throw new Error(
-                "Some linked Tracking Numbers could not be updated. Check Tracking Number permissions/RLS and try again.",
-              );
-            }
-            changedTks = completedTks;
-          }
-
-          // A database trigger may already have synced the Parse Link Order to
-          // Complete Order after its linked TKs changed. Re-read before doing
-          // a guarded fallback update to avoid a conflicting second write.
-          const { data: latestOrder, error: latestOrderError } = await supabase
-            .from("cn_orders")
-            .select("*")
-            .eq("id", row.id)
-            .maybeSingle();
-          if (latestOrderError) throw latestOrderError;
-          if (!latestOrder)
-            throw new Error(
-              "Parse Link Order not found. Reload and try again.",
-            );
-
-          if (cnNormalizeStatus(latestOrder.status) === "Complete Order") {
-            data = latestOrder;
-          } else {
-            if (cnNormalizeStatus(latestOrder.status) !== "Inbound Warehouse") {
-              throw new Error(
-                `Parse Link Order status changed to ${latestOrder.status || "unknown"}. Reload and try again.`,
-              );
-            }
-            const { data: updatedOrder, error: completeOrderError } =
-              await supabase
-                .from("cn_orders")
-                .update(patch)
-                .eq("id", row.id)
-                .eq("status", latestOrder.status)
-                .select("*")
-                .maybeSingle();
-            if (completeOrderError) throw completeOrderError;
-            if (!updatedOrder) {
-              throw new Error(
-                "Parse Link Order was updated by another user. Please reload and check the order status.",
-              );
-            }
-            data = updatedOrder;
-            orderWasCompletedHere = true;
-          }
-
-          // Shared TK timeline/history must agree with Packages / TK.
-          if (changedTks.length) {
-            const { error: tkHistoryError } = await supabase
-              .from("status_history")
-              .insert(
-                changedTks.map((p) => ({
-                  tk: p.tk,
-                  status: "Completed",
-                  remark: `Completed with Parse Link Order ${row.order_id}`,
-                  created_by: by,
-                  created_at: now,
-                })),
-              );
-            if (tkHistoryError) {
-              console.error(
-                "[CN Complete Order] Tracking Number history insert failed",
-                tkHistoryError,
-              );
-            }
-          }
-        } catch (completeError) {
-          // Avoid leaving a Parse Link Order and its TKs at different final statuses
-          // if the second half of the operation fails.
-          if (changedTks.length) {
-            const { error: rollbackTksError } = await supabase
-              .from("packages")
-              .update({
-                status: "Inbound Warehouse",
-                updated_by: by,
-                updated_at: new Date().toISOString(),
-              })
-              .in(
-                "id",
-                changedTks.map((p) => p.id),
-              )
-              .eq("status", "Completed");
-            if (rollbackTksError) {
-              console.error(
-                "[CN Complete Order] Tracking Number rollback failed",
-                rollbackTksError,
-              );
-            }
-          }
-          if (orderWasCompletedHere) {
-            const { error: rollbackOrderError } = await supabase
-              .from("cn_orders")
-              .update({
-                status: "Inbound Warehouse",
-                updated_by: by,
-                updated_at: new Date().toISOString(),
-              })
-              .eq("id", row.id)
-              .eq("status", "Complete Order");
-            if (rollbackOrderError) {
-              console.error(
-                "[CN Complete Order] order rollback failed",
-                rollbackOrderError,
-              );
-            }
-          }
-          throw completeError;
-        }
-      } else {
-        const { data: updatedRow, error } = await supabase
-          .from("cn_orders")
-          .update(patch)
-          .eq("id", row.id)
-          .eq("status", row.status) // someone else may have moved it already
-          .select("*")
-          .single();
-        if (error)
-          throw new Error(
-            error.code === "PGRST116"
-              ? "This order was just updated by someone else. Reload and try again."
-              : error.message,
-          );
-        data = updatedRow;
-      }
-      if (next === "Shipping to China WH" && newTracks.length) {
-        // inserted AFTER the status change: the DB trigger may then pick up
-        // a TK that was already scanned and advance the order further.
-        const { error: pe } = await supabase.from("cn_order_parcels").insert(
-          newTracks.map((t) => ({
-            cn_order_id: row.id,
-            domestic_tracking: t,
-            courier: cnNz(courier),
-            created_by: by,
-          })),
-        );
-        if (pe) {
-          // Do not leave the order in "Shipping to China WH" with 0 TKs:
-          // put the status back so the move can simply be retried.
-          if (next !== row.status) {
-            await supabase
-              .from("cn_orders")
-              .update({
-                status: row.status,
-                updated_by: by,
-                updated_at: new Date().toISOString(),
-              })
-              .eq("id", row.id)
-              .eq("status", next);
-          }
-          throw new Error(
-            /row-level security/i.test(pe.message || "")
-              ? "Your role is not allowed to save China tracking numbers (cn_order_parcels). The status was not changed. Ask an admin to run the cn_order_parcels_staff SQL."
-              : pe.message,
-          );
-        }
-      }
-      await supabase.from("cn_order_history").insert({
-        cn_order_id: row.id,
-        event: "status",
-        status: next,
-        created_by: by,
-        note:
+      const data = await cnApplyAdvance({
+        row,
+        next,
+        patch,
+        by,
+        now,
+        newTracks,
+        courier,
+        historyNote:
           cnNz(note) ||
           (next === "Purchased"
             ? `Supplier order ${supplierNo.trim()}`
@@ -78915,6 +79695,9 @@ function FilterDropdown({ value, onChange, options, allLabel, icon: Ico }) {
 function CnOrdersPage() {
   const { user } = useAuth();
   const canCreate = hasPermission(user, "cn_order.create");
+  const canBulk = hasPermission(user, "complete.parse_link");
+  const [bulkSel, setBulkSel] = useState(() => new Map());
+  const [bulkOpen, setBulkOpen] = useState(false);
   const canRecordCost =
     hasPermission(user, "cn_order.purchase") ||
     hasPermission(user, "cn_order.edit");
@@ -78933,16 +79716,16 @@ function CnOrdersPage() {
   useEffect(() => {
     setQDraft(q);
   }, [q]);
-  const [status, setStatus] = useState("");
-  const [pay, setPay] = useState("");
+  const [status, setStatus] = useSticky("cn:status", "");
+  const [pay, setPay] = useSticky("cn:pay", "");
   const [tkStatus, setTkStatus] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [actualCostOrder, setActualCostOrder] = useState(null);
   const [loadError, setLoadError] = useState("");
-  const [dateRange, setDateRange] = useState(EMPTY_DATE_RANGE);
+  const [dateRange, setDateRange] = useSticky("cn:range", EMPTY_DATE_RANGE);
   const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(15);
-  const [quick, setQuick] = useState(""); // clickable stat / quick-tab filter
+  const [pageSize, setPageSize] = useSticky("cn:size", 15);
+  const [quick, setQuick] = useSticky("cn:quick", "", urlParam("quick")); // clickable stat / quick-tab filter
   const [rowsMeta, setRowsMeta] = useState({ total: null, truncated: false });
   const coverTried = useRef(new Set()); // order ids whose cover was already looked up
   const [exporting, setExporting] = useState(false);
@@ -80737,12 +81520,51 @@ function CnOrdersPage() {
           </div>
         </div>
 
+        {activeTab === "orders" && canBulk && bulkSel.size > 0 && (
+          <BulkSelectBar
+            count={bulkSel.size}
+            onClear={() => setBulkSel(new Map())}
+            onAction={() => setBulkOpen(true)}
+            actionLabel="Complete Order"
+          />
+        )}
+        {bulkOpen && (
+          <BulkRunModal
+            title="Complete Parse Link Orders"
+            runLabel="Complete Order"
+            rows={[...bulkSel.values()]}
+            labelOf={(r) =>
+              `${r.order_id || "—"} · ${r.customer_name || r.customer || r.customer_code || ""}`
+            }
+            check={cnBulkCheck}
+            run={(r) => cnBulkComplete(r, user?.email || cnBy(user))}
+            onClose={() => setBulkOpen(false)}
+            onDone={() => {
+              setBulkSel(new Map());
+              refreshAll();
+            }}
+          />
+        )}
         {activeTab === "orders" && (
           <DataTable
             caption="Parse Link orders"
-            columns={cnOrderCols}
+            columns={
+              canBulk
+                ? [
+                    bulkSelectCol(
+                      pagedOrders,
+                      bulkSel,
+                      setBulkSel,
+                      cnBulkCanPick,
+                      "Only orders at Inbound Warehouse can be completed together",
+                    ),
+                    ...cnOrderCols,
+                  ]
+                : cnOrderCols
+            }
             rows={pagedOrders}
             rowKey={(r) => r.id}
+            rowClassName={bulkRowCls(bulkSel)}
             loading={
               softSpin ||
               (serverMode ? pageLoading : liveOn ? liveLoading : loading)
@@ -87830,7 +88652,9 @@ function SettingsPage() {
             ? "Normal and Sensitive shipping policies are synced to Supabase and added to policy history."
             : tab === "support"
               ? "Help & Support contacts are now synced to Supabase."
-              : "Print label settings are now synced to Supabase.",
+              : tab === "terms"
+                ? "Terms & Policy is now shown to customers."
+                : "Print label settings are now synced to Supabase.",
       );
     } catch (err) {
       const msg = err?.message || "Unable to save settings.";
@@ -87923,6 +88747,7 @@ function SettingsPage() {
   const tabs = [
     ["company", "Company Profile", Icons.Building2],
     ["support", "Help & Support", Icons.Headset],
+    ["terms", "Terms & Policy", Icons.ShieldCheck],
     ["shipping", "Shipping & Pricing", Icons.BadgeDollarSign],
     ["history", "Policy History", Icons.History],
     ["label", "Print Label", Icons.Printer],
@@ -88493,6 +89318,9 @@ function SettingsPage() {
           )}
           {tab === "support" && (
             <SupportSettingsPanel settings={settings} update={update} />
+          )}
+          {tab === "terms" && (
+            <TermsSettingsPanel settings={settings} update={update} />
           )}
           {tab === "label" && (
             <>
@@ -97327,11 +98155,19 @@ function CustomerQuickView({ row, onClose }) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const canViewCn = hasPermission(user, "cn_order.view");
+  const canViewAir = hasPermission(user, "air_order.view");
+  const canTopUp = hasPermission(user, "payment.manage");
+  const canChat =
+    user?.allowedPaths === "*" ||
+    user?.allowedPaths?.includes?.("/customer-chat");
+  const [topUp, setTopUp] = useState(false);
+  const [nonce, setNonce] = useState(0);
   const [data, setData] = useState({
     loading: true,
     cust: null,
     addr: null,
     orders: [],
+    airs: [],
   });
   useEffect(() => {
     let alive = true;
@@ -97351,7 +98187,7 @@ function CustomerQuickView({ row, onClose }) {
         setData({ loading: false, cust: null, addr: null, orders: [] });
         return;
       }
-      const [a, cn] = await Promise.all([
+      const [a, cn, air] = await Promise.all([
         supabase
           .from("customer_addresses")
           .select("*")
@@ -97368,6 +98204,16 @@ function CustomerQuickView({ row, onClose }) {
               .order("created_at", { ascending: false })
               .limit(200)
           : Promise.resolve({ data: [] }),
+        canViewAir
+          ? supabase
+              .from("air_orders")
+              .select(
+                "id,order_id,total_due_usd,amount_paid_usd,payment_status,status,ship_fee_usd,ship_paid_usd,weight_kg,created_at",
+              )
+              .eq("customer_id", cust.id)
+              .order("created_at", { ascending: false })
+              .limit(200)
+          : Promise.resolve({ data: [] }),
       ]);
       if (!alive) return;
       setData({
@@ -97375,21 +98221,23 @@ function CustomerQuickView({ row, onClose }) {
         cust,
         addr: (a?.data || [])[0] || null,
         orders: cn?.data || [],
+        airs: (air?.data || []).map(normalizeAirRow),
       });
     })();
     return () => {
       alive = false;
     };
-  }, [row?.id, canViewCn]);
+  }, [row?.id, canViewCn, canViewAir, nonce]);
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !document.querySelector(".cbx-modal"))
+        onClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const { loading, cust, addr, orders } = data;
+  const { loading, cust, addr, orders, airs = [] } = data;
   const name = cust?.name || row?.name || "—";
   const status = cust?.status || row?.status;
   const isActive = !status || String(status).toLowerCase() === "active";
@@ -97407,6 +98255,25 @@ function CustomerQuickView({ row, onClose }) {
       )
     );
   }, 0);
+  const airOutstanding = airs.reduce((sum, o) => {
+    const st = canonicalAirStatus(o.status);
+    if (st === "Refund Order" || o.payment_status === "Cancelled") return sum;
+    const orderDue =
+      o.payment_status === "Paid" || o.payment_status === "Refunded"
+        ? 0
+        : Math.max(
+            0,
+            (Number(o.total_due_usd) || 0) - (Number(o.amount_paid_usd) || 0),
+          );
+    return sum + orderDue + airShipDue(o);
+  }, 0);
+  const activeCn = orders.filter(
+    (o) => !CN_ORDER_TERMINAL_STATUSES.has(cnNormalizeStatus(o.status)),
+  ).length;
+  const activeAir = airs.filter(
+    (o) => !AIR_ORDER_TERMINAL_STATUSES.has(canonicalAirStatus(o.status)),
+  ).length;
+  const phoneNo = cust?.phone || row.phone || "";
   const fullHref = `/customers/${encodeURIComponent(row.id)}`;
   const dash = loading ? "…" : "—";
 
@@ -97491,11 +98358,78 @@ function CustomerQuickView({ row, onClose }) {
                   Outstanding Balance
                 </div>
                 <div className="mt-0.5 text-sm font-bold text-white">
-                  {loading ? dash : moneyS(outstanding)}
+                  {loading ? dash : moneyS(outstanding + airOutstanding)}
                 </div>
               </div>
             </div>
           </section>
+
+          <section
+            className="cb-qv-item grid grid-cols-3 gap-2"
+            style={{ animationDelay: "90ms" }}
+          >
+            <a
+              href={
+                phoneNo
+                  ? `tel:${String(phoneNo).replace(/[^\d+]/g, "")}`
+                  : undefined
+              }
+              aria-disabled={!phoneNo}
+              className={`flex flex-col items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 ${phoneNo ? "" : "pointer-events-none opacity-40"}`}
+            >
+              <Icons.Phone size={17} className="text-emerald-600" />
+              <span>Call</span>
+            </a>
+            <button
+              type="button"
+              disabled={!cust || !canChat}
+              onClick={() => {
+                onClose();
+                navigate(`/customer-chat?c=${encodeURIComponent(cust.id)}`);
+              }}
+              className="flex flex-col items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            >
+              <Icons.MessageCircle size={17} className="text-blue-600" />
+              <span>Chat</span>
+            </button>
+            <button
+              type="button"
+              disabled={!cust || !canTopUp}
+              onClick={() => setTopUp(true)}
+              className="flex flex-col items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            >
+              <Icons.Wallet size={17} className="text-amber-600" />
+              <span>Top Up</span>
+            </button>
+          </section>
+
+          {(canViewCn || canViewAir) && (
+            <section
+              className="cb-qv-item grid grid-cols-2 gap-2"
+              style={{ animationDelay: "105ms" }}
+            >
+              {canViewCn && (
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Active Parse Link
+                  </div>
+                  <div className="mt-0.5 text-xl font-extrabold text-slate-900">
+                    {loading ? "…" : activeCn}
+                  </div>
+                </div>
+              )}
+              {canViewAir && (
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Active AIR
+                  </div>
+                  <div className="mt-0.5 text-xl font-extrabold text-slate-900">
+                    {loading ? "…" : activeAir}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
 
           <section className="cb-qv-item" style={{ animationDelay: "120ms" }}>
             <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
@@ -97575,6 +98509,41 @@ function CustomerQuickView({ row, onClose }) {
               </div>
             </section>
           )}
+          {canViewAir && (
+            <section className="cb-qv-item" style={{ animationDelay: "220ms" }}>
+              <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Recent AIR Orders · {loading ? "…" : airs.length}
+              </h3>
+              <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
+                {!loading && airs.length === 0 && (
+                  <p className="px-4 py-5 text-center text-sm text-slate-400">
+                    No orders yet.
+                  </p>
+                )}
+                {airs.slice(0, 5).map((o) => (
+                  <div key={o.id} className="px-4 py-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <Link
+                        to={`/air-shipments/${encodeURIComponent(o.order_id)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="truncate text-[13px] font-bold text-slate-900 hover:underline"
+                      >
+                        {o.order_id}
+                      </Link>
+                      <AirStatusBadge status={o.status} />
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-xs text-slate-500">
+                      <span>{cdDate(o.created_at)}</span>
+                      <span className="font-semibold text-slate-800">
+                        {moneyS(o.total_due_usd)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
 
         <footer className="flex items-center justify-between gap-3 border-t border-slate-200 bg-white px-6 py-4 sm:rounded-bl-2xl">
@@ -97608,6 +98577,16 @@ function CustomerQuickView({ row, onClose }) {
           </button>
         </footer>
       </aside>
+      {topUp && cust && (
+        <WalletTopUpCreateModal
+          initialCustomer={cust}
+          onClose={() => setTopUp(false)}
+          onDone={() => {
+            setTopUp(false);
+            setNonce((n) => n + 1);
+          }}
+        />
+      )}
     </div>,
     document.body,
   );
@@ -104816,6 +105795,432 @@ function PayStatusBadge({ flow }) {
   );
 }
 
+// ------------------------------------------------------------
+// Bulk select (same look as the Payment page): checkbox column, floating
+// dark bar at the bottom, and a modal that checks every picked row again
+// before running the action one by one with a result per row.
+// selMap: Map(id -> row) so picks survive paging.
+// ------------------------------------------------------------
+function bulkSelectCol(rows, selMap, setSelMap, canPick, blockedTitle) {
+  const pickable = rows.filter((r) => !canPick || canPick(r));
+  const selectedHere = pickable.filter((r) => selMap.has(r.id)).length;
+  const allOn = pickable.length > 0 && selectedHere === pickable.length;
+  const someOn = selectedHere > 0 && !allOn;
+  const toggle = (r) =>
+    setSelMap((prev) => {
+      const n = new Map(prev);
+      if (n.has(r.id)) n.delete(r.id);
+      else n.set(r.id, r);
+      return n;
+    });
+  const hitCls =
+    "-mx-2 -my-2 flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg hover:bg-slate-100";
+  const boxCls = "h-[18px] w-[18px] cursor-pointer accent-blue-600";
+  return {
+    key: "_sel",
+    className: "w-14",
+    label: (
+      <label
+        className={hitCls}
+        title={allOn ? "Unselect all on this page" : "Select all on this page"}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <input
+          type="checkbox"
+          aria-label="Select all on this page"
+          className={boxCls}
+          checked={allOn}
+          disabled={!pickable.length}
+          ref={(el) => {
+            if (el) el.indeterminate = someOn;
+          }}
+          onClick={(e) => e.stopPropagation()}
+          onChange={() =>
+            setSelMap((prev) => {
+              const n = new Map(prev);
+              pickable.forEach((r) =>
+                allOn ? n.delete(r.id) : n.set(r.id, r),
+              );
+              return n;
+            })
+          }
+        />
+      </label>
+    ),
+    render: (r) => {
+      const ok = !canPick || canPick(r);
+      return (
+        <label
+          className={ok ? hitCls : `${hitCls} cursor-not-allowed opacity-40`}
+          title={ok ? undefined : blockedTitle}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <input
+            type="checkbox"
+            aria-label="Select order"
+            className={boxCls}
+            checked={selMap.has(r.id)}
+            disabled={!ok}
+            onClick={(e) => e.stopPropagation()}
+            onChange={() => toggle(r)}
+          />
+        </label>
+      );
+    },
+  };
+}
+const bulkRowCls = (selMap) => (r) =>
+  selMap.has(r.id) ? "bg-blue-50/80 shadow-[inset_3px_0_0_#2563eb]" : "";
+
+function BulkSelectBar({ count, onClear, onAction, actionLabel, ActionIcon }) {
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape" && !document.querySelector('[role="dialog"]'))
+        onClear?.();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClear]);
+  const AIcon = ActionIcon || Icons.CheckCircle2;
+  return (
+    <div
+      role="region"
+      aria-live="polite"
+      className="cb-fade-in fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-2xl bg-slate-900 px-4 py-3 text-sm text-white shadow-2xl"
+    >
+      <span className="font-semibold">
+        {count} <span>selected</span>
+      </span>
+      <button
+        type="button"
+        onClick={onClear}
+        className="h-9 rounded-lg px-3 text-xs font-semibold text-slate-300 hover:bg-white/10 hover:text-white"
+        title="Clear selection (Esc)"
+      >
+        Clear
+      </button>
+      <button
+        type="button"
+        onClick={onAction}
+        className="flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700"
+      >
+        <AIcon size={14} /> <span>{actionLabel}</span>
+      </button>
+    </div>
+  );
+}
+
+// rows: picked rows. check(row) -> Promise<{ row, blocker }> (fresh row);
+// run(row) -> Promise (throws on failure). labelOf(row) -> text.
+function BulkRunModal({
+  title,
+  rows,
+  labelOf,
+  check,
+  run,
+  runLabel,
+  onClose,
+  onDone,
+}) {
+  const [items, setItems] = useState(() =>
+    rows.map((r) => ({ id: r.id, row: r, state: "checking", msg: "" })),
+  );
+  const [phase, setPhase] = useState("checking"); // checking | ready | running | done
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const out = [];
+      for (const r of rows) {
+        try {
+          const { row, blocker } = await check(r);
+          out.push({
+            id: r.id,
+            row: row || r,
+            state: blocker ? "blocked" : "ready",
+            msg: blocker || "",
+          });
+        } catch (e) {
+          out.push({
+            id: r.id,
+            row: r,
+            state: "blocked",
+            msg: e.message || "Error",
+          });
+        }
+      }
+      if (!alive) return;
+      setItems(out);
+      setPhase("ready");
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const ready = items.filter((i) => i.state === "ready");
+  const okN = items.filter((i) => i.state === "ok").length;
+  const failN = items.filter((i) => i.state === "fail").length;
+  async function start(e) {
+    e?.preventDefault?.();
+    if (phase !== "ready" || !ready.length) return;
+    setPhase("running");
+    for (const it of ready) {
+      setItems((p) =>
+        p.map((x) => (x.id === it.id ? { ...x, state: "running" } : x)),
+      );
+      try {
+        await run(it.row);
+        setItems((p) =>
+          p.map((x) => (x.id === it.id ? { ...x, state: "ok", msg: "" } : x)),
+        );
+      } catch (err) {
+        setItems((p) =>
+          p.map((x) =>
+            x.id === it.id
+              ? { ...x, state: "fail", msg: err.message || "Failed" }
+              : x,
+          ),
+        );
+      }
+    }
+    setPhase("done");
+  }
+  useEffect(() => {
+    if (phase !== "done") return;
+    if (okN)
+      emitCBToast("ok", title, `${okN} ✓${failN ? ` · ${failN} ✗` : ""}`);
+    else if (failN) emitCBToast("err", title, `${failN} ✗`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase]);
+  const close = () => {
+    if (phase === "running") return;
+    if (phase === "done") onDone?.();
+    onClose();
+  };
+  const icon = (st) =>
+    st === "ok" ? (
+      <Icons.CheckCircle2 size={17} className="text-emerald-600" />
+    ) : st === "fail" ? (
+      <Icons.XCircle size={17} className="text-red-600" />
+    ) : st === "blocked" ? (
+      <Icons.Ban size={17} className="text-amber-500" />
+    ) : st === "checking" || st === "running" ? (
+      <Icons.Loader2 size={17} className="animate-spin text-slate-400" />
+    ) : (
+      <Icons.Circle size={17} className="text-slate-300" />
+    );
+  return (
+    <CnModalShell
+      title={title}
+      maxW="max-w-2xl"
+      onClose={close}
+      onSubmit={start}
+      busy={phase === "running"}
+      footer={
+        phase === "done" ? (
+          <button
+            type="button"
+            className="cbx-btn cbx-btn-primary"
+            onClick={close}
+          >
+            <Icons.Check size={15} /> Done
+          </button>
+        ) : (
+          <>
+            <button
+              type="submit"
+              disabled={phase !== "ready" || !ready.length}
+              className="cbx-btn cbx-btn-primary"
+            >
+              {phase === "running" || phase === "checking" ? (
+                <Icons.Loader2 size={15} className="animate-spin" />
+              ) : (
+                <Icons.CheckCircle2 size={16} />
+              )}
+              <span>{runLabel}</span> ({ready.length})
+            </button>
+            <button
+              type="button"
+              className="cbx-btn"
+              onClick={close}
+              disabled={phase === "running"}
+            >
+              <Icons.X size={15} /> Cancel
+            </button>
+          </>
+        )
+      }
+    >
+      <div className="mb-3 flex flex-wrap gap-2 text-xs font-semibold">
+        <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-700">
+          {phase === "done" ? okN : ready.length}{" "}
+          <span>{phase === "done" ? "done" : "ready"}</span>
+        </span>
+        {items.some((i) => i.state === "blocked") && (
+          <span className="rounded-full bg-amber-50 px-2.5 py-1 text-amber-700">
+            {items.filter((i) => i.state === "blocked").length}{" "}
+            <span>skipped</span>
+          </span>
+        )}
+        {failN > 0 && (
+          <span className="rounded-full bg-red-50 px-2.5 py-1 text-red-700">
+            {failN} <span>failed</span>
+          </span>
+        )}
+      </div>
+      <ul className="max-h-[50vh] divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
+        {items.map((i) => (
+          <li key={i.id} className="flex items-start gap-3 px-3 py-2.5">
+            <span className="mt-0.5 shrink-0">{icon(i.state)}</span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold text-slate-800">
+                {labelOf(i.row)}
+              </div>
+              {i.msg && (
+                <div
+                  className={`mt-0.5 text-xs ${i.state === "fail" ? "text-red-600" : "text-amber-700"}`}
+                >
+                  {i.msg}
+                </div>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </CnModalShell>
+  );
+}
+
+// Parse Link parcels merged with their physical TKs (same shape the order
+// detail page builds) so cnAdvanceBlocker can check the shipping fee.
+async function cnLoadMergedParcels(cnId) {
+  const [{ data: p, error: e1 }, { data: pk, error: e2 }, rq] =
+    await Promise.all([
+      supabase.from("cn_order_parcels").select("*").eq("cn_order_id", cnId),
+      supabase
+        .from("packages")
+        .select(
+          "tk,status,shelf_number,freight_fee,paid_amount,paid_at,updated_at,package_type,size_class,length_cm,width_cm,height_cm,cbm,package_count,freight_overridden,extra_parcels",
+        )
+        .eq("cn_order_id", cnId),
+      Promise.resolve(
+        supabase
+          .from("packages")
+          .select("tk,ship_pay_requested_at")
+          .eq("cn_order_id", cnId),
+      ).catch(() => ({ data: null, error: true })),
+    ]);
+  if (e1) throw e1;
+  if (e2) throw e2;
+  const tkByKey = new Map((pk || []).map((x) => [cnLinkKey(x.tk), x]));
+  const reqByKey =
+    rq && !rq.error
+      ? new Map(
+          (rq.data || []).map((x) => [
+            cnLinkKey(x.tk),
+            x.ship_pay_requested_at,
+          ]),
+        )
+      : new Map();
+  return (p || []).map((x) => {
+    const m = tkByKey.get(cnLinkKey(x.domestic_tracking));
+    return m
+      ? {
+          ...x,
+          ship_pay_requested_at: reqByKey.get(cnLinkKey(m.tk)) || null,
+          tk: m.tk,
+          status: TK_TO_CN_STATUS[m.status] || m.status,
+          tk_status: m.status,
+          shelf_number: m.shelf_number,
+          freight_fee: m.freight_fee,
+          paid_amount: m.paid_amount,
+          pkg_paid_at: m.paid_at || null,
+          pkg_updated_at: m.updated_at || null,
+          package_type: m.package_type,
+          size_class: m.size_class,
+          length_cm: m.length_cm,
+          width_cm: m.width_cm,
+          height_cm: m.height_cm,
+          cbm: m.cbm,
+          package_count: m.package_count,
+          freight_overridden: m.freight_overridden,
+          extra_parcels: m.extra_parcels || null,
+        }
+      : x;
+  });
+}
+const cnBulkCanPick = (r) =>
+  cnNormalizeStatus(r.status) === "Inbound Warehouse";
+async function cnBulkCheck(r) {
+  const { data: row, error } = await supabase
+    .from("cn_orders")
+    .select("*")
+    .eq("id", r.id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!row) return { row: r, blocker: "Order not found." };
+  if (cnNormalizeStatus(row.status) !== "Inbound Warehouse")
+    return { row, blocker: `Status is now ${cnStageLabel(row.status)}.` };
+  const parcels = await cnLoadMergedParcels(row.id);
+  return { row, blocker: cnAdvanceBlocker(row, parcels) };
+}
+async function cnBulkComplete(row, by) {
+  const now = new Date().toISOString();
+  return cnApplyAdvance({
+    row,
+    next: "Complete Order",
+    patch: { status: "Complete Order", updated_at: now, updated_by: by },
+    by,
+    now,
+    historyNote: "Order marked complete by staff (bulk).",
+  });
+}
+
+const airBulkCanPick = (r) =>
+  canonicalAirStatus(r.status) === "Received at Cambodia Warehouse";
+async function airBulkCheck(r) {
+  const { data, error } = await supabase
+    .from("air_orders")
+    .select("*")
+    .eq("id", r.id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return { row: r, blocker: "Order not found." };
+  const row = { ...normalizeAirRow(data), _rawStatus: data.status };
+  if (canonicalAirStatus(row.status) !== "Received at Cambodia Warehouse")
+    return { row, blocker: `Status is now ${row.status}.` };
+  if (airShipDue(row) > 0.005 || airShipNeedsCheck(row))
+    return {
+      row,
+      blocker: "Collect the shipping fee before completing this order.",
+    };
+  return { row, blocker: "" };
+}
+async function airBulkComplete(row, by) {
+  const next = "Complete Order";
+  const { data, error } = await supabase
+    .from("air_orders")
+    .update({
+      status: next,
+      tk: row.tk || null,
+      updated_at: new Date().toISOString(),
+      updated_by: by,
+    })
+    .eq("id", row.id)
+    .eq("status", row._rawStatus || row.status)
+    .select("id")
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error("This order was just updated by someone else.");
+  await supabase.from("air_order_history").insert({
+    air_order_id: row.id,
+    status: next,
+    tk: row.tk || null,
+    created_by: by,
+    note: "Order marked complete by staff (bulk).",
+  });
+}
+
 function PaymentsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -104825,7 +106230,7 @@ function PaymentsPage() {
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(15);
+  const [pageSize, setPageSize] = useSticky("pay:size", 15);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
@@ -104834,12 +106239,12 @@ function PaymentsPage() {
     () => setReload((n) => n + 1),
   );
   const [rSpin, rClick] = useSoftReload(setReload, "payments", 0);
-  const [tab, setTab] = useState("All");
+  const [tab, setTab] = useSticky("pay:tab", "All");
   const [search, setSearch] = useState("");
   const [payDraft, setPayDraft] = useState("");
   const [payField, setPayField] = useState("id");
   const [dq, setDq] = useState(""); // committed search text (Enter / icon)
-  const [dateRange, setDateRange] = useState(EMPTY_DATE_RANGE);
+  const [dateRange, setDateRange] = useSticky("pay:range", EMPTY_DATE_RANGE);
   const [fType, setFType] = useState("");
   const [fMethod, setFMethod] = useState("");
   const [fBy, setFBy] = useState("");
@@ -105441,9 +106846,9 @@ function ServiceChargePage() {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState("Pending");
+  const [tab, setTab] = useSticky("sc:tab", "Pending");
   const [search, setSearch] = useState("");
-  const [dateRange, setDateRange] = useState(EMPTY_DATE_RANGE);
+  const [dateRange, setDateRange] = useSticky("sc:range", EMPTY_DATE_RANGE);
   const [create, setCreate] = useState(false);
   const [action, setAction] = useState(null); // { row, mode }
   const [reload, setReload] = useState(0);
@@ -107511,7 +108916,7 @@ function WithdrawalsPage() {
   const [loading, setLoading] = useState(!wdAdminCache.rows);
   const [spin, setSpin] = useState(false);
   const [error, setError] = useState("");
-  const [tab, setTab] = useState("Pending");
+  const [tab, setTab] = useSticky("wd:tab", "Pending");
   const [search, setSearch] = useState("");
   const navigate = useNavigate();
   const [create, setCreate] = useState(false);
@@ -113478,7 +114883,7 @@ function DeliveryPage() {
       setRefSpin(false);
     }
   };
-  const [tab, setTab] = useState("All");
+  const [tab, setTab] = useSticky("dl:tab", "All", urlParam("tab"));
   const [search, setSearch] = useState("");
   const [drawer, setDrawer] = useState(false);
   const { id: routeId } = useParams();
@@ -113488,15 +114893,15 @@ function DeliveryPage() {
   const [confirm, setConfirm] = useState(null); // {row, kind}
   const [range, setRange] = useState({ preset: "last30", from: "", to: "" });
   const [courierF, setCourierF] = useState("");
-  const [payF, setPayF] = useState("");
+  const [payF, setPayF] = useSticky("dl:pay", "");
   const [flag, setFlag] = useState("");
   const [attn, setAttn] = useState(null);
   const [report, setReport] = useState(null); // "couriers" | "sales"
   const [searchBy, setSearchBy] = useState("delivery");
   const [newestFirst, setNewestFirst] = useState(true);
-  const [listRange, setListRange] = useState(EMPTY_DATE_RANGE); // list "Created At"
+  const [listRange, setListRange] = useSticky("dl:range", EMPTY_DATE_RANGE); // list "Created At"
   const [query, setQuery] = useState(""); // debounced search text
-  const [pageSize, setPageSize] = useState(15);
+  const [pageSize, setPageSize] = useSticky("dl:size", 15);
   const [pageSt, setPageSt] = useState({ sig: "", n: 0 });
   const [ver, setVer] = useState(0);
   const [listData, setListData] = useState(null);
@@ -118324,6 +119729,8 @@ function JenzGlobalDatePicker() {
 // scan on the desktop pages. Every status change records the staff email.
 // Phase 1: Home · Scan (Inbound / Outbound / W.H Arrived / Shipping To
 // Branch / W.H Received) · Search (TK / Order / Customer) · Delivery · Me.
+// Phase 2: Parse Link / AIR order detail with the manual status step,
+// customer card (call, Wallet Top Up, all orders).
 // ============================================================
 const STAFF_BASE = "/staff";
 const SP = (p = "") => STAFF_BASE + p;
@@ -118796,7 +120203,9 @@ function StaffShell() {
       ? cur === norm(to)
       : cur === norm(to) || cur.startsWith(to + "/");
   // Focus pages (scanner, details) hide the dock.
-  const hideNav = /^\/staff\/(scan|tk|delivery)\/[^/]+/.test(pathname);
+  const hideNav = /^\/staff\/(scan|tk|delivery|order|customer)\/[^/]+/.test(
+    pathname,
+  );
   return (
     <>
       <div
@@ -120092,14 +121501,18 @@ function StaffSearch() {
         {res?.customers?.length > 0 && (
           <div className="stf-chips">
             {res.customers.map((c) => (
-              <span
+              <button
                 key={c.id}
+                type="button"
                 className="stf-chip"
                 style={{ height: "auto", padding: "8px 14px" }}
+                onClick={() =>
+                  navigate(SP(`/customer/id/${encodeURIComponent(c.id)}`))
+                }
               >
                 <b>{fmtCustomerId(c.customer_code)}</b> · {c.name}{" "}
-                {c.phone ? `· ${c.phone}` : ""}
-              </span>
+                {c.phone ? `· ${c.phone}` : ""} ›
+              </button>
             ))}
           </div>
         )}
@@ -120126,13 +121539,14 @@ function StaffSearch() {
           ))}
         {res &&
           res.airs.map((a) => (
-            <a
+            <button
               key={`a-${a.id}`}
+              type="button"
               className="stf-row"
               style={{ alignItems: "flex-start" }}
-              href={`/air-shipments/${encodeURIComponent(a.order_id)}`}
-              target="_blank"
-              rel="noreferrer"
+              onClick={() =>
+                navigate(SP(`/order/air/${encodeURIComponent(a.order_id)}`))
+              }
             >
               <OriginFlag indo size={22} className="mt-1" />
               <span className="flex-1 min-w-0">
@@ -120144,17 +121558,18 @@ function StaffSearch() {
                   <AirStatusBadge status={a.status} />
                 </span>
               </span>
-            </a>
+            </button>
           ))}
         {res &&
           res.cns.map((c) => (
-            <a
+            <button
               key={`c-${c.id}`}
+              type="button"
               className="stf-row"
               style={{ alignItems: "flex-start" }}
-              href={`/cn-orders/${encodeURIComponent(c.order_id)}`}
-              target="_blank"
-              rel="noreferrer"
+              onClick={() =>
+                navigate(SP(`/order/cn/${encodeURIComponent(c.order_id)}`))
+              }
             >
               <OriginFlag size={22} className="mt-1" />
               <span className="flex-1 min-w-0">
@@ -120163,10 +121578,10 @@ function StaffSearch() {
                   Parse Link · {c.customer_name || c.customer || "—"}
                 </span>
                 <span className="mt-1.5 block">
-                  <StatusBadge label={c.status} />
+                  <CnStatusBadge status={c.status} />
                 </span>
               </span>
-            </a>
+            </button>
           ))}
       </div>
       <CameraScanModal
@@ -120385,6 +121800,497 @@ function StaffTkDetail() {
           stage={p.status}
           onClose={() => {
             setUpd(false);
+            setNonce((n) => n + 1);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+// ---------- Phase 2: Parse Link / AIR order detail + customer ----------
+// Same rules as the desktop detail pages: the Update button only shows for a
+// manual step the role may do (scan steps stay on the Scan tab), and the
+// modals are the desktop ones (they open as bottom sheets here).
+function StaffOrderDetail() {
+  const { kind, id: idParam } = useParams();
+  const orderId = decodeURIComponent(idParam || "");
+  const isAir = kind === "air";
+  const { user } = useAuth();
+  const { tr } = useStaff();
+  const navigate = useNavigate();
+  const [row, setRow] = useState(null);
+  const [parcels, setParcels] = useState([]);
+  const [hist, setHist] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState("");
+  const [upd, setUpd] = useState(false);
+  const [nonce, setNonce] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      setErr("");
+      try {
+        const { data, error } = await supabase
+          .from(isAir ? "air_orders" : "cn_orders")
+          .select("*")
+          .eq("order_id", orderId)
+          .maybeSingle();
+        if (error) throw error;
+        let h = [];
+        let pc = [];
+        if (data?.id) {
+          const [hr, prc] = await Promise.all([
+            supabase
+              .from(isAir ? "air_order_history" : "cn_order_history")
+              .select("*")
+              .eq(isAir ? "air_order_id" : "cn_order_id", data.id)
+              .order("created_at", { ascending: false })
+              .limit(50),
+            isAir
+              ? Promise.resolve([])
+              : cnLoadMergedParcels(data.id).catch(() => []),
+          ]);
+          h = hr.data || [];
+          pc = prc || [];
+        }
+        if (!alive) return;
+        setRow(data ? (isAir ? normalizeAirRow(data) : data) : null);
+        setHist(h);
+        setParcels(pc);
+      } catch (e) {
+        if (alive) setErr(e?.message || "Load failed");
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [orderId, isAir, nonce]);
+  useRealtimeRefresh(
+    isAir
+      ? ["air_orders", "air_order_history"]
+      : ["cn_orders", "cn_order_history", "packages"],
+    () => setNonce((n) => n + 1),
+    800,
+  );
+
+  // ----- which manual step (if any) this role can do from the phone -----
+  let next = null;
+  let canUpdate = false;
+  let blockMsg = "";
+  if (row) {
+    if (isAir) {
+      next = airNextStatus(row.status);
+      const shipBlocked =
+        next === "Complete Order" &&
+        (airShipDue(row) > 0.005 || airShipNeedsCheck(row));
+      canUpdate =
+        hasPermission(user, "air_order.process") &&
+        !!next &&
+        airStatusCanAdvance(row.status) &&
+        !AIR_SCAN_STEP_PAGE[next] &&
+        !airNeedsPayment(row) &&
+        !shipBlocked;
+      if (shipBlocked)
+        blockMsg = tr(
+          "Collect the shipping fee before completing.",
+          "សូមប្រមូលថ្លៃដឹកមុនបញ្ចប់។",
+        );
+      else if (airNeedsPayment(row))
+        blockMsg = tr(
+          "Waiting for the customer's payment.",
+          "កំពុងរង់ចាំអតិថិជនបង់ប្រាក់។",
+        );
+      else if (next && AIR_SCAN_STEP_PAGE[next])
+        blockMsg = tr(
+          `Next step is done by scanning (${AIR_SCAN_STEP_PAGE[next].label}).`,
+          `ជំហានបន្ទាប់ធ្វើដោយការស្កែន (${AIR_SCAN_STEP_PAGE[next].label})។`,
+        );
+    } else {
+      next = cnNextStatus(row.status);
+      const awaiting =
+        next === "Purchased" &&
+        cnOrderTableStatus(row) === "Waiting Order Payment";
+      const shipDue =
+        next === "Complete Order" ? cnShipFeeSummary(parcels).due : 0;
+      canUpdate =
+        cnStatusCanAdvance(row.status) &&
+        !awaiting &&
+        shipDue <= 0.005 &&
+        hasPermission(
+          user,
+          next === "Complete Order"
+            ? "complete.parse_link"
+            : "cn_order.purchase",
+        );
+      if (awaiting)
+        blockMsg = tr(
+          "Waiting for the customer's payment.",
+          "កំពុងរង់ចាំអតិថិជនបង់ប្រាក់។",
+        );
+      else if (shipDue > 0.005)
+        blockMsg = tr(
+          `Shipping fee ${money(shipDue)} not paid yet.`,
+          `ថ្លៃដឹក ${money(shipDue)} មិនទាន់បង់។`,
+        );
+      else if (next && CN_AUTO_STAGES.has(next))
+        blockMsg = tr(
+          "Next step follows the Tracking Number scans.",
+          "ជំហានបន្ទាប់ប្តូរតាមការស្កែន Tracking Number។",
+        );
+    }
+  }
+  const Copy = SIcon("Copy");
+  const Ext = SIcon("ExternalLink");
+  const Save = SIcon("CheckCircle2");
+  const UserI = SIcon("User");
+  const fullHref = isAir
+    ? `/air-shipments/${encodeURIComponent(orderId)}`
+    : `/cn-orders/${encodeURIComponent(orderId)}`;
+  const kv = row
+    ? [
+        [tr("Customer", "អតិថិជន"), row.customer || "—"],
+        [
+          tr("Product", "ទំនិញ"),
+          [row.product_name, row.variant].filter(Boolean).join(" · ") || "—",
+        ],
+        [tr("Quantity", "ចំនួន"), row.quantity ?? "—"],
+        [
+          tr("Total", "សរុប"),
+          row.total_due_usd != null ? money(row.total_due_usd) : "—",
+        ],
+        [
+          tr("Paid", "បានបង់"),
+          `${money(row.amount_paid_usd || 0)}${row.payment_status ? ` · ${row.payment_status}` : ""}`,
+        ],
+        ...(isAir
+          ? [
+              ["Tracking Number", row.tk || "—"],
+              [
+                tr("Weight", "ទម្ងន់"),
+                row.weight_kg != null ? `${Number(row.weight_kg)} kg` : "—",
+              ],
+              [
+                tr("Shipping fee", "ថ្លៃដឹក"),
+                row.ship_fee_usd != null
+                  ? `${money(row.ship_fee_usd)} · ${airShipDue(row) > 0.005 ? tr("Unpaid", "មិនទាន់បង់") : tr("Paid", "បានបង់")}`
+                  : "—",
+              ],
+            ]
+          : [
+              [tr("Shop", "ហាង"), row.shop_name || row.platform || "—"],
+              [
+                tr("Supplier order", "លេខបញ្ជាទិញហាង"),
+                row.supplier_order_no || "—",
+              ],
+              [
+                "Tracking Number",
+                parcels
+                  .map((x) => x.tk || x.domestic_tracking)
+                  .filter(Boolean)
+                  .join(", ") || "—",
+              ],
+            ]),
+        [tr("Created", "បង្កើត"), formatIso(row.created_at)],
+      ]
+    : [];
+  return (
+    <>
+      <StaffTop
+        title={isAir ? "AIR Order" : "Parse Link"}
+        back={SP("/search")}
+      />
+      <div className="stf-wrap space-y-3 pt-1">
+        {loading && !row ? (
+          <>
+            <Skeleton className="h-28 w-full rounded-3xl" />
+            <Skeleton className="h-52 w-full rounded-3xl" />
+          </>
+        ) : !row ? (
+          <div className="stf-card p-6 text-center stf-t2">
+            {err || tr("Order not found.", "រកមិនឃើញការបញ្ជាទិញ។")}
+          </div>
+        ) : (
+          <>
+            <div className="stf-card p-4">
+              <div className="flex items-start gap-3">
+                <OriginFlag indo={isAir} size={26} className="mt-1" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[20px] font-black break-all leading-tight">
+                    {row.order_id}
+                  </div>
+                  <div className="stf-t2 mt-0.5">
+                    {isAir ? PKG_TYPE.AIR : "Parse Link"}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="stf-iconbtn"
+                  aria-label="Copy"
+                  onClick={() => {
+                    try {
+                      navigator.clipboard?.writeText(row.order_id);
+                      emitCBToast("ok", tr("Copied", "បានចម្លង"), row.order_id);
+                    } catch {
+                      /* blocked */
+                    }
+                  }}
+                >
+                  <Copy size={19} />
+                </button>
+              </div>
+              <div className="mt-3">
+                {isAir ? (
+                  <AirStatusBadge status={row.status} />
+                ) : (
+                  <CnStatusBadge status={row.status} />
+                )}
+              </div>
+            </div>
+            <div className="stf-card px-4 py-1">
+              {kv.map(([k, v]) => (
+                <div key={k} className="stf-kv">
+                  <span>{k}</span>
+                  <span>{String(v)}</span>
+                </div>
+              ))}
+            </div>
+            {canUpdate ? (
+              <button
+                type="button"
+                className="stf-btn is-y w-full"
+                onClick={() => setUpd(true)}
+              >
+                <Save size={18} />
+                {next === "Complete Order"
+                  ? tr("Complete Order", "បញ្ចប់ការបញ្ជាទិញ")
+                  : `${tr("Update to", "ប្តូរទៅ")} ${isAir ? next : cnStageLabel(next)}`}
+              </button>
+            ) : (
+              blockMsg && (
+                <div className="stf-flash wait text-sm font-semibold">
+                  {blockMsg}
+                </div>
+              )
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              {row.customer_id && (
+                <button
+                  type="button"
+                  className="stf-btn is-ghost"
+                  onClick={() =>
+                    navigate(
+                      SP(`/customer/id/${encodeURIComponent(row.customer_id)}`),
+                    )
+                  }
+                >
+                  <UserI size={18} /> {tr("Customer", "អតិថិជន")}
+                </button>
+              )}
+              <a
+                className={`stf-btn is-ghost ${row.customer_id ? "" : "col-span-2"}`}
+                href={fullHref}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Ext size={18} /> {tr("Full page", "ទំព័រពេញ")}
+              </a>
+            </div>
+            <div className="stf-card overflow-hidden">
+              <div className="px-4 py-3 border-b border-gray-100 stf-t1 text-[15px]">
+                {tr("History", "ប្រវត្តិ")}
+              </div>
+              {hist.length === 0 ? (
+                <div className="px-4 py-6 text-center stf-t2">—</div>
+              ) : (
+                <ul className="stf-feed">
+                  {hist.map((h) => (
+                    <li
+                      key={h.id || `${h.status}-${h.created_at}`}
+                      style={{ alignItems: "flex-start" }}
+                    >
+                      <span className="mt-1.5 h-2.5 w-2.5 rounded-full bg-black shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[14.5px] font-extrabold">
+                          {h.status
+                            ? isAir
+                              ? canonicalAirStatus(h.status)
+                              : cnStageLabel(h.status)
+                            : h.event || "—"}
+                        </div>
+                        <div className="stf-t2 break-words">
+                          {[h.created_by, h.note].filter(Boolean).join(" · ")}
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-gray-400 shrink-0 text-right">
+                        {formatIso(h.created_at)}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+      {row && isAir && (
+        <AirStatusUpdateModal
+          open={upd}
+          row={row}
+          onClose={() => setUpd(false)}
+          onSaved={() => setNonce((n) => n + 1)}
+        />
+      )}
+      {row && !isAir && (
+        <CnStatusUpdateModal
+          open={upd}
+          row={row}
+          parcels={parcels}
+          onClose={() => setUpd(false)}
+          onSaved={() => setNonce((n) => n + 1)}
+        />
+      )}
+    </>
+  );
+}
+
+// Customer card: call, Wallet Top Up and their orders (route /staff/customer/:by/:v).
+function StaffCustomer() {
+  const { by, v: vParam } = useParams();
+  const v = decodeURIComponent(vParam || "");
+  const { user } = useAuth();
+  const { tr } = useStaff();
+  const navigate = useNavigate();
+  const [c, setC] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState("");
+  const [topUp, setTopUp] = useState(false);
+  const [nonce, setNonce] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      setErr("");
+      try {
+        const { data, error } = await supabase
+          .from("customers")
+          .select(
+            "id, customer_code, name, phone, balance, avatar_url, created_at",
+          )
+          .eq(by === "id" ? "id" : "customer_code", v)
+          .maybeSingle();
+        if (error) throw error;
+        if (alive) setC(data || null);
+      } catch (e) {
+        if (alive) setErr(e?.message || "Load failed");
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [by, v, nonce]);
+  useRealtimeRefresh(
+    ["customers", "wallet_transactions"],
+    () => setNonce((n) => n + 1),
+    800,
+  );
+  const canTopUp = hasPermission(user, "payment.manage");
+  const Phone = SIcon("Phone");
+  const WalletI = SIcon("Wallet");
+  const ListI = SIcon("List");
+  return (
+    <>
+      <StaffTop title={tr("Customer", "អតិថិជន")} back={SP("/search")} />
+      <div className="stf-wrap space-y-3 pt-1">
+        {loading && !c ? (
+          <Skeleton className="h-40 w-full rounded-3xl" />
+        ) : !c ? (
+          <div className="stf-card p-6 text-center stf-t2">
+            {err || tr("Customer not found.", "រកមិនឃើញអតិថិជន។")}
+          </div>
+        ) : (
+          <>
+            <div className="stf-card p-4">
+              <div className="flex items-center gap-3">
+                {c.avatar_url ? (
+                  <img
+                    src={c.avatar_url}
+                    alt=""
+                    className="h-14 w-14 rounded-2xl object-cover bg-gray-100"
+                  />
+                ) : (
+                  <span className="h-14 w-14 rounded-2xl bg-black text-[#FFD43B] text-xl font-black flex items-center justify-center">
+                    {String(c.name || "?")
+                      .trim()
+                      .charAt(0)
+                      .toUpperCase()}
+                  </span>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="text-[19px] font-black leading-tight truncate">
+                    {c.name || "—"}
+                  </div>
+                  <div className="stf-t2">
+                    {fmtCustomerId(c.customer_code)} · {c.phone || "—"}
+                  </div>
+                </div>
+              </div>
+              <div className="mt-3 rounded-2xl bg-gray-50 px-4 py-3 flex items-center justify-between">
+                <span className="stf-t2 font-bold">
+                  {tr("Wallet balance", "សមតុល្យកាបូប")}
+                </span>
+                <span
+                  className={`text-[20px] font-black ${Number(c.balance) < 0 ? "text-red-600" : ""}`}
+                >
+                  {moneyS(c.balance || 0)}
+                </span>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {c.phone && (
+                <a
+                  className="stf-btn is-ghost"
+                  href={`tel:${String(c.phone).replace(/[^\d+]/g, "")}`}
+                >
+                  <Phone size={18} /> {tr("Call", "ហៅទូរស័ព្ទ")}
+                </a>
+              )}
+              {canTopUp && (
+                <button
+                  type="button"
+                  className={`stf-btn is-y ${c.phone ? "" : "col-span-2"}`}
+                  onClick={() => setTopUp(true)}
+                >
+                  <WalletI size={18} /> Top Up
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              className="stf-btn w-full"
+              onClick={() =>
+                navigate(
+                  SP(
+                    `/search?q=${encodeURIComponent(c.customer_code)}&f=customer`,
+                  ),
+                )
+              }
+            >
+              <ListI size={18} />{" "}
+              {tr("View all orders & TK", "មើលការបញ្ជាទិញ និង TK ទាំងអស់")}
+            </button>
+          </>
+        )}
+      </div>
+      {topUp && c && (
+        <WalletTopUpCreateModal
+          initialCustomer={c}
+          onClose={() => setTopUp(false)}
+          onDone={() => {
+            setTopUp(false);
             setNonce((n) => n + 1);
           }}
         />
@@ -120876,6 +122782,11 @@ function StaffMobileApp() {
                   <Route path="scan/:step" element={<StaffScanStep />} />
                   <Route path="search" element={<StaffSearch />} />
                   <Route path="tk/:tk" element={<StaffTkDetail />} />
+                  <Route
+                    path="order/:kind/:id"
+                    element={<StaffOrderDetail />}
+                  />
+                  <Route path="customer/:by/:v" element={<StaffCustomer />} />
                   <Route path="delivery" element={<StaffDelivery />} />
                   <Route
                     path="delivery/:id"
