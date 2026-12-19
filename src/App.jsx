@@ -51469,10 +51469,313 @@ const CustomerApp = (() => {
     return busy;
   }
 
+  // ---------- Shared customer order list UI (Parse Link / Shipments / AIR) ----------
+  // One card layout for every order list: Order ID + copy and date on top,
+  // photo / name / meta / price (empty fields are hidden, never "—"), status
+  // chip + "Step x/N" bar, and a strong action button only when the customer
+  // must do something. Lists put "needs action" first, then group by date.
+  const OrdAlert = Icons.CircleAlert || Icons.AlertCircle || Icons.Info;
+  const ordCopy = (value, tr, e) => {
+    e?.stopPropagation?.();
+    e?.preventDefault?.();
+    const v = String(value || "");
+    if (!v) return;
+    cnCopyText(v).then((ok) => {
+      if (ok) emitCBToast("ok", tr("Copied", "បានចម្លង"), v);
+    });
+  };
+  const ordClean = (v) => {
+    const s = String(v ?? "").trim();
+    return s && s !== "—" && s !== "-" ? s : "";
+  };
+  function OrdSearch({ value, onChange, placeholder }) {
+    return (
+      <label className="flex items-center gap-2 h-11 px-3.5 rounded-xl bg-white border border-slate-200 focus-within:border-blue-500">
+        <Icons.Search size={17} className="shrink-0 text-slate-400" />
+        <input
+          type="search"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          className="cb-field-input flex-1 min-w-0 h-full bg-transparent text-[15px] text-slate-900 placeholder:text-slate-400"
+        />
+        {value && (
+          <button
+            type="button"
+            onClick={() => onChange("")}
+            aria-label="Clear"
+            className="shrink-0 -mr-1.5 grid h-8 w-8 place-items-center text-slate-400"
+          >
+            <Icons.X size={16} />
+          </button>
+        )}
+      </label>
+    );
+  }
+  const ordMatch = (q, parts) => {
+    const s = String(q || "")
+      .trim()
+      .toLowerCase();
+    if (!s) return true;
+    return parts.some((p) =>
+      String(p || "")
+        .toLowerCase()
+        .includes(s),
+    );
+  };
+  // [[key, label, items]] — needs-action first, then Today / This week / Earlier.
+  const ordGroups = (list, getDate, needs, tr) => {
+    const now = new Date();
+    const today0 = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate(),
+    ).getTime();
+    const week0 = today0 - 6 * 86400000;
+    const g = { action: [], today: [], week: [], older: [] };
+    list.forEach((x) => {
+      if (needs && needs(x)) return g.action.push(x);
+      const t = new Date(getDate(x) || 0).getTime() || 0;
+      if (t >= today0) g.today.push(x);
+      else if (t >= week0) g.week.push(x);
+      else g.older.push(x);
+    });
+    return [
+      ["action", tr("Needs your action", "ត្រូវការសកម្មភាពពីអ្នក"), g.action],
+      ["today", tr("Today", "ថ្ងៃនេះ"), g.today],
+      ["week", tr("This week", "សប្តាហ៍នេះ"), g.week],
+      ["older", tr("Earlier", "មុននេះ"), g.older],
+    ].filter((x) => x[2].length);
+  };
+  function OrdGroupLabel({ action, children }) {
+    return (
+      <p
+        className={`flex items-center gap-1.5 px-1 pt-1 text-[12px] font-bold uppercase tracking-wide ${action ? "text-amber-700" : "text-slate-400"}`}
+      >
+        {action && <OrdAlert size={14} />}
+        {children}
+      </p>
+    );
+  }
+  function OrdStepBar({ step, total, finished = false, dark = false }) {
+    if (!(total > 0)) return null;
+    return (
+      <div className="flex gap-[3px] mt-2" aria-hidden="true">
+        {Array.from({ length: total }).map((_, i) => {
+          const done = finished || i < step;
+          const cur = !finished && i === step;
+          return (
+            <span
+              key={i}
+              className={`flex-1 h-1 rounded-full ${done ? (dark ? "bg-[#FFD43B]" : "bg-green-500") : cur ? (dark ? "bg-[#FFD43B]/60" : "bg-[#FFD43B]") : dark ? "bg-white/20" : "bg-slate-200"}`}
+            />
+          );
+        })}
+      </div>
+    );
+  }
+  function OrderCard({
+    orderId,
+    date,
+    img,
+    imgLoading = false,
+    imgCount = 0,
+    FallbackIcon = Package,
+    title,
+    meta,
+    price,
+    priceSub,
+    tracking,
+    trackingLabel,
+    chip,
+    step = -1,
+    total = 0,
+    finished = false,
+    need = false,
+    hint,
+    actionLabel,
+    onOpen,
+  }) {
+    const { tr } = useApp();
+    const name = ordClean(title);
+    const sub = ordClean(meta);
+    return (
+      <Card
+        onClick={onOpen}
+        className={`p-4 cursor-pointer active:bg-slate-50 ${need ? "ring-[1.5px] ring-[#FFD43B] shadow-[0_6px_18px_-8px_rgba(245,196,0,.55)]" : ""}`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={(e) => ordCopy(orderId, tr, e)}
+            className="min-w-0 inline-flex items-center gap-1.5 font-bold text-[15px] text-slate-900"
+          >
+            <span className="truncate">{orderId}</span>
+            <Icons.Copy size={13} className="shrink-0 text-slate-400" />
+          </button>
+          {date && (
+            <span className="shrink-0 text-xs text-slate-400">{date}</span>
+          )}
+        </div>
+        {(name || sub || img || price != null) && (
+          <div className="flex items-center gap-3 mt-3">
+            {imgLoading ? (
+              <Skeleton className="w-14 h-14 rounded-xl shrink-0" />
+            ) : (
+              <div className="relative shrink-0">
+                <AirImg
+                  src={img}
+                  alt={name || orderId}
+                  className="w-14 h-14 rounded-xl"
+                  fallbackSize={22}
+                  FallbackIcon={FallbackIcon}
+                />
+                {imgCount > 1 && (
+                  <span className="absolute -bottom-1.5 -right-1.5 h-4 min-w-4 px-1 rounded-full bg-blue-600 text-white text-[9px] font-bold grid place-items-center">
+                    {imgCount}
+                  </span>
+                )}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              {name && (
+                <p className="text-[14px] font-medium text-slate-800 truncate">
+                  {name}
+                </p>
+              )}
+              {sub && (
+                <p className="text-xs text-slate-400 truncate mt-0.5">{sub}</p>
+              )}
+            </div>
+            {price != null && (
+              <div className="shrink-0 text-right">
+                <p className="font-bold text-[15px] text-slate-900">{price}</p>
+                {priceSub && (
+                  <p className="text-[11px] font-medium text-slate-400">
+                    {priceSub}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {tracking && (
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2">
+            <div className="min-w-0">
+              <p className="text-[11px] text-slate-400">
+                {trackingLabel || tr("Tracking", "លេខតាមដាន")}
+              </p>
+              <p className="font-mono font-semibold text-[14px] text-slate-900 break-all">
+                {tracking}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={(e) => ordCopy(tracking, tr, e)}
+              className="shrink-0 inline-flex items-center gap-1 text-xs font-semibold text-blue-600 px-1 py-1"
+            >
+              <Icons.Copy size={14} />
+              {tr("Copy", "ចម្លង")}
+            </button>
+          </div>
+        )}
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <span className="min-w-0">{chip}</span>
+          {total > 0 && step >= 0 && (
+            <span className="shrink-0 text-[11px] text-slate-400">
+              {tr("Step", "ជំហាន")} {Math.min(step + 1, total)}/{total}
+            </span>
+          )}
+        </div>
+        {total > 0 && step >= 0 && (
+          <OrdStepBar step={step} total={total} finished={finished} />
+        )}
+        {need && hint && (
+          <p className="mt-2.5 flex items-start gap-1.5 text-xs text-amber-700">
+            <OrdAlert size={14} className="shrink-0 mt-[2px]" />
+            {hint}
+          </p>
+        )}
+        {need && actionLabel && (
+          <button
+            type="button"
+            data-haptic
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen && onOpen();
+            }}
+            className="mt-3 w-full h-11 rounded-xl bg-[#111] text-[#FFD43B] font-bold text-[14px] flex items-center justify-center gap-2 active:scale-[.98] transition-transform"
+          >
+            <Icons.Wallet size={16} />
+            {actionLabel}
+          </button>
+        )}
+      </Card>
+    );
+  }
+  const OrdCount = ({ n, red = false, on = false }) =>
+    n > 0 ? (
+      <span
+        className={`ml-2 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-bold leading-none align-middle ${red ? "bg-red-500 text-white" : on ? "bg-white/25 text-current" : "bg-slate-100 text-slate-600"}`}
+      >
+        {n}
+      </span>
+    ) : null;
+  // Big status block at the top of every customer Order Detail page.
+  function OrderStatusHero({ label, chipStatus, step, total, finished, note }) {
+    const { tr } = useApp();
+    return (
+      <div className="rounded-2xl bg-gradient-to-br from-[#111] to-[#2a2a2a] text-white p-4 shadow-[0_10px_24px_-14px_rgba(0,0,0,.6)]">
+        <p className="text-xs text-white/60">
+          {tr("Current status", "ស្ថានភាពបច្ចុប្បន្ន")}
+        </p>
+        <p className="text-[19px] font-bold text-[#FFD43B] mt-0.5 leading-snug">
+          {label || chipStatus}
+        </p>
+        {(total > 0 && step >= 0) || note ? (
+          <p className="text-xs text-white/75 mt-1">
+            {total > 0 && step >= 0
+              ? `${tr("Step", "ជំហាន")} ${Math.min(step + 1, total)}/${total}`
+              : ""}
+            {total > 0 && step >= 0 && note ? " · " : ""}
+            {note || ""}
+          </p>
+        ) : null}
+        {total > 0 && step >= 0 && (
+          <OrdStepBar step={step} total={total} finished={finished} dark />
+        )}
+      </div>
+    );
+  }
+  // "Chat with us" button for the sticky bar of an Order Detail page.
+  function OrderChatBtn({ alone = false }) {
+    const { tr } = useApp();
+    const feat = useCustomerFeatures();
+    const nav = useNavigate();
+    if (!feat("chat")) return null;
+    return (
+      <button
+        type="button"
+        data-haptic
+        onClick={() => nav(P("/chat"))}
+        style={alone ? undefined : { width: "auto", flex: "0 0 auto" }}
+        className={`${alone ? "w-full" : ""} h-[52px] px-4 rounded-2xl bg-white border border-slate-200 text-slate-800 font-semibold text-[15px] flex items-center justify-center gap-2`}
+      >
+        <Icons.MessageCircle size={18} />
+        {alone
+          ? tr("Chat with us about this order", "ជជែកជាមួយយើងអំពី Order នេះ")
+          : tr("Chat", "ជជែក")}
+      </button>
+    );
+  }
+
   // ---------- Shipments list ----------
   function Shipments() {
     const { ships, airShips, tr, shipsReady, refreshMoney } = useApp();
     useQuietRefreshOnOpen(refreshMoney);
+    const nav = useNavigate();
+    const feat = useCustomerFeatures();
+    const [q, setQ] = useState("");
     const [shipRefreshing, setShipRefreshing] = useState(false);
     const [t, setT] = useState("All");
     const hasIndo = ships.some((s) => s.indo);
@@ -51519,8 +51822,22 @@ const CustomerApp = (() => {
     };
     const tabs = origin === "indonesia" ? indoTabs : chinaTabs;
     const pool = ships.filter((s) => !!s.indo === (origin === "indonesia"));
-    const list = pool.filter((s) => (tabs[t] || tabs.All)(s.step, s));
+    const list = pool
+      .filter((s) => (tabs[t] || tabs.All)(s.step, s))
+      .filter((s) => ordMatch(q, [s.tk, s.orderNo, s.desc, s.shop]));
     const toPayN = pool.filter((s) => tabs["To Pay"](s.step, s)).length;
+    const shipNeeds = (s) => feat("pay_shipping") && toPay(s.step, s);
+    // China: Inbound → Completed (5 steps). Indonesia: 4 steps.
+    const shipStep = (s) =>
+      s.step < 0
+        ? -1
+        : s.indo
+          ? s.step <= 1
+            ? s.step
+            : s.step >= 4
+              ? 3
+              : 2
+          : Math.min(s.step, 4);
     const [covers, setCovers] = useState(() =>
       peekCustomerTkCovers(list.map((x) => x.tk)),
     );
@@ -51571,6 +51888,14 @@ const CustomerApp = (() => {
               ))}
             </div>
           )}
+          <OrdSearch
+            value={q}
+            onChange={setQ}
+            placeholder={tr(
+              "Search tracking number or Order ID",
+              "ស្វែងរកលេខ Tracking ឬ Order ID",
+            )}
+          />
           <div
             data-haptic-tabs
             className="jz-chip-row flex gap-2 overflow-x-auto pb-1"
@@ -51583,11 +51908,15 @@ const CustomerApp = (() => {
                 className={`shrink-0 px-4 h-9 rounded-full text-[13px] font-semibold whitespace-nowrap ${t === k ? "bg-blue-600 text-white" : "bg-white text-slate-600"}`}
               >
                 {tr(...(TAB_TX[k] || [k, k]))}
-                {k === "To Pay" && toPayN > 0 && (
-                  <span className="ml-2 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[11px] font-bold leading-none align-middle">
-                    {toPayN}
-                  </span>
-                )}
+                <OrdCount
+                  n={
+                    k === "To Pay"
+                      ? toPayN
+                      : pool.filter((s) => tabs[k](s.step, s)).length
+                  }
+                  red={k === "To Pay"}
+                  on={t === k}
+                />
               </button>
             ))}
           </div>
@@ -51595,11 +51924,51 @@ const CustomerApp = (() => {
           {shipsReady &&
             !shipRefreshing &&
             !tabBusy &&
-            list.map((s) => (
-              <div key={s.tk} className="cb-sk-in">
-                <Row s={s} cover={covers[s.tk]} coverLoading={!coversReady} />
-              </div>
-            ))}
+            ordGroups(list, (s) => s.createdAt, shipNeeds, tr).map(
+              ([gk, gl, items]) => (
+                <div key={gk} className="space-y-3">
+                  <OrdGroupLabel action={gk === "action"}>{gl}</OrdGroupLabel>
+                  {items.map((s) => (
+                    <div key={s.tk} className="cb-sk-in">
+                      <OrderCard
+                        orderId={s.orderNo || s.tk}
+                        date={
+                          s.createdAt
+                            ? `${tr("Shipped", "ថ្ងៃផ្ញើ")} ${fmtDate(s.createdAt)}`
+                            : ""
+                        }
+                        img={covers[s.tk]?.url}
+                        imgCount={covers[s.tk]?.count || 0}
+                        imgLoading={!coversReady && !covers[s.tk]?.url}
+                        FallbackIcon={Package}
+                        title={s.desc}
+                        meta={[
+                          ordClean(s.shop),
+                          s.weight > 0 ? `${s.weight} kg` : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                        tracking={s.orderNo ? s.tk : ""}
+                        chip={<Badge n={s.step} indo={s.indo} />}
+                        step={shipStep(s)}
+                        total={s.indo ? 4 : 5}
+                        finished={s.step >= 4}
+                        need={shipNeeds(s)}
+                        hint={tr(
+                          "Your goods arrived. Please pay the shipping fee to receive them.",
+                          "ទំនិញមកដល់ហើយ សូមបង់ថ្លៃដឹកដើម្បីទទួលទំនិញ។",
+                        )}
+                        actionLabel={tr(
+                          `Pay shipping fee · ${money(s.fee?.due)}`,
+                          `បង់ថ្លៃដឹក · ${money(s.fee?.due)}`,
+                        )}
+                        onOpen={() => nav(P("/shipments/" + s.tk))}
+                      />
+                    </div>
+                  ))}
+                </div>
+              ),
+            )}
           {shipsReady && !shipRefreshing && !tabBusy && !list.length && (
             <Card className="p-6 text-center cb-fade-in">
               <CnEmptyIllustration />
@@ -51750,7 +52119,29 @@ const CustomerApp = (() => {
       return shown === st;
     };
     const cur = tabs.find((x) => x[0] === t) || tabs[0];
-    const list = airShips.filter((r) => inTab(r, cur[1]));
+    const [q, setQ] = useState("");
+    const list = airShips
+      .filter((r) => inTab(r, cur[1]))
+      .filter((r) =>
+        ordMatch(q, [
+          r.order_id,
+          r.tk,
+          r.product_name,
+          r.shop_name,
+          ...(Array.isArray(r.items)
+            ? r.items.map((x) => x?.product_name)
+            : []),
+        ]),
+      );
+    const airWaitPay = (r) => airDisplayStatus(r) === AIR_WAITING_PAYMENT;
+    const airNeeds = (r) => airWaitPay(r) || inTab(r, "__to_pay");
+    // Waiting payment + the 6 AIR stages = 7 steps.
+    const airStep = (r) => {
+      const shown = airDisplayStatus(r);
+      if (shown === AIR_WAITING_PAYMENT) return 0;
+      const i = AIR_ORDER_STATUS_FLOW.indexOf(canonicalAirStatus(r.status));
+      return shown === AIR_CANCELLED || i < 0 ? -1 : i + 1;
+    };
     const refresh = async () => {
       if (refreshing) return;
       setRefreshing(true);
@@ -51765,6 +52156,14 @@ const CustomerApp = (() => {
       <>
         <Top title={tr("AIR Orders", "AIR Order")} />
         <div className="px-4 pt-4 space-y-3">
+          <OrdSearch
+            value={q}
+            onChange={setQ}
+            placeholder={tr(
+              "Search Order ID, TK or product",
+              "ស្វែងរក Order ID លេខ TK ឬឈ្មោះទំនិញ",
+            )}
+          />
           <div
             data-haptic-tabs
             className="jz-chip-row flex gap-2 overflow-x-auto overflow-y-hidden pb-1 scroll-smooth"
@@ -51780,15 +52179,11 @@ const CustomerApp = (() => {
                   className={`shrink-0 px-4 h-9 rounded-full text-[13px] font-semibold whitespace-nowrap ${t === k ? "bg-blue-600 text-white" : "bg-white text-slate-600"}`}
                 >
                   {tabLabel(k)}
-                  {k === "Waiting Payment" || k === "To Pay"
-                    ? n > 0 && (
-                        <span className="ml-2 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[11px] font-bold leading-none align-middle">
-                          {n}
-                        </span>
-                      )
-                    : k !== "All" && n > 0
-                      ? ` (${n})`
-                      : ""}
+                  <OrdCount
+                    n={n}
+                    red={k === "Waiting Payment" || k === "To Pay"}
+                    on={t === k}
+                  />
                 </button>
               );
             })}
@@ -51850,64 +52245,93 @@ const CustomerApp = (() => {
             </Card>
           ) : (
             <div className="space-y-3">
-              {list.map((r) => {
-                const lines = Array.isArray(r.items) ? r.items : [];
-                const first = lines[0]?.product_name || r.product_name;
-                const total =
-                  r.total_due_usd != null ? r.total_due_usd : r.unit_price;
-                return (
-                  <div key={r.id || r.order_id} className="cb-sk-in">
-                    <Card
-                      onClick={() =>
-                        nav(
-                          P("/air-shipments/" + encodeURIComponent(r.order_id)),
-                        )
-                      }
-                      className="p-4 cursor-pointer active:bg-slate-50"
-                    >
-                      <div className="flex items-start gap-3">
-                        <AirImg
-                          src={r.cover_url}
-                          alt={first || r.order_id}
-                          className="w-14 h-14 rounded-xl"
-                          fallbackSize={22}
-                          FallbackIcon={Icons.Plane}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="font-bold text-slate-900">
-                            {r.order_id}
-                          </p>
-                          <p className="text-sm text-slate-600 truncate mt-1">
-                            {first ||
-                              tr("AIR Indonesia Order", "ការបញ្ជាទិញ AIR")}
-                            {lines.length > 1
-                              ? ` + ${lines.length - 1} more item(s)`
-                              : ""}
-                          </p>
-                          <p className="text-xs text-slate-400 mt-1">
-                            {[r.shop_name, r.tk ? `TK ${r.tk}` : ""]
+              {ordGroups(list, (r) => r.created_at, airNeeds, tr).map(
+                ([gk, gl, items]) => (
+                  <div key={gk} className="space-y-3">
+                    <OrdGroupLabel action={gk === "action"}>{gl}</OrdGroupLabel>
+                    {items.map((r) => {
+                      const lines = Array.isArray(r.items) ? r.items : [];
+                      const first = lines[0]?.product_name || r.product_name;
+                      const total =
+                        r.total_due_usd != null
+                          ? r.total_due_usd
+                          : r.unit_price;
+                      const wait = airWaitPay(r);
+                      const shipDue = airShipDue(r);
+                      return (
+                        <div key={r.id || r.order_id} className="cb-sk-in">
+                          <OrderCard
+                            orderId={r.order_id}
+                            date={r.created_at ? fmtDate(r.created_at) : ""}
+                            img={r.cover_url}
+                            FallbackIcon={Icons.Plane}
+                            title={
+                              ordClean(first)
+                                ? `${first}${lines.length > 1 ? ` + ${lines.length - 1}` : ""}`
+                                : ""
+                            }
+                            meta={[
+                              ordClean(r.shop_name),
+                              r.tk ? `TK ${r.tk}` : "",
+                              r.quantity ? `Qty ${r.quantity}` : "",
+                            ]
                               .filter(Boolean)
-                              .join(" · ") || tr("AIR", "ផ្លូវអាកាស")}
-                            {r.quantity ? ` · Qty ${r.quantity}` : ""}
-                          </p>
+                              .join(" · ")}
+                            price={total != null ? money(total) : null}
+                            priceSub={
+                              shipDue > 0.005
+                                ? tr(
+                                    `+ shipping ${money(shipDue)}`,
+                                    `+ ថ្លៃដឹក ${money(shipDue)}`,
+                                  )
+                                : ""
+                            }
+                            chip={
+                              <AirCustomerBadge status={airDisplayStatus(r)} />
+                            }
+                            step={airStep(r)}
+                            total={7}
+                            finished={
+                              canonicalAirStatus(r.status) === "Complete Order"
+                            }
+                            need={airNeeds(r)}
+                            hint={
+                              wait
+                                ? tr(
+                                    "Please pay this order so we can start processing it.",
+                                    "សូមបង់ប្រាក់ Order នេះ ដើម្បីឲ្យយើងចាប់ផ្តើមដំណើរការ។",
+                                  )
+                                : tr(
+                                    "Your goods arrived. Please pay the shipping fee to receive them.",
+                                    "ទំនិញមកដល់ហើយ សូមបង់ថ្លៃដឹកដើម្បីទទួលទំនិញ។",
+                                  )
+                            }
+                            actionLabel={
+                              wait
+                                ? tr(
+                                    `Pay · ${money(total)}`,
+                                    `បង់ប្រាក់ · ${money(total)}`,
+                                  )
+                                : tr(
+                                    `Pay shipping fee · ${money(shipDue)}`,
+                                    `បង់ថ្លៃដឹក · ${money(shipDue)}`,
+                                  )
+                            }
+                            onOpen={() =>
+                              nav(
+                                P(
+                                  "/air-shipments/" +
+                                    encodeURIComponent(r.order_id),
+                                ),
+                              )
+                            }
+                          />
                         </div>
-                        <ChevronRight
-                          size={18}
-                          className="text-slate-300 shrink-0"
-                        />
-                      </div>
-                      <div className="flex items-center justify-between gap-2 mt-3">
-                        <AirCustomerBadge status={airDisplayStatus(r)} />
-                        {total != null && (
-                          <span className="text-sm font-bold text-slate-900">
-                            {money(total)}
-                          </span>
-                        )}
-                      </div>
-                    </Card>
+                      );
+                    })}
                   </div>
-                );
-              })}
+                ),
+              )}
             </div>
           )}
         </div>
@@ -53062,6 +53486,21 @@ const CustomerApp = (() => {
               </p>
             </div>
           </div>
+          <OrderStatusHero
+            label={
+              trackStep >= 0 && trackSteps[trackStep]
+                ? tr(trackSteps[trackStep][0], trackSteps[trackStep][1])
+                : tr("Processing", "កំពុងរៀបចំ")
+            }
+            step={trackStep}
+            total={trackSteps.length}
+            finished={trackStep === trackSteps.length - 1}
+            note={
+              s.fee?.state === "due" && s.fee?.total > 0 && s.fee?.payable
+                ? tr("Please pay the shipping fee", "សូមបង់ថ្លៃដឹក")
+                : ""
+            }
+          />
           <CustomerWarehouseCard
             code={khBranch}
             branches={branches}
@@ -53240,12 +53679,19 @@ const CustomerApp = (() => {
               "ព័ត៌មានលម្អិតរបស់បុគ្គលិក និងព័ត៌មានផ្ទៃក្នុងមិនបង្ហាញដល់អតិថិជនទេ។",
             )}
           </p>
+          {!(
+            feat("pay_shipping") &&
+            s.fee?.total > 0 &&
+            s.fee.state === "due" &&
+            s.fee.payable
+          ) && <OrderChatBtn alone />}
         </div>
         {feat("pay_shipping") &&
           s.fee?.total > 0 &&
           s.fee.state === "due" &&
           s.fee.payable && (
-            <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30">
+            <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex gap-2.5 items-stretch">
+              <OrderChatBtn />
               <Btn
                 data-haptic
                 loading={paying}
@@ -53470,6 +53916,34 @@ const CustomerApp = (() => {
               </p>
             </div>
           </div>
+
+          {(() => {
+            const shown = airDisplayStatus(row);
+            const fi = AIR_ORDER_STATUS_FLOW.indexOf(
+              canonicalAirStatus(row.status),
+            );
+            const st =
+              shown === AIR_WAITING_PAYMENT
+                ? 0
+                : shown === AIR_CANCELLED || fi < 0
+                  ? -1
+                  : fi + 1;
+            return (
+              <OrderStatusHero
+                label={airTx(lang, shown)}
+                step={st}
+                total={7}
+                finished={canonicalAirStatus(row.status) === "Complete Order"}
+                note={
+                  waiting
+                    ? tr("Waiting for your payment", "រង់ចាំការបង់ប្រាក់ពីអ្នក")
+                    : shipDue > 0.005 && !refunded && shipPayable
+                      ? tr("Please pay the shipping fee", "សូមបង់ថ្លៃដឹក")
+                      : ""
+                }
+              />
+            );
+          })()}
 
           <CustomerWarehouseCard
             code={khBranch}
@@ -53766,6 +54240,9 @@ const CustomerApp = (() => {
               )}
             </Card>
           )}
+          {!waiting && !(shipDue > 0.005 && !refunded) && (
+            <OrderChatBtn alone />
+          )}
         </div>
         {!waiting && shipDue > 0.005 && !refunded && !shipPayable && (
           <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30">
@@ -53778,7 +54255,8 @@ const CustomerApp = (() => {
           </div>
         )}
         {!waiting && shipDue > 0.005 && !refunded && shipPayable && (
-          <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30">
+          <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex gap-2.5 items-stretch">
+            <OrderChatBtn />
             <Btn
               data-haptic
               loading={payBusy}
@@ -53809,7 +54287,8 @@ const CustomerApp = (() => {
           </div>
         )}
         {waiting && (
-          <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30">
+          <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex gap-2.5 items-stretch">
+            <OrderChatBtn />
             <Btn
               data-haptic
               loading={payBusy}
@@ -59985,12 +60464,43 @@ const CustomerApp = (() => {
       return Array.isArray(names) && names.includes(tableStatus);
     };
     const curTab = CN_TABS.find((x) => x[0] === tab) || CN_TABS[0];
-    const list = rows.filter((r) => inTab(r, curTab[3]));
+    const feat = useCustomerFeatures();
+    const [q, setQ] = useState("");
+    const list = rows
+      .filter((r) => inTab(r, curTab[3]))
+      .filter((r) =>
+        ordMatch(q, [
+          r.order_id,
+          r.product_name,
+          r.shop_name,
+          r.platform,
+          ...(Array.isArray(r.cn_order_items)
+            ? r.cn_order_items.map((x) => x?.product_name)
+            : []),
+        ]),
+      );
+    const cnNeeds = (r) =>
+      feat("pay_cn_order") &&
+      cnNeedsCustomerWalletPayment(r) &&
+      !cnIsCancelledUnpaid(r);
+    const cnStep = (r) => {
+      const s = cnOrderTableStatus(r);
+      if (s === "Refund Order" || cnIsCancelledUnpaid(r)) return -1;
+      return CN_ORDER_TABLE_STATUS_FLOW.indexOf(s);
+    };
 
     return (
       <>
         <Top title={tr("My Parse Link Orders", "ការបញ្ជាទិញពីចិនរបស់ខ្ញុំ")} />
         <div className="px-4 pt-4 space-y-3">
+          <OrdSearch
+            value={q}
+            onChange={setQ}
+            placeholder={tr(
+              "Search Order ID or product name",
+              "ស្វែងរក Order ID ឬឈ្មោះទំនិញ",
+            )}
+          />
           {
             <div
               ref={cnTabsScroller}
@@ -60009,15 +60519,11 @@ const CustomerApp = (() => {
                     className={`shrink-0 px-4 h-9 rounded-full text-[13px] font-semibold whitespace-nowrap ${tab === k ? "bg-blue-600 text-white" : "bg-white text-slate-600"}`}
                   >
                     {tr(en, km)}
-                    {k === "Waiting Payment"
-                      ? n > 0 && (
-                          <span className="ml-2 inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[11px] font-bold leading-none align-middle">
-                            {n}
-                          </span>
-                        )
-                      : k !== "All" && n > 0
-                        ? ` (${n})`
-                        : ""}
+                    <OrdCount
+                      n={n}
+                      red={k === "Waiting Payment"}
+                      on={tab === k}
+                    />
                   </button>
                 );
               })}
@@ -60080,59 +60586,79 @@ const CustomerApp = (() => {
             </Card>
           ) : (
             <div className="space-y-3">
-              {list.map((r) => (
-                <div key={r.id} className="cb-sk-in">
-                  <Card
-                    onClick={() =>
-                      nav(P("/cn-orders/" + encodeURIComponent(r.order_id)))
-                    }
-                    className="p-4 cursor-pointer active:bg-slate-50"
-                  >
-                    <div className="flex items-start gap-3">
-                      <AirImg
-                        src={r.cover_url}
-                        alt={r.product_name || r.order_id}
-                        className="w-14 h-14 rounded-xl"
-                        fallbackSize={22}
-                        FallbackIcon={Icons.ShoppingCart}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="font-bold text-slate-900">{r.order_id}</p>
-                        <p className="text-sm text-slate-600 truncate mt-1">
-                          {r.product_name ||
-                            r.product_url ||
-                            tr("Parse Link Purchase", "ការបញ្ជាទិញពីចិន")}
-                          {Array.isArray(r.cn_order_items) &&
-                          r.cn_order_items.length > 1
-                            ? ` + ${r.cn_order_items.length - 1} more item(s)`
-                            : ""}
-                        </p>
-                        <p className="text-xs text-slate-400 mt-1">
-                          {[r.platform, r.shop_name]
-                            .filter(Boolean)
-                            .join(" · ") || "—"}
-                          {r.quantity ? ` · Qty ${r.quantity}` : ""}
-                        </p>
-                      </div>
-                      <ChevronRight
-                        size={18}
-                        className="text-slate-300 shrink-0"
-                      />
-                    </div>
-                    <div className="flex items-center justify-between gap-2 mt-3">
-                      <CnCustomerBadge
-                        status={cnCustomerDisplayStatus(r)}
-                        cancelled={cnIsCancelledUnpaid(r)}
-                      />
-                      {r.order_type !== "direct" && (
-                        <span className="text-sm font-bold text-slate-900">
-                          {money(r.total_due_usd)}
-                        </span>
-                      )}
-                    </div>
-                  </Card>
-                </div>
-              ))}
+              {ordGroups(list, (r) => r.created_at, cnNeeds, tr).map(
+                ([gk, gl, items]) => (
+                  <div key={gk} className="space-y-3">
+                    <OrdGroupLabel action={gk === "action"}>{gl}</OrdGroupLabel>
+                    {items.map((r) => {
+                      const more =
+                        Array.isArray(r.cn_order_items) &&
+                        r.cn_order_items.length > 1
+                          ? ` + ${r.cn_order_items.length - 1}`
+                          : "";
+                      const due = Math.max(
+                        0,
+                        (Number(r.total_due_usd) || 0) -
+                          (Number(r.amount_paid_usd) || 0),
+                      );
+                      const st = cnStep(r);
+                      return (
+                        <div key={r.id} className="cb-sk-in">
+                          <OrderCard
+                            orderId={r.order_id}
+                            date={r.created_at ? fmtDate(r.created_at) : ""}
+                            img={r.cover_url}
+                            FallbackIcon={Icons.ShoppingCart}
+                            title={
+                              ordClean(r.product_name)
+                                ? `${r.product_name}${more}`
+                                : ""
+                            }
+                            meta={[
+                              ordClean(r.platform),
+                              ordClean(r.shop_name),
+                              r.quantity ? `Qty ${r.quantity}` : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                            price={
+                              r.order_type !== "direct"
+                                ? money(r.total_due_usd)
+                                : null
+                            }
+                            chip={
+                              <CnCustomerBadge
+                                status={cnCustomerDisplayStatus(r)}
+                                cancelled={cnIsCancelledUnpaid(r)}
+                              />
+                            }
+                            step={st}
+                            total={CN_ORDER_TABLE_STATUS_FLOW.length}
+                            finished={cnOrderTableStatus(r) === "Completed"}
+                            need={cnNeeds(r)}
+                            hint={tr(
+                              "Please pay this order so we can buy it for you.",
+                              "សូមបង់ប្រាក់ Order នេះ ដើម្បីឲ្យយើងទិញជូនអ្នក។",
+                            )}
+                            actionLabel={tr(
+                              `Pay · ${money(due)}`,
+                              `បង់ប្រាក់ · ${money(due)}`,
+                            )}
+                            onOpen={() =>
+                              nav(
+                                P(
+                                  "/cn-orders/" +
+                                    encodeURIComponent(r.order_id),
+                                ),
+                              )
+                            }
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                ),
+              )}
             </div>
           )}
         </div>
@@ -60534,6 +61060,42 @@ const CustomerApp = (() => {
             </div>
           </div>
 
+          {(() => {
+            const hs = cnOrderTableStatus(row);
+            const cancelled = cnIsCancelledUnpaid(row);
+            const tab = CN_TABS.find(
+              (x) => Array.isArray(x[3]) && x[3].includes(hs),
+            );
+            const pair = cancelled
+              ? ["Cancelled", "បានបោះបង់"]
+              : tab
+                ? [tab[1], tab[2]]
+                : hs === "Waiting Order Payment"
+                  ? ["Waiting Payment", "រង់ចាំបង់ប្រាក់"]
+                  : hs === "Approve Purchase"
+                    ? ["Approve Purchase", "កំពុងអនុម័តការទិញ"]
+                    : [hs, hs];
+            const st =
+              cancelled || hs === "Refund Order"
+                ? -1
+                : CN_ORDER_TABLE_STATUS_FLOW.indexOf(hs);
+            return (
+              <OrderStatusHero
+                label={tr(pair[0], pair[1])}
+                step={st}
+                total={CN_ORDER_TABLE_STATUS_FLOW.length}
+                finished={hs === "Completed"}
+                note={
+                  waitingPayment && canPayCnOrder
+                    ? tr("Waiting for your payment", "រង់ចាំការបង់ប្រាក់ពីអ្នក")
+                    : !waitingPayment && payableFees.length > 0
+                      ? tr("Please pay the shipping fee", "សូមបង់ថ្លៃដឹក")
+                      : ""
+                }
+              />
+            );
+          })()}
+
           <CustomerWarehouseCard
             code={khBranch}
             branches={branches}
@@ -60901,9 +61463,14 @@ const CustomerApp = (() => {
                 )}
             </Card>
           )}
+          {!(waitingPayment && canPayCnOrder) &&
+            !(!waitingPayment && payableFees.length > 0) && (
+              <OrderChatBtn alone />
+            )}
         </div>
         {waitingPayment && canPayCnOrder ? (
-          <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30">
+          <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex gap-2.5 items-stretch">
+            <OrderChatBtn />
             <Btn
               data-haptic
               loading={walletPayBusy}
@@ -60933,7 +61500,8 @@ const CustomerApp = (() => {
         ) : (
           !waitingPayment &&
           payableFees.length > 0 && (
-            <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30">
+            <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex gap-2.5 items-stretch">
+              <OrderChatBtn />
               <Btn
                 data-haptic
                 loading={shipPayBusy}
