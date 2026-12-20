@@ -48464,7 +48464,7 @@ const CustomerApp = (() => {
       const { data, error } = await supabase
         .from("air_orders")
         .select(
-          "id,order_id,customer_id,customer,shop_name,product_name,variant,quantity,items,tk,status,unit_price,total_due_usd,amount_paid_usd,payment_status,weight_kg,ship_fee_usd,ship_paid_usd,ship_pay_requested_at,service_fee_pct,service_fee_free,service_fee_usd,created_at,updated_at",
+          "id,order_id,customer_id,customer,shop_name,product_name,variant,quantity,items,tk,status,unit_price,total_due_usd,amount_paid_usd,payment_status,weight_kg,ship_fee_usd,ship_paid_usd,ship_pay_requested_at,service_fee_pct,service_fee_free,service_fee_usd,service_fee_fixed,created_at,updated_at",
         )
         .order("created_at", { ascending: false });
       if (!error) {
@@ -54794,7 +54794,9 @@ const CustomerApp = (() => {
                       label={
                         sf.free
                           ? tr("Service fee", "ថ្លៃសេវា")
-                          : `${tr("Service fee", "ថ្លៃសេវា")} (${sf.pct}%)`
+                          : sf.pct > 0
+                            ? `${tr("Service fee", "ថ្លៃសេវា")} (${sf.pct}%)`
+                            : tr("Service fee", "ថ្លៃសេវា")
                       }
                       value={
                         sf.free ? (
@@ -61489,7 +61491,7 @@ const CustomerApp = (() => {
           const { data: ex } = await supabase
             .from("cn_orders")
             .select(
-              "domestic_shipping_usd,service_fee_usd,service_fee_pct,service_fee_free,additional_services_total_usd",
+              "domestic_shipping_usd,service_fee_usd,service_fee_pct,service_fee_free,service_fee_fixed,additional_services_total_usd",
             )
             .eq("id", data.id)
             .maybeSingle();
@@ -61963,7 +61965,8 @@ const CustomerApp = (() => {
                       priceSvc > 0 && (
                         <CnPriceRow
                           label={
-                            Number(priceExtra?.service_fee_pct) > 0
+                            Number(priceExtra?.service_fee_pct) > 0 &&
+                            priceExtra?.service_fee_fixed == null
                               ? `${tr("Service fee", "ថ្លៃសេវា")} (${Number(priceExtra.service_fee_pct)}%)`
                               : tr("Service fee", "ថ្លៃសេវា")
                           }
@@ -68386,10 +68389,40 @@ const AIR_SHIP_STEPS = [
 function serviceFeeTiers(key) {
   const t = (getSystemSettings().shipping || {})[key]?.tiers;
   return (Array.isArray(t) ? t : [])
-    .map((x) => ({ from: Number(x?.from) || 0, pct: Number(x?.pct) || 0 }))
-    .filter((x) => x.from >= 0 && x.pct >= 0)
+    .map((x) => ({
+      from: Number(x?.from) || 0,
+      mode: x?.mode === "fixed" ? "fixed" : "pct",
+      pct: Number(x?.pct) || 0,
+      amount: Number(x?.amount) || 0,
+    }))
+    .filter((x) => x.from >= 0 && x.pct >= 0 && x.amount >= 0)
     .sort((a, b) => a.from - b.from);
 }
+// Service fee rule for a goods total: { mode: "pct", value: % } or
+// { mode: "fixed", value: USD }. null when Settings has no tier at all.
+function serviceFeeRuleFor(key, goods) {
+  const tiers = serviceFeeTiers(key);
+  if (!tiers.length) return null;
+  let rule = { mode: "pct", value: 0 };
+  for (const t of tiers)
+    if (Number(goods) + 1e-9 >= t.from)
+      rule =
+        t.mode === "fixed"
+          ? { mode: "fixed", value: t.amount }
+          : { mode: "pct", value: t.pct };
+  return rule;
+}
+function serviceFeeUsdOf(rule, goods) {
+  if (!rule) return 0;
+  const v = Number(rule.value) || 0;
+  return rule.mode === "fixed"
+    ? Math.round(v * 100) / 100
+    : Math.round((Number(goods) || 0) * v) / 100;
+}
+const serviceFeeText = (rule) =>
+  rule.mode === "fixed"
+    ? `$${Number(rule.value) || 0}`
+    : `${Number(rule.value) || 0}%`;
 // Parse Link: same tiers idea, key shipping.cnServiceFee (base = goods USD).
 // Returns null when no tier is set (the form then keeps the last % used).
 function cnServiceFeePctFor(goodsUsd) {
@@ -68414,14 +68447,15 @@ function airServiceFeePctFor(goodsTotal) {
 }
 function airServiceFeeOf(row) {
   const free = !!row?.service_fee_free;
-  const pct = Number(row?.service_fee_pct) || 0;
+  const fixed = row?.service_fee_fixed != null;
+  const pct = fixed ? 0 : Number(row?.service_fee_pct) || 0;
   const usd =
     row?.service_fee_usd != null
       ? Number(row.service_fee_usd) || 0
       : free
         ? 0
         : Math.round((Number(row?.unit_price) || 0) * pct) / 100;
-  return { free, pct, usd, show: free || pct > 0 || usd > 0 };
+  return { free, pct, usd, fixed, show: free || pct > 0 || usd > 0 };
 }
 function airShipSettings() {
   const s = getSystemSettings().shipping || {};
@@ -70608,6 +70642,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
   const [items, setItems] = useState(() => [airEmptyItem()]);
   const [note, setNote] = useState("");
   const [feePct, setFeePct] = useState("");
+  const [feeMode, setFeeMode] = useState("pct");
   const [feeFree, setFeeFree] = useState(false);
   const [feeTouched, setFeeTouched] = useState(false);
   const [currency, setCurrency] = useState("USD");
@@ -70627,6 +70662,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
     setItems([airEmptyItem()]);
     setNote("");
     setFeePct("");
+    setFeeMode("pct");
     setFeeFree(false);
     setFeeTouched(false);
     setCurrency(
@@ -70650,9 +70686,15 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
         0,
       ) * 100,
     ) / 100;
-  const autoPct = airServiceFeePctFor(goodsTotal);
-  const pctNum = feeTouched ? Number(feePct) || 0 : autoPct;
-  const feeUsd = feeFree ? 0 : Math.round(goodsTotal * pctNum) / 100;
+  const autoRule = serviceFeeRuleFor("airServiceFee", goodsTotal) || {
+    mode: "pct",
+    value: 0,
+  };
+  const rule = feeTouched
+    ? { mode: feeMode, value: Number(feePct) || 0 }
+    : autoRule;
+  const pctNum = rule.mode === "pct" ? rule.value : 0;
+  const feeUsd = feeFree ? 0 : serviceFeeUsdOf(rule, goodsTotal);
   if (!open) return null;
   async function submit(e) {
     e?.preventDefault?.();
@@ -70663,8 +70705,14 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
       );
     const built = airBuildItems(items);
     if (built.error) return setError(built.error);
-    if (!feeFree && (!Number.isFinite(pctNum) || pctNum < 0 || pctNum > 100))
+    if (
+      !feeFree &&
+      rule.mode === "pct" &&
+      (!Number.isFinite(pctNum) || pctNum < 0 || pctNum > 100)
+    )
       return setError("Service fee must be between 0 and 100 %.");
+    if (!feeFree && rule.mode === "fixed" && !(Number(rule.value) >= 0))
+      return setError("Service fee amount must be 0 or more.");
     setBusy(true);
     setError("");
     try {
@@ -70680,6 +70728,10 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
         shop_name: shop.trim() || null,
         ...built.summary,
         service_fee_pct: feeFree ? 0 : Math.round(pctNum * 100) / 100,
+        service_fee_fixed:
+          !feeFree && rule.mode === "fixed"
+            ? Math.round((Number(rule.value) || 0) * 100) / 100
+            : null,
         service_fee_free: !!feeFree,
         tk: null,
         status: "Order Processing",
@@ -70898,9 +70950,9 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
             <p className="text-xs text-slate-500">
               {feeTouched
                 ? "Changed by hand for this order."
-                : autoPct > 0
-                  ? `From Settings: goods total ${money(goodsTotal)} → ${autoPct}%.`
-                  : "No Settings tier matches this goods total (0%)."}
+                : autoRule.value > 0
+                  ? `From Settings: goods total ${money(goodsTotal)} → ${serviceFeeText(autoRule)}.`
+                  : "No Settings tier matches this goods total (no fee)."}
             </p>
           </div>
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
@@ -70915,21 +70967,36 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
         </div>
         <div className="grid gap-3 md:grid-cols-3">
           <div>
-            <label className={LABEL_CLS}>Service fee (%)</label>
-            <input
-              type="number"
-              min="0"
-              max="100"
-              step="0.01"
-              inputMode="decimal"
-              disabled={feeFree}
-              className={`${INPUT_CLS} disabled:bg-slate-50 disabled:text-slate-400`}
-              value={feeTouched ? feePct : String(autoPct)}
-              onChange={(e) => {
-                setFeeTouched(true);
-                setFeePct(e.target.value);
-              }}
-            />
+            <label className={LABEL_CLS}>Service fee</label>
+            <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2">
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                disabled={feeFree}
+                className={`${INPUT_CLS} min-w-0 disabled:bg-slate-50 disabled:text-slate-400`}
+                value={feeTouched ? feePct : String(autoRule.value)}
+                onChange={(e) => {
+                  if (!feeTouched) setFeeMode(autoRule.mode);
+                  setFeeTouched(true);
+                  setFeePct(e.target.value);
+                }}
+              />
+              <select
+                disabled={feeFree}
+                className={`${INPUT_CLS} px-2 disabled:bg-slate-50`}
+                value={rule.mode}
+                onChange={(e) => {
+                  if (!feeTouched) setFeePct(String(autoRule.value));
+                  setFeeTouched(true);
+                  setFeeMode(e.target.value);
+                }}
+              >
+                <option value="pct">%</option>
+                <option value="fixed">$</option>
+              </select>
+            </div>
             {feeTouched && !feeFree && (
               <button
                 type="button"
@@ -70939,7 +71006,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
                   setFeePct("");
                 }}
               >
-                Use Settings ({autoPct}%)
+                Use Settings ({serviceFeeText(autoRule)})
               </button>
             )}
           </div>
@@ -73422,9 +73489,10 @@ function AirShipmentDetailPage() {
         ...(airServiceFeeOf(row).show
           ? [
               {
-                label: airServiceFeeOf(row).free
-                  ? "Service Fee"
-                  : `Service Fee (${airServiceFeeOf(row).pct}%)`,
+                label:
+                  airServiceFeeOf(row).pct > 0
+                    ? `Service Fee (${airServiceFeeOf(row).pct}%)`
+                    : "Service Fee",
                 value: airServiceFeeOf(row).free
                   ? "Free"
                   : money(airServiceFeeOf(row).usd),
@@ -76325,6 +76393,7 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
   const [rate, setRate] = useState("");
   const [feePct, setFeePct] = useState("0");
   const [feeFree, setFeeFree] = useState(false);
+  const [feeMode, setFeeMode] = useState("pct");
   const [feeTouched, setFeeTouched] = useState(false);
   const [paidNow, setPaidNow] = useState(false);
   const [method, setMethod] = useState(CN_PAYMENT_METHODS[0]);
@@ -76373,6 +76442,7 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
     );
     setFeePct(String(lsRead("cb_cn_fee", "0") || "0"));
     setFeeFree(false);
+    setFeeMode("pct");
     setFeeTouched(false);
     setPaidNow(false);
     setMethod(CN_PAYMENT_METHODS[0]);
@@ -76405,12 +76475,13 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
     );
     return Math.round(sum * 100) / 100;
   })();
-  const autoFeePct = cnServiceFeePctFor(goodsUsdForFee);
-  const effFeePct = feeFree
-    ? "0"
-    : !feeTouched && autoFeePct != null
-      ? String(autoFeePct)
-      : feePct;
+  const autoRule = serviceFeeRuleFor("cnServiceFee", goodsUsdForFee);
+  const feeRule = feeFree
+    ? { mode: "pct", value: 0 }
+    : !feeTouched && autoRule
+      ? autoRule
+      : { mode: feeTouched ? feeMode : "pct", value: Number(feePct) || 0 };
+  const effFeePct = feeRule.mode === "pct" ? String(feeRule.value) : "0";
   const totals = (() => {
     const r = Number(rate) || 0;
     const round = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -76436,7 +76507,10 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
         : r > 0
           ? (Number(domShip) || 0) / r
           : 0;
-    const feeUsd = goodsUsd * ((Number(effFeePct) || 0) / 100);
+    const feeUsd =
+      feeRule.mode === "fixed"
+        ? Number(feeRule.value) || 0
+        : goodsUsd * ((Number(effFeePct) || 0) / 100);
     const totalQuantity = validLines.reduce((sum, item) => sum + item.q, 0);
     return {
       totalQuantity,
@@ -76568,6 +76642,10 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
           unit_price_usd: Number(item.unit_price_usd) || 0,
         })),
         service_fee_pct: fn,
+        service_fee_fixed:
+          !feeFree && feeRule.mode === "fixed"
+            ? Math.round((Number(feeRule.value) || 0) * 100) / 100
+            : null,
         service_fee_free: !!feeFree,
         service_fee_usd: totals.serviceFeeUsd,
         additional_services_total_usd: totals.additionalServicesUsd,
@@ -76600,6 +76678,7 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
           domestic_shipping_cny: 0,
           service_fee_pct: 0,
           service_fee_free: false,
+          service_fee_fixed: null,
           service_fee_usd: 0,
           total_due_usd: 0,
           payment_status: "Unpaid",
@@ -76687,7 +76766,7 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
         }
       }
       lsWrite("cb_cn_rate", String(rn));
-      if (!feeFree) lsWrite("cb_cn_fee", String(fn));
+      if (!feeFree && feeRule.mode === "pct") lsWrite("cb_cn_fee", String(fn));
       emitCBToast("ok", "Parse Link Order created", data.order_id);
       onSaved(data);
       onClose();
@@ -77106,7 +77185,7 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
         </div>
         <div className={isDirect ? "hidden" : ""}>
           <div className="flex items-center justify-between gap-2">
-            <label className={LABEL_CLS}>Service Fee %</label>
+            <label className={LABEL_CLS}>Service Fee</label>
             <label className="mb-1.5 inline-flex cursor-pointer items-center gap-1.5 text-xs font-bold text-emerald-700">
               <input
                 type="checkbox"
@@ -77117,31 +77196,46 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
               Free
             </label>
           </div>
-          <input
-            type="number"
-            min="0"
-            max="100"
-            step="0.01"
-            disabled={feeFree}
-            className={`${INPUT_CLS} disabled:bg-slate-50 disabled:text-slate-400`}
-            value={feeFree ? "0" : effFeePct}
-            onChange={(e) => {
-              setFeeTouched(true);
-              setFeePct(e.target.value);
-            }}
-          />
+          <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2">
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              disabled={feeFree}
+              className={`${INPUT_CLS} min-w-0 disabled:bg-slate-50 disabled:text-slate-400`}
+              value={feeFree ? "0" : String(feeRule.value)}
+              onChange={(e) => {
+                if (!feeTouched) setFeeMode(feeRule.mode);
+                setFeeTouched(true);
+                setFeePct(e.target.value);
+              }}
+            />
+            <select
+              disabled={feeFree}
+              className={`${INPUT_CLS} px-2 disabled:bg-slate-50`}
+              value={feeRule.mode}
+              onChange={(e) => {
+                if (!feeTouched) setFeePct(String(feeRule.value));
+                setFeeTouched(true);
+                setFeeMode(e.target.value);
+              }}
+            >
+              <option value="pct">%</option>
+              <option value="fixed">$</option>
+            </select>
+          </div>
           <p className="mt-1 text-[11px] leading-snug text-slate-500">
             {feeFree ? (
               "Free: no service fee on this order."
-            ) : feeTouched && autoFeePct != null ? (
+            ) : feeTouched && autoRule ? (
               <button
                 type="button"
                 className="font-semibold text-blue-600 hover:underline"
                 onClick={() => setFeeTouched(false)}
               >
-                Use Settings ({autoFeePct}%)
+                Use Settings ({serviceFeeText(autoRule)})
               </button>
-            ) : autoFeePct != null ? (
+            ) : autoRule ? (
               `From Settings (goods ${money(goodsUsdForFee)})`
             ) : (
               "Last % used"
@@ -78159,7 +78253,13 @@ function CnEditModal({ open, row, onClose, onSaved }) {
         : r > 0
           ? (Number(domShip) || 0) / r
           : 0;
-    const feeUsd = goodsUsd * ((Number(feePct) || 0) / 100);
+    const keepFixed =
+      row?.service_fee_fixed != null &&
+      !(Number(feePct) > 0) &&
+      !row?.service_fee_free;
+    const feeUsd = keepFixed
+      ? Number(row.service_fee_fixed) || 0
+      : goodsUsd * ((Number(feePct) || 0) / 100);
     return {
       productTotalCny: round(productTotalCny),
       serviceFeeUsd: round(feeUsd),
@@ -78249,7 +78349,9 @@ function CnEditModal({ open, row, onClose, onSaved }) {
           domestic_shipping_usd:
             pricingMode === "usd" ? Number(domShipUsd) || 0 : 0,
           service_fee_pct: Number(feePct) || 0,
-          ...(Number(feePct) > 0 ? { service_fee_free: false } : {}),
+          ...(Number(feePct) > 0
+            ? { service_fee_free: false, service_fee_fixed: null }
+            : {}),
           service_fee_usd: totals.serviceFeeUsd,
           total_due_usd: totals.totalDueUsd,
         });
@@ -83431,9 +83533,10 @@ function CnOrderDetailPage() {
                   ? [{ label: "Rate (CNY/USD)", value: row.cny_per_usd }]
                   : []),
                 {
-                  label: row.service_fee_free
-                    ? "Service fee"
-                    : `Service fee ${row.service_fee_pct ?? 0}%`,
+                  label:
+                    row.service_fee_free || row.service_fee_fixed != null
+                      ? "Service fee"
+                      : `Service fee ${row.service_fee_pct ?? 0}%`,
                   value: row.service_fee_free
                     ? "Free"
                     : money(row.service_fee_usd),
@@ -89647,7 +89750,7 @@ function SettingsPage() {
                 <React.Fragment key={feeKey}>
                   {section(
                     feeTitle,
-                    `Service fee = % of the goods total (USD). The highest row whose "From" is reached is used. Staff can still change the % or tick Free on each new ${feeWhat}. Example: from $0 → 3%, from $100 → 2%, from $500 → 1%.`,
+                    `Each row is a % of the goods total (USD) or a fixed $ amount. The highest row whose "From" is reached is used. Staff can still change it or tick Free on each new ${feeWhat}. Example: from $0 → $1 fixed, from $20 → 5%.`,
                     (() => {
                       const tiers = settings.shipping[feeKey]?.tiers || [];
                       const setTiers = (next) =>
@@ -89667,9 +89770,9 @@ function SettingsPage() {
                           {tiers.map((t, i) => (
                             <div
                               key={i}
-                              className="flex flex-wrap items-end gap-3"
+                              className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-start gap-3 rounded-xl border border-slate-100 bg-slate-50/60 p-3 sm:max-w-xl"
                             >
-                              <div className="w-44">
+                              <div className="min-w-0">
                                 {field(
                                   "From goods total",
                                   <input
@@ -89696,32 +89799,59 @@ function SettingsPage() {
                                   `${cur} and above`,
                                 )}
                               </div>
-                              <div className="w-40">
+                              <div className="min-w-0">
                                 {field(
                                   "Service fee",
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    max="100"
-                                    step="0.01"
-                                    className={input}
-                                    value={t.pct ?? 0}
-                                    onChange={(e) =>
-                                      setTiers(
-                                        tiers.map((x, j) =>
-                                          j === i
-                                            ? {
-                                                ...x,
-                                                pct: Number(
-                                                  e.target.value || 0,
-                                                ),
-                                              }
-                                            : x,
-                                        ),
-                                      )
-                                    }
-                                  />,
-                                  "%",
+                                  <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-2">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      step="0.01"
+                                      className={`${input} min-w-0`}
+                                      value={
+                                        t.mode === "fixed"
+                                          ? (t.amount ?? 0)
+                                          : (t.pct ?? 0)
+                                      }
+                                      onChange={(e) =>
+                                        setTiers(
+                                          tiers.map((x, j) =>
+                                            j === i
+                                              ? {
+                                                  ...x,
+                                                  [x.mode === "fixed"
+                                                    ? "amount"
+                                                    : "pct"]: Number(
+                                                    e.target.value || 0,
+                                                  ),
+                                                }
+                                              : x,
+                                          ),
+                                        )
+                                      }
+                                    />
+                                    <select
+                                      className={`${input} px-2`}
+                                      value={
+                                        t.mode === "fixed" ? "fixed" : "pct"
+                                      }
+                                      onChange={(e) =>
+                                        setTiers(
+                                          tiers.map((x, j) =>
+                                            j === i
+                                              ? { ...x, mode: e.target.value }
+                                              : x,
+                                          ),
+                                        )
+                                      }
+                                    >
+                                      <option value="pct">%</option>
+                                      <option value="fixed">$ fixed</option>
+                                    </select>
+                                  </div>,
+                                  t.mode === "fixed"
+                                    ? `${cur} per order`
+                                    : "% of goods total",
                                 )}
                               </div>
                               <button
@@ -89730,7 +89860,7 @@ function SettingsPage() {
                                 onClick={() =>
                                   setTiers(tiers.filter((_, j) => j !== i))
                                 }
-                                className="mb-6 grid h-11 w-11 place-items-center rounded-xl border border-slate-200 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                className="mt-[26px] grid h-11 w-11 place-items-center rounded-xl border border-slate-200 bg-white text-slate-400 hover:bg-red-50 hover:text-red-600"
                               >
                                 <Icons.Trash2 size={16} />
                               </button>
@@ -89744,7 +89874,10 @@ function SettingsPage() {
                                 ...tiers,
                                 {
                                   from: last ? Number(last.from || 0) + 100 : 0,
-                                  pct: last ? last.pct : 0,
+                                  mode:
+                                    last?.mode === "fixed" ? "fixed" : "pct",
+                                  pct: last ? last.pct || 0 : 0,
+                                  amount: last ? last.amount || 0 : 0,
                                 },
                               ]);
                             }}
@@ -96093,7 +96226,7 @@ function cnInvoiceHtml({
       if (o.service_fee_free) addExtra("Service Fee (Free)", dash, dash, 0);
       else if ((Number(o.service_fee_usd) || 0) > 0)
         addExtra(
-          Number(o.service_fee_pct) > 0
+          Number(o.service_fee_pct) > 0 && o.service_fee_fixed == null
             ? `Service Fee (${Number(o.service_fee_pct)}%)`
             : "Service Fee",
           dash,
@@ -96180,7 +96313,7 @@ function CnInvoiceModal({ row, onClose, air = false }) {
           : supabase
               .from("cn_orders")
               .select(
-                "id,order_id,customer,customer_id,product_name,product_url,shop_name,variant,quantity,total_due_usd,status,created_at,order_type,cn_order_items,pricing_mode,unit_price_cny,unit_price_usd,cny_per_usd,product_total_cny,domestic_shipping_cny,domestic_shipping_usd,service_fee_usd,service_fee_pct,service_fee_free,additional_services,additional_services_total_usd",
+                "id,order_id,customer,customer_id,product_name,product_url,shop_name,variant,quantity,total_due_usd,status,created_at,order_type,cn_order_items,pricing_mode,unit_price_cny,unit_price_usd,cny_per_usd,product_total_cny,domestic_shipping_cny,domestic_shipping_usd,service_fee_usd,service_fee_pct,service_fee_free,service_fee_fixed,additional_services,additional_services_total_usd",
               )
               .order("created_at", { ascending: false });
         query = row.customer_id
