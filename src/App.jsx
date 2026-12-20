@@ -6031,7 +6031,7 @@ function CustomerTermsCard({ indo = false, tr, Card }) {
     tr(t.title, t.titleKm || t.title) ||
     tr("Terms & Conditions", "លក្ខខណ្ឌ និងគោលការណ៍");
   const company = settings?.company || {};
-  const logo = company.logoUrl || company.logoDataUrl || "";
+  const logo = brandMarkSrc(company);
   const preview = String(body)
     .split("\n")
     .map((l) =>
@@ -22158,7 +22158,22 @@ let JZ_RT_STARTED = false;
 // Tables published to Supabase Realtime (see sql/part41_realtime_publication.sql).
 // BT Logistics app mark (pin + box) for the customer header lockup.
 const BT_MARK_ICON =
-  "data:image/jpeg;base64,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";
+  "data:image/jpeg;base64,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iFDrbtbmV1O4EDXRQAz+yoky+v5vNtgLbFcJDxMYPVpZjuWeDXblvvHQL0RWG48wdQ4pstbb6ynbNS1UZjkYeo7wehB0IPQhSzZLaSrol4qi3we6S6r6rl+XBstb20jd0nB8eR5nwTiRoIKueJX2PMFV+WuKKiz1nFJTn5SmqSNBPFrsfMciOh9y6lkgI2XVdhfUryhGvRlmMllMgNejKlNwksNHMXK2qZxEwklfb5QxpJK7nLrAdfmhimK203HHQw6SVdQBtFHryHtHkB7+QK+NRv6VjQlXrSxGKyxQoSrTUIrezPOz1lJJjq9sxDdIOKy0MvyMbxtUzD9rW8z3nQd6n3arcyigAA3PNdHgnCtFhu00lFR0zKempoxHFEwbNaP/ALn1JWWhcqbV7RVdavJVZboLdFdF9Xz+mCfWVpG1pKC48yoCoqkr51UWRdlU0RVBQFEVSqIAiIhUIiIAiIgCIiAIiIAiIgCIiAIiIUCIiAL5e0PaQeRX0iA0vndlJSZg4empSGw1kWstJU6bwyadfZPIj38wFAKrt1fYrlV2u4074KykkMUjHfRcP2jqD1BXrDNC2Zha4AgrUeYmQ9kx3WRVsoNNXRt4PTRtB429A4ddOhWy9iduHo+ba6y6b4eT+j5+e/qYnU9NV0u/D73zPPy22a5YpvFJZrXTumrKp/Axo2HiSegA3J6AL0DyZyposAYep6GFoklPylRUFujppSN3Hw6AdB71y5d5G2TAc0lTTsM9dKOB9RI0AhvPhaOg7+9bYiibEwNaNAF8ba7bPWWre2yqa+L+i5fn0xXTNOVqu9P7z+B9NYGtAHJV0VdU1Wt95lSipoqndEARV18FRUAREVQEREKhERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAf//Z";
+// Square brand mark (pin icon) for small square spots: header, label, favicon.
+// The uploaded company logo is a wide banner, so for BT the built-in mark is used.
+function brandMarkSrc(company) {
+  const logo = company?.logoUrl || company?.logoDataUrl || "";
+  return /^bt\b/i.test(String(company?.name || "").trim())
+    ? BT_MARK_ICON
+    : logo;
+}
+const BRAND_TAGLINE_KM = "សេវាដឹកជញ្ជូនទំនិញ រហ័ស សុវត្ថិភាព ទុកចិត្តបាន";
+// Print lockup for invoices: square mark + wordmark + tagline (same on every invoice).
+function brandPrintLockup(company, e = htmlEsc) {
+  const mark = brandMarkSrc(company);
+  const name = String(company?.name || "BT Logistics").trim();
+  return `<div style="display:flex;align-items:center;gap:12px;min-width:0">${mark ? `<img src="${e(mark)}" alt="" style="width:58px;height:58px;max-height:none;max-width:none;border-radius:14px;object-fit:cover;flex-shrink:0">` : ""}<div style="min-width:0;line-height:1.15"><div style="font-family:'Poppins','Inter',Arial,sans-serif;font-size:21px;font-weight:900;font-style:italic;letter-spacing:.3px;color:#14284b;white-space:nowrap">${e(name.toUpperCase())}</div><div style="font-size:11px;font-weight:600;color:#14284b;margin-top:3px;white-space:nowrap">${BRAND_TAGLINE_KM}</div><div style="font-size:8.5px;font-weight:800;letter-spacing:1.6px;color:#475569;margin-top:3px;white-space:nowrap">FAST · SAFE · RELIABLE DELIVERY</div></div></div>`;
+}
 const JZ_RT_TABLES = [
   "chat_threads",
   "packages",
@@ -26444,7 +26459,7 @@ function Sidebar({ open, onClose, collapsed = false, onToggleCollapse }) {
   const todo = useAdminTodoCounts(!!user);
   const systemSettings = useSystemSettings();
   const company = systemSettings.company || DEFAULT_SYSTEM_SETTINGS.company;
-  const sidebarLogo = company.logoUrl || company.logoDataUrl || "";
+  const sidebarLogo = brandMarkSrc(company);
   const [tip, setTip] = useState(null); // { label, top, left }
 
   // Tooltip only while the desktop sidebar is collapsed (labels are hidden).
@@ -34203,11 +34218,11 @@ function Login() {
       <div className="relative z-10 w-full max-w-[520px]">
         <div className="rounded-xl border border-white/80 bg-white/95 p-10 shadow-[0_10px_36px_rgba(15,23,42,0.12)]">
           <div className="mb-9 flex items-center gap-4">
-            {loginCompany.logoUrl || loginCompany.logoDataUrl ? (
+            {brandMarkSrc(loginCompany) ? (
               <img
-                src={loginCompany.logoUrl || loginCompany.logoDataUrl}
+                src={brandMarkSrc(loginCompany)}
                 alt={`${loginCompany.name || "Company"} logo`}
-                className="h-16 w-auto max-w-[220px] object-contain"
+                className="h-16 w-16 rounded-2xl object-cover shadow-sm"
               />
             ) : (
               <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-signal-blue">
@@ -40443,10 +40458,9 @@ function PrintLabelModal({
     phone: systemSettings.company.phone,
     email: systemSettings.company.email,
     address: systemSettings.company.address,
-    logoHtml:
-      systemSettings.company.logoUrl || systemSettings.company.logoDataUrl
-        ? `<img src="${systemSettings.company.logoUrl || systemSettings.company.logoDataUrl}" style="width:100%;height:100%;object-fit:contain"/>`
-        : LABEL_LOGO,
+    logoHtml: brandMarkSrc(systemSettings.company)
+      ? `<img src="${brandMarkSrc(systemSettings.company)}" style="width:100%;height:100%;object-fit:cover"/>`
+      : LABEL_LOGO,
   };
   const previewHtml = codes
     ? labelDocHtml(
@@ -60603,7 +60617,7 @@ const CustomerApp = (() => {
       else nav(P("/shipments/" + m.tk));
     };
     const company = useSystemSettings()?.company || {};
-    const logo = company.logoUrl || company.logoDataUrl || "";
+    const logo = brandMarkSrc(company);
     const brand = company.name || "BT Logistics";
     // Follow the visible height so the message box stays above the keyboard.
     const [h, setH] = useState(() =>
@@ -95779,7 +95793,7 @@ function invoiceHtml({ company, customer, rows, issuedBy, when }) {
   @page{size:A4;margin:16mm 14mm}
   *{box-sizing:border-box}
   body{font-family:'Inter','Noto Sans Khmer',Arial,sans-serif;font-size:14px;color:#111;margin:0}
-  .top{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;margin-bottom:22px}
+  .top{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px 16px;margin-bottom:22px}.top>h1{grid-row:2;grid-column:1/-1;padding-top:14px;border-top:3px solid #FDD803}
   .top .logo img{max-height:56px;max-width:190px;object-fit:contain}
   .top .logo b{font-size:20px}
   .top h1{font-size:20px;font-weight:500;margin:0;text-align:center}
@@ -95796,7 +95810,7 @@ function invoiceHtml({ company, customer, rows, issuedBy, when }) {
   .line{border-top:1px solid #d5d9e0;margin-top:20px}
 </style></head><body>
 <div class="top">
-  <div class="logo">${logo ? `<img src="${e(logo)}" alt="">` : `<b>${e(company?.name || "")}</b>`}</div>
+  <div class="logo">${brandPrintLockup(company, e)}</div>
   <h1>Invoice</h1>
   <div class="meta"><div><b>Date:</b> ${e(when)}</div><div><b>Issued By:</b> ${e(issuedBy)}</div></div>
 </div>
@@ -95861,9 +95875,9 @@ function shipmentInvoiceHtml({ company, customer, rows, issuedBy, when }) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>Shipment Invoice ${e(customer.code)}</title>
 <style>
 @page{size:A4;margin:16mm 14mm}*{box-sizing:border-box}body{font-family:'Inter','Noto Sans Khmer',Arial,sans-serif;font-size:14px;color:#111;margin:0}
-.top{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;margin-bottom:22px}.logo img{max-height:60px;max-width:200px;object-fit:contain}.logo b{font-size:20px}.top h1{font-size:22px;font-weight:600;margin:0;text-align:center}.meta{text-align:right;line-height:1.55}.cust{line-height:1.8;margin-bottom:16px;font-size:15px}
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px 16px;margin-bottom:22px}.top>h1{grid-row:2;grid-column:1/-1;padding-top:14px;border-top:3px solid #FDD803}.logo img{max-height:60px;max-width:200px;object-fit:contain}.logo b{font-size:20px}.top h1{font-size:22px;font-weight:600;margin:0;text-align:center}.meta{text-align:right;line-height:1.55}.cust{line-height:1.8;margin-bottom:16px;font-size:15px}
 table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:12px}th,td{border:1px solid #9aa3b5;padding:8px 5px;text-align:center;vertical-align:middle;overflow-wrap:anywhere}th{background:#f1f3f6;font-weight:700}.total{text-align:right;font-weight:700;padding-right:14px}.sum{font-weight:700}.sign{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;margin-top:34px;font-size:14px;font-weight:600}.sign div{padding-bottom:48px}.line{border-top:1px solid #d5d9e0;margin-top:18px}
-</style></head><body><div class="top"><div class="logo">${logo ? `<img src="${e(logo)}" alt="">` : `<b>${e(company?.name || "")}</b>`}</div><h1>Shipment Invoice</h1><div class="meta"><div><b>Date:</b> ${e(when)}</div><div><b>Issued By:</b> ${e(issuedBy)}</div></div></div>
+</style></head><body><div class="top"><div class="logo">${brandPrintLockup(company, e)}</div><h1>Shipment Invoice</h1><div class="meta"><div><b>Date:</b> ${e(when)}</div><div><b>Issued By:</b> ${e(issuedBy)}</div></div></div>
 <div class="cust"><div><b>Customer ID:</b> ${e(fmtCustomerId(customer.code))}</div><div><b>Customer Name:</b> ${e(customer.name)}</div><div><b>Phone Number:</b> ${e(customer.phone)}</div><div><b>Total Order:</b> ${rows.length}</div></div>
 <table><colgroup><col style="width:6%"><col style="width:20%"><col style="width:26%"><col style="width:10%"><col style="width:19%"><col style="width:19%"></colgroup><tr><th>#</th><th>Order ID</th><th>Tracking Number</th><th>Qty</th><th>Shipping Fee (USD)</th><th>Total (USD)</th></tr>
 ${body}<tr><td colspan="5" class="total">Total Amount</td><td class="sum">${usd(grand)}</td></tr></table><div class="sign"><div>Customer Signature</div><div>Employee Signature</div><div>Authorized Signature</div></div><div class="line"></div></body></html>`;
@@ -96014,7 +96028,7 @@ function airInvoiceHtml({ company, customer, rows, issuedBy, when }) {
   @page{size:A4;margin:16mm 14mm}
   *{box-sizing:border-box}
   body{font-family:'Inter','Noto Sans Khmer',Arial,sans-serif;font-size:15px;color:#111;margin:0}
-  .top{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;margin-bottom:22px}
+  .top{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px 16px;margin-bottom:22px}.top>h1{grid-row:2;grid-column:1/-1;padding-top:14px;border-top:3px solid #FDD803}
   .top .logo img{max-height:60px;max-width:200px;object-fit:contain}
   .top .logo b{font-size:20px}
   .top h1{font-size:22px;font-weight:500;margin:0;text-align:center}
@@ -96031,7 +96045,7 @@ function airInvoiceHtml({ company, customer, rows, issuedBy, when }) {
   .line{border-top:1px solid #d5d9e0;margin-top:20px}
 </style></head><body>
 <div class="top">
-  <div class="logo">${logo ? `<img src="${e(logo)}" alt="">` : `<b>${e(company?.name || "")}</b>`}</div>
+  <div class="logo">${brandPrintLockup(company, e)}</div>
   <h1>Invoice</h1>
   <div class="meta"><div><b>Date:</b> ${e(when)}</div><div><b>Issued By:</b> ${e(issuedBy)}</div></div>
 </div>
@@ -96287,9 +96301,9 @@ function cnInvoiceHtml({
   return `<!doctype html><html><head><meta charset="utf-8"><title>${e(title)} ${e(customer.code)}</title>
 <style>
 @page{size:A4;margin:16mm 14mm}*{box-sizing:border-box}body{font-family:'Inter','Noto Sans Khmer',Arial,sans-serif;font-size:14px;color:#111;margin:0}
-.top{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;margin-bottom:22px}.logo img{max-height:60px;max-width:200px;object-fit:contain}.logo b{font-size:20px}.top h1{font-size:22px;font-weight:600;margin:0;text-align:center}.meta{text-align:right;line-height:1.55}.cust{line-height:1.8;margin-bottom:16px;font-size:15px}
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px 16px;margin-bottom:22px}.top>h1{grid-row:2;grid-column:1/-1;padding-top:14px;border-top:3px solid #FDD803}.logo img{max-height:60px;max-width:200px;object-fit:contain}.logo b{font-size:20px}.top h1{font-size:22px;font-weight:600;margin:0;text-align:center}.meta{text-align:right;line-height:1.55}.cust{line-height:1.8;margin-bottom:16px;font-size:15px}
 table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:12px}th,td{border:1px solid #9aa3b5;padding:8px 5px;text-align:center;vertical-align:middle;overflow-wrap:anywhere}th{background:#f1f3f6;font-weight:700}.left{text-align:left}.total{text-align:right;font-weight:700;padding-right:14px}.sum{font-weight:700}.sign{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;margin-top:34px;font-size:14px;font-weight:600}.sign div{padding-bottom:48px}.line{border-top:1px solid #d5d9e0;margin-top:18px}
-</style></head><body><div class="top"><div class="logo">${logo ? `<img src="${e(logo)}" alt="">` : `<b>${e(company?.name || "")}</b>`}</div><h1>${e(title)}</h1><div class="meta"><div><b>Date:</b> ${e(when)}</div><div><b>Issued By:</b> ${e(issuedBy)}</div></div></div>
+</style></head><body><div class="top"><div class="logo">${brandPrintLockup(company, e)}</div><h1>${e(title)}</h1><div class="meta"><div><b>Date:</b> ${e(when)}</div><div><b>Issued By:</b> ${e(issuedBy)}</div></div></div>
 <div class="cust"><div><b>Customer ID:</b> ${e(fmtCustomerId(customer.code))}</div><div><b>Customer Name:</b> ${e(customer.name)}</div><div><b>Phone Number:</b> ${e(customer.phone)}</div><div><b>Total Order:</b> ${orders.length}</div></div>
 <table><colgroup>${widths.map((w) => `<col style="width:${w}%">`).join("")}</colgroup><tr>${head}</tr>
 ${rowsHtml}<tr><td colspan="${widths.length - 1}" class="total">Total Amount</td><td class="sum">${usd(grand)}</td></tr></table><div class="sign"><div>Customer Signature</div><div>Employee Signature</div><div>Authorized Signature</div></div><div class="line"></div></body></html>`;
@@ -110404,9 +110418,9 @@ function topUpInvoiceHtml({ company, customer, rows, issuedBy, when }) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>Top Up Invoice ${e(customer.code)}</title>
 <style>
 @page{size:A4;margin:16mm 14mm}*{box-sizing:border-box}body{font-family:'Inter','Noto Sans Khmer',Arial,sans-serif;font-size:14px;color:#111;margin:0}
-.top{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;margin-bottom:22px}.logo img{max-height:60px;max-width:200px;object-fit:contain}.logo b{font-size:20px}.top h1{font-size:22px;font-weight:600;margin:0;text-align:center}.meta{text-align:right;line-height:1.55}.cust{line-height:1.8;margin-bottom:16px;font-size:15px}
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px 16px;margin-bottom:22px}.top>h1{grid-row:2;grid-column:1/-1;padding-top:14px;border-top:3px solid #FDD803}.logo img{max-height:60px;max-width:200px;object-fit:contain}.logo b{font-size:20px}.top h1{font-size:22px;font-weight:600;margin:0;text-align:center}.meta{text-align:right;line-height:1.55}.cust{line-height:1.8;margin-bottom:16px;font-size:15px}
 table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:12px}th,td{border:1px solid #9aa3b5;padding:8px 5px;text-align:center;vertical-align:middle;overflow-wrap:anywhere}th{background:#f1f3f6;font-weight:700}.total{text-align:right;font-weight:700;padding-right:14px}.sum{font-weight:700}.sign{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;margin-top:34px;font-size:14px;font-weight:600}.sign div{padding-bottom:48px}.line{border-top:1px solid #d5d9e0;margin-top:18px}
-</style></head><body><div class="top"><div class="logo">${logo ? `<img src="${e(logo)}" alt="">` : `<b>${e(company?.name || "")}</b>`}</div><h1>Top Up Invoice</h1><div class="meta"><div><b>Date:</b> ${e(when)}</div><div><b>Issued By:</b> ${e(issuedBy)}</div></div></div>
+</style></head><body><div class="top"><div class="logo">${brandPrintLockup(company, e)}</div><h1>Top Up Invoice</h1><div class="meta"><div><b>Date:</b> ${e(when)}</div><div><b>Issued By:</b> ${e(issuedBy)}</div></div></div>
 <div class="cust"><div><b>Customer ID:</b> ${e(customer.code)}</div><div><b>Customer Name:</b> ${e(customer.name)}</div><div><b>Phone Number:</b> ${e(customer.phone)}</div></div>
 <table><colgroup><col style="width:6%"><col style="width:16%"><col style="width:20%"><col style="width:15%"><col style="width:25%"><col style="width:18%"></colgroup><tr><th>#</th><th>Reference</th><th>Date (ICT)</th><th>Source</th><th>Note</th><th>Top Up Amount (USD)</th></tr>
 ${body}<tr><td colspan="5" class="total">Total Amount</td><td class="sum">${usd(grand)}</td></tr></table><div class="sign"><div>Customer Signature</div><div>Employee Signature</div><div>Authorized Signature</div></div><div class="line"></div></body></html>`;
@@ -120245,7 +120259,7 @@ html.cb-admin-dark body .cb-app .jz-pro-stat.is-grand .cbx-kpi-ico,html.cb-admin
 function BrandHead() {
   const company = useSystemSettings()?.company;
   const name = company?.name || "";
-  const logo = company?.logoUrl || company?.logoDataUrl || "";
+  const logo = brandMarkSrc(company);
   useEffect(() => {
     if (name) document.title = name;
   }, [name]);
@@ -120722,8 +120736,7 @@ function StaffLangProvider({ children }) {
 
 function StaffBrandMark({ size = 44 }) {
   const settings = useSystemSettings();
-  const logo =
-    settings?.company?.logoUrl || settings?.company?.logoDataUrl || "";
+  const logo = brandMarkSrc(settings?.company);
   return logo ? (
     <img
       src={logo}
