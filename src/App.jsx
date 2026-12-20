@@ -96138,6 +96138,20 @@ function cnInvoiceHtml({
   // has a TK / a Cambodia shipping fee, so early-stage invoices stay compact.
   const hasTk = orders.some((o) => (tksByOrder[String(o.id)] || []).length);
   const hasFee = orders.some((o) => feesOf(o).length);
+  // Buying-service fee gets its own column (on the order's first line) instead
+  // of an extra row under the products.
+  const svcOf = (o) => {
+    if (feesOf(o).length) return null;
+    if (o.service_fee_free) return { amt: 0, note: "Free" };
+    const amt = Number(o.service_fee_usd) || 0;
+    if (amt <= 0) return null;
+    const pct = Number(o.service_fee_pct) || 0;
+    return {
+      amt,
+      note: o.service_fee_fixed == null && pct > 0 ? `${pct}%` : "",
+    };
+  };
+  const hasSvc = showGoods && orders.some((o) => svcOf(o));
   let lineNo = 0; // running 1, 2, 3 ... per real product line
   let grand = 0;
   const dash = "—";
@@ -96179,8 +96193,18 @@ function cnInvoiceHtml({
         first && shipOnly
           ? `${usd(feeTotal)}<div style="font-size:10px;color:${feeAllPaid ? "#15803d" : "#b91c1c"}">${feeAllPaid ? "Paid" : "Unpaid"}</div>`
           : dash;
-      const cells = (lead, unit, amount, fee, total) =>
-        `${lead}${showGoods ? `<td>${unit}</td><td>${amount}</td>` : ""}${hasFee ? `<td>${fee}</td>` : ""}<td>${usd(total)}</td></tr>`;
+      const svc = svcOf(o);
+      const svcAmt = svc ? svc.amt : 0;
+      const svcTd = (j) =>
+        !hasSvc
+          ? ""
+          : j === 0
+            ? `<td rowspan="${rawItems.length}">${svc ? `${usd(svc.amt)}${svc.note ? `<div style="font-size:10px;color:${svc.note === "Free" ? "#15803d" : "#64748b"}">${svc.note}</div>` : ""}` : dash}</td>`
+            : j < 0
+              ? `<td>${dash}</td>`
+              : "";
+      const cells = (lead, unit, amount, fee, total, sv = "") =>
+        `${lead}${showGoods ? `<td>${unit}</td><td>${amount}</td>${sv}` : ""}${hasFee ? `<td>${fee}</td>` : ""}<td>${usd(total)}</td></tr>`;
 
       const lines = rawItems.map((item, j) => {
         const q = Number(item.quantity) || 1;
@@ -96198,7 +96222,11 @@ function cnInvoiceHtml({
           .filter(Boolean)
           .join(" · ");
         lineNo += 1;
-        const total = shipOnly ? (j === 0 ? feeDue : 0) : amount;
+        const total = shipOnly
+          ? j === 0
+            ? feeDue
+            : 0
+          : amount + (j === 0 ? svcAmt : 0);
         grand += total;
         // TK belongs to the order/package, not to each product: print it once
         // and merge it down across this order's product lines.
@@ -96206,14 +96234,14 @@ function cnInvoiceHtml({
           hasTk && j === 0
             ? `<td rowspan="${rawItems.length}">${tkCell}</td>`
             : "";
-        return `<tr><td>${lineNo}</td><td>${e(o.order_id || dash)}</td>${tdTk}<td class="left">${e(product)}</td><td>${e(q)}</td>${cells("", shipOnly ? dash : usd(unitUsd), shipOnly ? dash : usd(amount), feeCell(j === 0), total)}`;
+        return `<tr><td>${lineNo}</td><td>${e(o.order_id || dash)}</td>${tdTk}<td class="left">${e(product)}</td><td>${e(q)}</td>${cells("", shipOnly ? dash : usd(unitUsd), shipOnly ? dash : usd(amount), feeCell(j === 0), total, svcTd(j))}`;
       });
       if (shipOnly) return lines.join(""); // goods extras were paid with the order
       const extra = [];
       const addExtra = (label, qty, unit, amount) => {
         grand += amount;
         extra.push(
-          `<tr><td>${dash}</td><td>${e(o.order_id || dash)}</td>${hasTk ? `<td>${dash}</td>` : ""}<td class="left">${label}</td><td>${qty}</td>${cells("", unit, usd(amount), dash, amount)}`,
+          `<tr><td>${dash}</td><td>${e(o.order_id || dash)}</td>${hasTk ? `<td>${dash}</td>` : ""}<td class="left">${label}</td><td>${qty}</td>${cells("", unit, usd(amount), dash, amount, svcTd(-1))}`,
         );
       };
       const shipUsd =
@@ -96223,16 +96251,6 @@ function cnInvoiceHtml({
             ? (Number(o.domestic_shipping_cny) || 0) / rate
             : 0;
       if (shipUsd > 0) addExtra("China Shipping", dash, dash, shipUsd);
-      if (o.service_fee_free) addExtra("Service Fee (Free)", dash, dash, 0);
-      else if ((Number(o.service_fee_usd) || 0) > 0)
-        addExtra(
-          Number(o.service_fee_pct) > 0 && o.service_fee_fixed == null
-            ? `Service Fee (${Number(o.service_fee_pct)}%)`
-            : "Service Fee",
-          dash,
-          dash,
-          Number(o.service_fee_usd),
-        );
       (Array.isArray(o.additional_services)
         ? o.additional_services
         : []
@@ -96259,6 +96277,7 @@ function cnInvoiceHtml({
     ["Qty", 6],
     showGoods && ["Unit Price (USD)", 10],
     showGoods && ["Amount (USD)", 10],
+    hasSvc && ["Service Fee (USD)", 10],
     hasFee && ["Shipping Fee (USD)", 11],
     ["Total (USD)", 10],
   ].filter(Boolean);
