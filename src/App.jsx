@@ -40032,8 +40032,9 @@ function TrackingHistoryModal({ open, onClose, steps, status, indo = false }) {
 // មាន 2 Packageឡើងទៅ → 1 / 2, 2 / 2 … ហើយចុច Prev / Next ដើម្បីប្តូរទៅស្លាកផ្សេង
 // ឬ Print All ម្តងAll។   Needs:  npm i jsbarcode qrcode
 // Label size: change LABEL_W_MM / LABEL_H_MM to match your sticker roll.
-const LABEL_W_MM = 120;
-const LABEL_H_MM = 100;
+// Standard 4x6 inch thermal label (portrait), fits every 4-inch label printer.
+const LABEL_W_MM = 100;
+const LABEL_H_MM = 150;
 
 async function buildLabelCodes(tk) {
   const [{ default: JsBarcode }, { default: QRCode }] = await Promise.all([
@@ -40142,40 +40143,40 @@ const LABEL_CSS = `
   *{box-sizing:border-box}
   html,body{margin:0;padding:0;background:#fff;overflow:hidden}
   body{font-family:'Inter','Noto Sans Khmer','Khmer OS Battambang',Arial,sans-serif;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact;line-height:1.15}
-  .page{width:${LABEL_W_MM}mm;height:${LABEL_H_MM}mm;padding:3mm;display:flex;flex-direction:column;gap:1.8mm;page-break-after:always;overflow:hidden}
+  .page{width:${LABEL_W_MM}mm;height:${LABEL_H_MM}mm;padding:3.5mm;display:flex;flex-direction:column;gap:2.2mm;page-break-after:always;overflow:hidden}
   .page:last-child{page-break-after:auto}
-  .cap{font-size:2mm;font-weight:700;letter-spacing:.25mm;color:#555;text-transform:uppercase}
-  .hd{display:flex;align-items:center;justify-content:space-between;gap:2mm;background:#111;color:#fff;border-radius:1.6mm;padding:1.4mm 1.6mm 1.4mm 1.4mm}
-  .brand{display:flex;align-items:center;gap:2mm;min-width:0}
-  .logo{width:8.5mm;height:8.5mm;border-radius:1.2mm;background:#FFE248;overflow:hidden;flex:none}
-  .bn{font-weight:900;font-size:4mm;letter-spacing:.35mm;line-height:1;text-transform:uppercase}
-  .bs{font-size:2mm;letter-spacing:.3mm;color:#FFE248;margin-top:.6mm}
-  .hd .sub{font-size:1.9mm;color:#ddd}
-  .tag{background:#FFE248;color:#111;font-weight:900;font-size:2.6mm;letter-spacing:.3mm;padding:1.1mm 2.4mm;border-radius:1mm;white-space:nowrap}
-  .hero{display:flex;align-items:stretch;gap:2mm}
-  .who{flex:1;min-width:0;border-left:1.4mm solid #FFE248;padding-left:2mm;display:flex;flex-direction:column;justify-content:center}
-  .uid{font-weight:900;font-size:12mm;line-height:.95;letter-spacing:-.3mm}
-  .nm{font-weight:700;font-size:3.2mm;margin-top:.8mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .dest{width:40mm;border:.45mm solid #111;border-radius:1.6mm;padding:1.2mm 2mm;display:flex;flex-direction:column;justify-content:center}
-  .dest .dv{font-weight:800;font-size:3.8mm;line-height:1.15;word-break:break-word}
-  .dest .dc{font-size:2.3mm;color:#555;font-weight:600}
-  .shelf{width:15mm;background:#111;color:#FFE248;border-radius:1.6mm;display:flex;flex-direction:column;align-items:center;justify-content:center}
-  .shelf .cap{color:#fff;font-size:1.8mm}
-  .shelf .sv{font-weight:900;font-size:6.5mm;line-height:1}
-  .barbox{border-top:.3mm dashed #111;border-bottom:.3mm dashed #111;padding:1.3mm 0 1mm}
-  .bar{padding:0 4mm}
-  .bar svg{display:block;width:100%;height:11.5mm}
-  .tk{text-align:center;font-family:'SFMono-Regular',Menlo,Consolas,monospace;font-weight:800;font-size:4mm;letter-spacing:.8mm;margin-top:.8mm;background:none}
-  .grid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr 1.25fr 20mm;grid-template-rows:1fr 1fr 1fr;gap:.25mm;background:#111;border:.25mm solid #111;border-radius:1.2mm;overflow:hidden}
-  .grid>div{background:#fff;padding:.9mm 1.6mm;min-width:0;display:flex;flex-direction:column;justify-content:center}
-  .v{font-weight:800;font-size:3.2mm;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .v.sm{font-size:2.8mm;white-space:normal}
-  .sub{font-size:2mm;color:#666;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .cap{font-size:2.3mm;font-weight:700;letter-spacing:.25mm;color:#555;text-transform:uppercase}
+  .hd{display:flex;align-items:center;justify-content:space-between;gap:2mm;background:#111;color:#fff;border-radius:2mm;padding:1.8mm 2mm 1.8mm 1.8mm}
+  .brand{display:flex;align-items:center;gap:2.4mm;min-width:0}
+  .logo{width:11mm;height:11mm;border-radius:1.8mm;background:#FFE248;overflow:hidden;flex:none}
+  .bn{font-weight:900;font-size:5mm;letter-spacing:.35mm;line-height:1;text-transform:uppercase;white-space:nowrap}
+  .bs{font-size:2.4mm;letter-spacing:.3mm;color:#FFE248;margin-top:.8mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .hd .sub{font-size:2.1mm;color:#ddd}
+  .tag{background:#FFE248;color:#111;font-weight:900;font-size:3.2mm;letter-spacing:.3mm;padding:1.4mm 2.6mm;border-radius:1.2mm;white-space:nowrap}
+  .hero{display:grid;grid-template-columns:1fr auto;gap:2.2mm}
+  .who{grid-column:1 / -1;min-width:0;border-left:1.8mm solid #FFE248;padding-left:2.6mm;display:flex;flex-direction:column;justify-content:center}
+  .uid{font-weight:900;font-size:19mm;line-height:.95;letter-spacing:-.4mm}
+  .nm{font-weight:700;font-size:4mm;margin-top:1.2mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dest{min-width:0;border:.5mm solid #111;border-radius:2mm;padding:1.6mm 2.6mm;display:flex;flex-direction:column;justify-content:center}
+  .dest .dv{font-weight:800;font-size:5mm;line-height:1.1;word-break:break-word}
+  .dest .dc{font-size:2.8mm;color:#555;font-weight:600;margin-top:.4mm}
+  .shelf{width:26mm;background:#111;color:#FFE248;border-radius:2mm;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:1.2mm 0}
+  .shelf .cap{color:#fff;font-size:2.2mm}
+  .shelf .sv{font-weight:900;font-size:9mm;line-height:1}
+  .barbox{border-top:.3mm dashed #111;border-bottom:.3mm dashed #111;padding:1.8mm 0 1.4mm}
+  .bar{padding:0 3mm}
+  .bar svg{display:block;width:100%;height:19mm}
+  .tk{text-align:center;font-family:'SFMono-Regular',Menlo,Consolas,monospace;font-weight:800;font-size:5mm;letter-spacing:.8mm;margin-top:1mm;background:none}
+  .grid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr 1fr;grid-template-rows:repeat(4,1fr);gap:.25mm;background:#111;border:.25mm solid #111;border-radius:1.4mm;overflow:hidden}
+  .grid>div{background:#fff;padding:1mm 1.8mm;min-width:0;display:flex;flex-direction:column;justify-content:center}
+  .v{font-weight:800;font-size:3.5mm;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .v.sm{font-size:3mm;white-space:normal}
+  .sub{font-size:2.2mm;color:#666;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .span2{grid-column:span 2}
-  .qr{grid-column:4;grid-row:1 / span 2;align-items:center}
-  .qr svg{width:14mm;height:14mm;display:block}
-  .qr .cap{font-size:1.6mm;margin-top:.5mm;text-align:center}
-  .ft{display:flex;justify-content:space-between;font-size:1.9mm;letter-spacing:.4mm;color:#444;font-weight:700;text-transform:uppercase}
+  .qr{grid-column:3;grid-row:1 / span 2;align-items:center}
+  .qr svg{width:19mm;height:19mm;display:block}
+  .qr .cap{font-size:1.9mm;margin-top:.6mm;text-align:center}
+  .ft{display:flex;justify-content:space-between;font-size:2.2mm;letter-spacing:.4mm;color:#444;font-weight:700;text-transform:uppercase}
 `;
 
 function indoLabelMeasure(weight, pkg) {
@@ -40220,7 +40221,7 @@ function labelPageHtml(d, codes, brand = {}) {
     ${cell(e(d.measureCap), d.measureVal, d.measureSub)}
     ${brand.showFreight !== false ? cell("Freight", d.price, d.priceSub || "Total Freight") : blank}
     ${brand.showMethod !== false && d.shipMethod ? cell("Shipping", d.shipMethod.toUpperCase(), method) : blank}
-    ${cell("Route", `${d.origin} → ${d.branchCode}`, d.routeSub || "China → Cambodia")}
+    ${cell("Route", `${d.origin} → ${d.branchCode}`, d.routeSub || "China → Cambodia", "", "sm")}
     ${d.extraCell ? cell(e(d.extraCell.cap), d.extraCell.val, d.extraCell.sub) : brand.showContainer !== false ? cell("Container", d.containerNo, d.containerSub) : blank}
   </div>
   <div class="ft"><span>${e(brand.name || "BT Logistics")}</span><span>Handle with care</span></div>
@@ -54911,6 +54912,8 @@ const CustomerApp = (() => {
                 status={row.status}
                 history={history}
                 refundReason={row.refund_reason}
+                cancelled={airIsCancelled(row)}
+                createdAt={row.created_at}
                 tr={tr}
                 lab={(x) => airTx(lang, x)}
                 fmt={fmtDateTime}
@@ -55003,7 +55006,15 @@ const CustomerApp = (() => {
                     {tr("Paid — payment completed", "បានបង់ប្រាក់រួចរាល់")}
                   </p>
                 )}
-              {refunded && (
+              {airIsCancelled(row) && (
+                <p className="mt-3 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold px-3 py-2.5">
+                  {tr(
+                    "This order was cancelled before payment. You were not charged.",
+                    "Order នេះត្រូវបានបោះបង់មុនពេលបង់ប្រាក់។ អ្នកមិនត្រូវបានកាត់ប្រាក់ទេ។",
+                  )}
+                </p>
+              )}
+              {refunded && !airIsCancelled(row) && (
                 <p className="mt-3 rounded-xl bg-red-50 text-red-700 text-sm font-semibold px-3 py-2.5">
                   {tr(
                     "This order has been refunded.",
@@ -62239,7 +62250,16 @@ const CustomerApp = (() => {
                     {tr("Paid — payment completed", "បានបង់ប្រាក់រួចរាល់")}
                   </p>
                 )}
+              {!waitingPayment && cnIsCancelledUnpaid(row) && (
+                <p className="mt-3 rounded-xl bg-slate-100 text-slate-700 text-sm font-semibold px-3 py-2.5">
+                  {tr(
+                    "This order was cancelled before payment. You were not charged.",
+                    "Order នេះត្រូវបានបោះបង់មុនពេលបង់ប្រាក់។ អ្នកមិនត្រូវបានកាត់ប្រាក់ទេ។",
+                  )}
+                </p>
+              )}
               {!waitingPayment &&
+                !cnIsCancelledUnpaid(row) &&
                 (String(row.payment_status || "").toLowerCase() ===
                   "refunded" ||
                   cnNormalizeStatus(row.status) === "Refund Order") && (
@@ -68726,8 +68746,11 @@ function AirStatusTimeline({
   fmt = formatDbTimestamp,
   // Admin only: show who made each step (" · staff email"), like Parse Link.
   showBy = false,
+  cancelled,
+  createdAt,
 }) {
   const normalizedStatus = canonicalAirStatus(status);
+  const isCancelled = cancelled ?? airIsCancelled(row);
   const refundEntry = [...history]
     .reverse()
     .find((x) => canonicalAirStatus(x.status) === AIR_ORDER_TERMINAL);
@@ -68736,19 +68759,24 @@ function AirStatusTimeline({
   const isComplete = normalizedStatus === "Complete Order";
   const payTracked = !!row?.payment_status;
   const waiting = payTracked && airNeedsPayment(row);
-  const flow = payTracked
-    ? [AIR_WAITING_PAYMENT, ...AIR_ORDER_STATUS_FLOW]
-    : AIR_ORDER_STATUS_FLOW;
+  // Cancelled before payment: only "Waiting Order Payment" -> Cancelled.
+  const flow = isCancelled
+    ? [AIR_WAITING_PAYMENT]
+    : payTracked
+      ? [AIR_WAITING_PAYMENT, ...AIR_ORDER_STATUS_FLOW]
+      : AIR_ORDER_STATUS_FLOW;
   const sortedHistory = [...history].sort(
     (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0),
   );
-  const current = isRefunded
-    ? -1
-    : isComplete
-      ? flow.length
-      : waiting
-        ? 0
-        : airStatusIndex(normalizedStatus) + (payTracked ? 1 : 0);
+  const current = isCancelled
+    ? 1
+    : isRefunded
+      ? -1
+      : isComplete
+        ? flow.length
+        : waiting
+          ? 0
+          : airStatusIndex(normalizedStatus) + (payTracked ? 1 : 0);
   return (
     <div
       className="space-y-1"
@@ -68762,8 +68790,10 @@ function AirStatusTimeline({
         // paid order) = when it was paid. A step not reached yet shows no time.
         const h =
           label === AIR_WAITING_PAYMENT
-            ? sortedHistory[0] ||
-              (row?.created_at ? { created_at: row.created_at } : null)
+            ? (createdAt || row?.created_at) &&
+              (isCancelled || !sortedHistory[0])
+              ? { created_at: createdAt || row?.created_at }
+              : sortedHistory[0] || null
             : !done && !active
               ? null
               : label === "Order Processing" && payTracked
@@ -68827,7 +68857,7 @@ function AirStatusTimeline({
       {normalizedStatus === AIR_ORDER_TERMINAL && (
         <div className="flex gap-3.5" role="listitem">
           <div className="w-8 h-8 rounded-full bg-red-500 text-white grid place-items-center shrink-0">
-            {airIsCancelled(row) ? (
+            {isCancelled ? (
               <Icons.X size={14} />
             ) : (
               <Icons.RotateCcw size={14} />
@@ -68835,21 +68865,19 @@ function AirStatusTimeline({
           </div>
           <div className="min-w-0">
             <p className="font-semibold text-sm text-red-700">
-              {airIsCancelled(row)
-                ? tr("Cancelled", "បានបោះបង់")
-                : lab("Refund Order")}
+              {isCancelled ? tr("Cancelled", "បានបោះបង់") : lab("Refund Order")}
             </p>
             <p className="text-xs text-slate-500 mt-0.5">
               {refundEntry?.created_at
                 ? `${fmt(refundEntry.created_at)}${showBy && refundEntry.created_by ? ` · ${refundEntry.created_by}` : ""}`
-                : airIsCancelled(row)
+                : isCancelled
                   ? tr("Cancelled", "បានបោះបង់")
                   : tr("Refunded", "បានសងប្រាក់វិញ")}
             </p>
             {refundNote && (
               <div className="mt-2 rounded-xl bg-red-50 border border-red-100 px-3 py-2">
                 <p className="text-[10px] font-bold uppercase tracking-wide text-red-400">
-                  {airIsCancelled(row)
+                  {isCancelled
                     ? tr("Cancel Reason", "មូលហេតុបោះបង់")
                     : tr("Refund Reason", "មូលហេតុសងប្រាក់")}
                 </p>
@@ -79423,17 +79451,22 @@ function CnStatusTimeline({
     (h) => h.event === "status" && h.status === CN_ORDER_TERMINAL,
   );
 
-  const timelineSteps = flow
-    .map((s, i) => ({
-      status: s,
-      flowIndex: i,
-    }))
-    .filter(({ status: s, flowIndex: i }) => {
-      // Direct purchases can bypass purchasing milestones when no timestamp
-      // exists, preserving the existing direct-order workflow behavior.
-      if (isDirect && i < 2 && !timeOf(s)) return false;
-      return true;
-    });
+  // Cancelled before the customer paid: the order never reached Order
+  // Processing, so show only "Waiting Order Payment" (created) -> Cancelled.
+  const cancelledUnpaid = refunded && cnIsCancelledUnpaid(row);
+  const timelineSteps = cancelledUnpaid
+    ? [{ status: "Waiting Order Payment", flowIndex: 0 }]
+    : flow
+        .map((s, i) => ({
+          status: s,
+          flowIndex: i,
+        }))
+        .filter(({ status: s, flowIndex: i }) => {
+          // Direct purchases can bypass purchasing milestones when no timestamp
+          // exists, preserving the existing direct-order workflow behavior.
+          if (isDirect && i < 2 && !timeOf(s)) return false;
+          return true;
+        });
 
   const cv = customerView;
   // Staff view: hold the whole timeline until the scanner lookup AND the
@@ -79466,9 +79499,14 @@ function CnStatusTimeline({
         `}</style>
       )}
       {timelineSteps.map(({ status: s, flowIndex: i }, displayIndex) => {
-        const t =
-          timeOf(s) || (s === "Order Processing" ? row.created_at : null);
-        const done = refunded ? !!timeOf(s) : i < flowIndex || isComplete;
+        const t = cancelledUnpaid
+          ? row.created_at
+          : timeOf(s) || (s === "Order Processing" ? row.created_at : null);
+        const done = cancelledUnpaid
+          ? true
+          : refunded
+            ? !!timeOf(s)
+            : i < flowIndex || isComplete;
         const active = !refunded && !isComplete && i === flowIndex;
         const isLastVisible =
           displayIndex === timelineSteps.length - 1 && !refunded;
@@ -79550,7 +79588,7 @@ function CnStatusTimeline({
                     : `text-[15px] font-medium leading-6 ${active ? "text-blue-700" : done ? "text-slate-900" : "text-slate-400"}`
                 }
               >
-                {cnStageLabel(s)}
+                {cancelledUnpaid ? s : cnStageLabel(s)}
               </p>
               {t && !cv ? (
                 <p className="text-sm text-slate-600 mt-0.5">
@@ -79582,11 +79620,15 @@ function CnStatusTimeline({
       {refunded && (
         <div className="flex gap-3">
           <span className="w-6 h-6 rounded-full grid place-items-center bg-red-500 text-white shrink-0">
-            <Icons.RotateCcw size={12} />
+            {cancelledUnpaid ? (
+              <Icons.X size={12} />
+            ) : (
+              <Icons.RotateCcw size={12} />
+            )}
           </span>
           <div>
             <p className="text-sm font-semibold text-red-700">
-              {cnIsCancelledUnpaid(row) ? "Cancelled" : CN_ORDER_TERMINAL}
+              {cancelledUnpaid ? "Cancelled" : CN_ORDER_TERMINAL}
             </p>
             {refundEntry?.created_at && (
               <p className="text-xs text-slate-500 mt-0.5">
