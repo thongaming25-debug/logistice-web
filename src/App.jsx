@@ -2787,6 +2787,13 @@ const DEFAULT_SYSTEM_SETTINGS = {
     airIndoRatePerKg: 0,
     airIndoMinKg: 0,
     airIndoChargeAt: "Received at Indonesia Warehouse",
+    // AIR buying service fee tiers: goods total from $X → Y % (part51).
+    airServiceFee: { tiers: [] },
+    // Parse Link buying service fee tiers (base = goods in USD).
+    cnServiceFee: { tiers: [] },
+    // Exchange rates set by the company (Settings → Shipping & Pricing).
+    idrPerUsd: 0, // AIR Indonesia: prices typed in Rupiah → USD
+    cnyPerUsd: 0, // Parse Link: default CNY per 1 USD on a new order
     effectiveDate: new Date().toISOString().slice(0, 10),
     policyName: "Default Shipping Policy",
   },
@@ -48457,7 +48464,7 @@ const CustomerApp = (() => {
       const { data, error } = await supabase
         .from("air_orders")
         .select(
-          "id,order_id,customer_id,customer,shop_name,product_name,variant,quantity,items,tk,status,unit_price,total_due_usd,amount_paid_usd,payment_status,weight_kg,ship_fee_usd,ship_paid_usd,ship_pay_requested_at,created_at,updated_at",
+          "id,order_id,customer_id,customer,shop_name,product_name,variant,quantity,items,tk,status,unit_price,total_due_usd,amount_paid_usd,payment_status,weight_kg,ship_fee_usd,ship_paid_usd,ship_pay_requested_at,service_fee_pct,service_fee_free,service_fee_usd,created_at,updated_at",
         )
         .order("created_at", { ascending: false });
       if (!error) {
@@ -54775,10 +54782,38 @@ const CustomerApp = (() => {
                 label={tr("Quantity", "ចំនួន")}
                 value={`${qtyTotal} ${tr("Items", "មុខ")}`}
               />
-              <CnPriceRow
-                label={tr("Product price", "តម្លៃទំនិញ")}
-                value={money(grand)}
-              />
+              {(() => {
+                const sf = airServiceFeeOf(row);
+                return sf.show ? (
+                  <>
+                    <CnPriceRow
+                      label={tr("Product price", "តម្លៃទំនិញ")}
+                      value={money(Number(row.unit_price) || 0)}
+                    />
+                    <CnPriceRow
+                      label={
+                        sf.free
+                          ? tr("Service fee", "ថ្លៃសេវា")
+                          : `${tr("Service fee", "ថ្លៃសេវា")} (${sf.pct}%)`
+                      }
+                      value={
+                        sf.free ? (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                            {tr("Free", "ឥតគិតថ្លៃ")}
+                          </span>
+                        ) : (
+                          money(sf.usd)
+                        )
+                      }
+                    />
+                  </>
+                ) : (
+                  <CnPriceRow
+                    label={tr("Product price", "តម្លៃទំនិញ")}
+                    value={money(grand)}
+                  />
+                );
+              })()}
               {/* Shipping fee sits in the same list as the product price, like a
                   Shipment: amount only (no weight / rate per KG for the customer). */}
               {hasShipFee && (
@@ -61454,7 +61489,7 @@ const CustomerApp = (() => {
           const { data: ex } = await supabase
             .from("cn_orders")
             .select(
-              "domestic_shipping_usd,service_fee_usd,additional_services_total_usd",
+              "domestic_shipping_usd,service_fee_usd,service_fee_pct,service_fee_free,additional_services_total_usd",
             )
             .eq("id", data.id)
             .maybeSingle();
@@ -61915,11 +61950,26 @@ const CustomerApp = (() => {
                         value={money(priceAddl)}
                       />
                     )}
-                    {priceSvc > 0 && (
+                    {priceExtra?.service_fee_free ? (
                       <CnPriceRow
                         label={tr("Service fee", "ថ្លៃសេវា")}
-                        value={money(priceSvc)}
+                        value={
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                            {tr("Free", "ឥតគិតថ្លៃ")}
+                          </span>
+                        }
                       />
+                    ) : (
+                      priceSvc > 0 && (
+                        <CnPriceRow
+                          label={
+                            Number(priceExtra?.service_fee_pct) > 0
+                              ? `${tr("Service fee", "ថ្លៃសេវា")} (${Number(priceExtra.service_fee_pct)}%)`
+                              : tr("Service fee", "ថ្លៃសេវា")
+                          }
+                          value={money(priceSvc)}
+                        />
+                      )
                     )}
                   </>
                 )}
@@ -68330,6 +68380,49 @@ const AIR_SHIP_STEPS = [
   "Received at Indonesia Warehouse",
   "Received at Cambodia Warehouse",
 ];
+// AIR buying service fee (sql/part51). Tiers in Settings → Shipping &
+// Pricing: goods total from $X → Y%. The order stores the % (or Free); the
+// database computes service_fee_usd and adds it to total_due_usd.
+function serviceFeeTiers(key) {
+  const t = (getSystemSettings().shipping || {})[key]?.tiers;
+  return (Array.isArray(t) ? t : [])
+    .map((x) => ({ from: Number(x?.from) || 0, pct: Number(x?.pct) || 0 }))
+    .filter((x) => x.from >= 0 && x.pct >= 0)
+    .sort((a, b) => a.from - b.from);
+}
+// Parse Link: same tiers idea, key shipping.cnServiceFee (base = goods USD).
+// Returns null when no tier is set (the form then keeps the last % used).
+function cnServiceFeePctFor(goodsUsd) {
+  const tiers = serviceFeeTiers("cnServiceFee");
+  if (!tiers.length) return null;
+  let pct = 0;
+  for (const t of tiers) if (Number(goodsUsd) + 1e-9 >= t.from) pct = t.pct;
+  return pct;
+}
+function airServiceFeeTiers() {
+  const t = (getSystemSettings().shipping || {}).airServiceFee?.tiers;
+  return (Array.isArray(t) ? t : [])
+    .map((x) => ({ from: Number(x?.from) || 0, pct: Number(x?.pct) || 0 }))
+    .filter((x) => x.from >= 0 && x.pct >= 0)
+    .sort((a, b) => a.from - b.from);
+}
+function airServiceFeePctFor(goodsTotal) {
+  let pct = 0;
+  for (const t of airServiceFeeTiers())
+    if (Number(goodsTotal) + 1e-9 >= t.from) pct = t.pct;
+  return pct;
+}
+function airServiceFeeOf(row) {
+  const free = !!row?.service_fee_free;
+  const pct = Number(row?.service_fee_pct) || 0;
+  const usd =
+    row?.service_fee_usd != null
+      ? Number(row.service_fee_usd) || 0
+      : free
+        ? 0
+        : Math.round((Number(row?.unit_price) || 0) * pct) / 100;
+  return { free, pct, usd, show: free || pct > 0 || usd > 0 };
+}
 function airShipSettings() {
   const s = getSystemSettings().shipping || {};
   return {
@@ -70165,6 +70258,12 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
 // air_orders.items holds the lines; product_name / variant / quantity /
 // unit_price (= order total) stay filled as a summary for lists, invoices
 // and the payment total.
+function fxRates() {
+  const s = getSystemSettings().shipping || {};
+  return { idr: Number(s.idrPerUsd) || 0, cny: Number(s.cnyPerUsd) || 0 };
+}
+const fmtIdr = (n) =>
+  `Rp ${Math.round(Number(n) || 0).toLocaleString("en-US")}`;
 const airEmptyItem = () => ({
   product_name: "",
   product_url: "",
@@ -70232,6 +70331,12 @@ function airBuildItems(formItems) {
       quantity: q,
       unit_price_usd: unit,
       line_total_usd: Math.round(q * unit * 100) / 100,
+      ...(f.unit_price_idr !== undefined && f.unit_price_idr !== ""
+        ? {
+            unit_price_idr: Number(f.unit_price_idr) || 0,
+            idr_per_usd: Number(f.idr_per_usd) || null,
+          }
+        : {}),
     });
   }
   if (!items.length) return { error: "Add at least one item." };
@@ -70250,11 +70355,58 @@ function airBuildItems(formItems) {
     },
   };
 }
-function AirItemsEditor({ items, setItems, withFiles = false }) {
+function AirItemsEditor({
+  items,
+  setItems,
+  withFiles = false,
+  currency = "USD",
+  setCurrency,
+  idrRate = 0,
+}) {
   const setField = (index, field, value) =>
     setItems((list) =>
       list.map((x, i) => (i === index ? { ...x, [field]: value } : x)),
     );
+  const isIdr = currency === "IDR";
+  const toUsd = (idr) =>
+    idrRate > 0 && idr !== "" && Number.isFinite(Number(idr))
+      ? String(Math.round((Number(idr) / idrRate) * 100) / 100)
+      : "";
+  const setIdr = (index, value) =>
+    setItems((list) =>
+      list.map((x, i) =>
+        i === index
+          ? {
+              ...x,
+              unit_price_idr: value,
+              idr_per_usd: idrRate || null,
+              unit_price_usd: toUsd(value),
+            }
+          : x,
+      ),
+    );
+  const switchCurrency = (cur) => {
+    if (!setCurrency || cur === currency) return;
+    setCurrency(cur);
+    setItems((list) =>
+      list.map((x) => {
+        if (cur === "IDR") {
+          const idr =
+            x.unit_price_usd !== "" && idrRate > 0
+              ? String(Math.round(Number(x.unit_price_usd) * idrRate))
+              : "";
+          return {
+            ...x,
+            unit_price_idr: idr,
+            idr_per_usd: idrRate || null,
+            unit_price_usd: toUsd(idr),
+          };
+        }
+        const { unit_price_idr, idr_per_usd, ...rest } = x;
+        return rest;
+      }),
+    );
+  };
   const totalQty = items.reduce((n, x) => n + (Number(x.quantity) || 0), 0);
   const total = items.reduce(
     (n, x) => n + (Number(x.quantity) || 0) * (Number(x.unit_price_usd) || 0),
@@ -70269,6 +70421,31 @@ function AirItemsEditor({ items, setItems, withFiles = false }) {
             Different items can have different quantities and unit prices.
           </p>
         </div>
+        {setCurrency && (
+          <div className="ml-auto flex flex-col items-end gap-1">
+            <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
+              {["USD", "IDR"].map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => switchCurrency(c)}
+                  className={`h-8 rounded-md px-3 text-xs font-bold ${currency === c ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}
+                >
+                  {c === "IDR" ? "IDR (Rp)" : "USD ($)"}
+                </button>
+              ))}
+            </div>
+            {isIdr && (
+              <span
+                className={`text-[11px] font-semibold ${idrRate > 0 ? "text-slate-500" : "text-red-600"}`}
+              >
+                {idrRate > 0
+                  ? `1 USD = ${fmtIdr(idrRate)} (Settings)`
+                  : "Set the IDR rate in Settings first"}
+              </span>
+            )}
+          </div>
+        )}
         <button
           type="button"
           onClick={() => setItems((list) => [...list, airEmptyItem()])}
@@ -70340,24 +70517,58 @@ function AirItemsEditor({ items, setItems, withFiles = false }) {
                   onChange={(e) => setField(index, "quantity", e.target.value)}
                 />
               </div>
-              <div>
-                <label className={LABEL_CLS}>Unit Price (USD) *</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  className={INPUT_CLS}
-                  value={item.unit_price_usd}
-                  onChange={(e) =>
-                    setField(index, "unit_price_usd", e.target.value)
-                  }
-                  placeholder="0.00"
-                />
-              </div>
+              {isIdr ? (
+                <div>
+                  <label className={LABEL_CLS}>Unit Price (IDR) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    className={INPUT_CLS}
+                    value={item.unit_price_idr ?? ""}
+                    onChange={(e) => setIdr(index, e.target.value)}
+                    placeholder="0"
+                  />
+                  <span className="mt-1 block text-[11px] font-semibold text-slate-500">
+                    ={" "}
+                    {item.unit_price_usd !== ""
+                      ? money(item.unit_price_usd)
+                      : "$—"}{" "}
+                    / unit
+                  </span>
+                </div>
+              ) : (
+                <div>
+                  <label className={LABEL_CLS}>Unit Price (USD) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className={INPUT_CLS}
+                    value={item.unit_price_usd}
+                    onChange={(e) =>
+                      setField(index, "unit_price_usd", e.target.value)
+                    }
+                    placeholder="0.00"
+                  />
+                </div>
+              )}
               <div className="flex flex-col justify-end">
                 <span className={LABEL_CLS}>Line Subtotal</span>
                 <b className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800">
                   {money(sub)}
+                  {isIdr &&
+                    item.unit_price_idr !== "" &&
+                    item.unit_price_idr != null && (
+                      <span className="ml-1.5 text-xs font-semibold text-slate-400">
+                        (
+                        {fmtIdr(
+                          (Number(item.quantity) || 0) *
+                            (Number(item.unit_price_idr) || 0),
+                        )}
+                        )
+                      </span>
+                    )}
                 </b>
               </div>
             </div>
@@ -70396,6 +70607,11 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
   const [shop, setShop] = useState("");
   const [items, setItems] = useState(() => [airEmptyItem()]);
   const [note, setNote] = useState("");
+  const [feePct, setFeePct] = useState("");
+  const [feeFree, setFeeFree] = useState(false);
+  const [feeTouched, setFeeTouched] = useState(false);
+  const [currency, setCurrency] = useState("USD");
+  const idrRate = fxRates().idr;
   const [nextNo, setNextNo] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -70410,6 +70626,14 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
     setShop("");
     setItems([airEmptyItem()]);
     setNote("");
+    setFeePct("");
+    setFeeFree(false);
+    setFeeTouched(false);
+    setCurrency(
+      lsRead("cb_air_cur", "USD") === "IDR" && fxRates().idr > 0
+        ? "IDR"
+        : "USD",
+    );
     setBusy(false);
     setError("");
     let alive = true;
@@ -70418,12 +70642,29 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
       alive = false;
     };
   }, [open]);
+  const goodsTotal =
+    Math.round(
+      items.reduce(
+        (n, x) =>
+          n + (Number(x.quantity) || 0) * (Number(x.unit_price_usd) || 0),
+        0,
+      ) * 100,
+    ) / 100;
+  const autoPct = airServiceFeePctFor(goodsTotal);
+  const pctNum = feeTouched ? Number(feePct) || 0 : autoPct;
+  const feeUsd = feeFree ? 0 : Math.round(goodsTotal * pctNum) / 100;
   if (!open) return null;
   async function submit(e) {
     e?.preventDefault?.();
     if (!customer) return setError("Please select a Customer.");
+    if (currency === "IDR" && !(idrRate > 0))
+      return setError(
+        "Set the IDR per 1 USD rate in Settings → Shipping & Pricing first.",
+      );
     const built = airBuildItems(items);
     if (built.error) return setError(built.error);
+    if (!feeFree && (!Number.isFinite(pctNum) || pctNum < 0 || pctNum > 100))
+      return setError("Service fee must be between 0 and 100 %.");
     setBusy(true);
     setError("");
     try {
@@ -70438,6 +70679,8 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
         shop_order_id: shopOrderId.trim() || null,
         shop_name: shop.trim() || null,
         ...built.summary,
+        service_fee_pct: feeFree ? 0 : Math.round(pctNum * 100) / 100,
+        service_fee_free: !!feeFree,
         tk: null,
         status: "Order Processing",
         note: note.trim() || null,
@@ -70497,6 +70740,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
         };
         airOrderLocalWrite([saved, ...airOrderLocalRows()]);
       }
+      lsWrite("cb_air_cur", currency);
       emitCBToast("ok", "AIR Indonesia Order created", saved.order_id);
       onSaved(saved);
       onClose();
@@ -70641,7 +70885,78 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
         items={items}
         setItems={setItems}
         withFiles={!!supabase}
+        currency={currency}
+        setCurrency={setCurrency}
+        idrRate={idrRate}
       />
+      <section className="rounded-xl border border-slate-200 p-3 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h4 className="text-sm font-bold text-slate-800">
+              Service Fee (buying service)
+            </h4>
+            <p className="text-xs text-slate-500">
+              {feeTouched
+                ? "Changed by hand for this order."
+                : autoPct > 0
+                  ? `From Settings: goods total ${money(goodsTotal)} → ${autoPct}%.`
+                  : "No Settings tier matches this goods total (0%)."}
+            </p>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-emerald-600"
+              checked={feeFree}
+              onChange={(e) => setFeeFree(e.target.checked)}
+            />
+            Free (no service fee)
+          </label>
+        </div>
+        <div className="grid gap-3 md:grid-cols-3">
+          <div>
+            <label className={LABEL_CLS}>Service fee (%)</label>
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="0.01"
+              inputMode="decimal"
+              disabled={feeFree}
+              className={`${INPUT_CLS} disabled:bg-slate-50 disabled:text-slate-400`}
+              value={feeTouched ? feePct : String(autoPct)}
+              onChange={(e) => {
+                setFeeTouched(true);
+                setFeePct(e.target.value);
+              }}
+            />
+            {feeTouched && !feeFree && (
+              <button
+                type="button"
+                className="mt-1 text-xs font-semibold text-blue-600 hover:underline"
+                onClick={() => {
+                  setFeeTouched(false);
+                  setFeePct("");
+                }}
+              >
+                Use Settings ({autoPct}%)
+              </button>
+            )}
+          </div>
+          <div>
+            <label className={LABEL_CLS}>Service fee (USD)</label>
+            <div className="flex h-11 items-center rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-bold text-slate-900">
+              {feeFree ? "Free" : money(feeUsd)}
+            </div>
+          </div>
+          <div>
+            <label className={LABEL_CLS}>Customer pays (goods + fee)</label>
+            <div className="flex h-11 items-center rounded-xl border border-blue-200 bg-blue-50 px-3 text-sm font-extrabold text-blue-700">
+              {money(goodsTotal + feeUsd)}
+            </div>
+          </div>
+        </div>
+      </section>
       <div>
         <label className={LABEL_CLS}>Note</label>
         <textarea
@@ -73104,6 +73419,18 @@ function AirShipmentDetailPage() {
           label: "Goods (USD)",
           value: row.unit_price != null ? money(row.unit_price) : "—",
         },
+        ...(airServiceFeeOf(row).show
+          ? [
+              {
+                label: airServiceFeeOf(row).free
+                  ? "Service Fee"
+                  : `Service Fee (${airServiceFeeOf(row).pct}%)`,
+                value: airServiceFeeOf(row).free
+                  ? "Free"
+                  : money(airServiceFeeOf(row).usd),
+              },
+            ]
+          : []),
         {
           label: "Weight",
           value:
@@ -75997,6 +76324,8 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
   const [additionalServices, setAdditionalServices] = useState([]);
   const [rate, setRate] = useState("");
   const [feePct, setFeePct] = useState("0");
+  const [feeFree, setFeeFree] = useState(false);
+  const [feeTouched, setFeeTouched] = useState(false);
   const [paidNow, setPaidNow] = useState(false);
   const [method, setMethod] = useState(CN_PAYMENT_METHODS[0]);
   const [ref, setRef] = useState("");
@@ -76037,8 +76366,14 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
     setDomShipUsd("");
     setAdditionalServices([]);
     // the last rate / fee % used are remembered so staff don't retype them
-    setRate(String(lsRead("cb_cn_rate", "") || ""));
+    setRate(
+      String(
+        fxRates().cny > 0 ? fxRates().cny : lsRead("cb_cn_rate", "") || "",
+      ),
+    );
     setFeePct(String(lsRead("cb_cn_fee", "0") || "0"));
+    setFeeFree(false);
+    setFeeTouched(false);
     setPaidNow(false);
     setMethod(CN_PAYMENT_METHODS[0]);
     setRef("");
@@ -76053,6 +76388,29 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
     const unit = Number(item.unit_price_usd) || 0;
     return sum + q * unit;
   }, 0);
+  // Service fee %: Settings tier for this goods total (unless typed by hand),
+  // or 0 when Free. No tiers in Settings = the last % used (old behaviour).
+  const goodsUsdForFee = (() => {
+    const r = Number(rate) || 0;
+    const sum = lineItems.reduce(
+      (n, it) =>
+        n +
+        (Number(it.quantity) || 0) *
+          (pricingMode === "usd"
+            ? Number(it.unit_price_usd) || 0
+            : r > 0
+              ? (Number(it.unit_price_cny) || 0) / r
+              : 0),
+      0,
+    );
+    return Math.round(sum * 100) / 100;
+  })();
+  const autoFeePct = cnServiceFeePctFor(goodsUsdForFee);
+  const effFeePct = feeFree
+    ? "0"
+    : !feeTouched && autoFeePct != null
+      ? String(autoFeePct)
+      : feePct;
   const totals = (() => {
     const r = Number(rate) || 0;
     const round = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -76078,7 +76436,7 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
         : r > 0
           ? (Number(domShip) || 0) / r
           : 0;
-    const feeUsd = goodsUsd * ((Number(feePct) || 0) / 100);
+    const feeUsd = goodsUsd * ((Number(effFeePct) || 0) / 100);
     const totalQuantity = validLines.reduce((sum, item) => sum + item.q, 0);
     return {
       totalQuantity,
@@ -76104,7 +76462,7 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
             ? 0
             : Number(domShipUsd)
           : 0,
-      fn = feePct === "" ? 0 : Number(feePct);
+      fn = effFeePct === "" ? 0 : Number(effFeePct);
     if (!supabase) return setError("Supabase is not connected.");
     if (!customer) return setError("Please select a Customer.");
     if (!lineItems.length) return setError("Add at least one product item.");
@@ -76210,6 +76568,7 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
           unit_price_usd: Number(item.unit_price_usd) || 0,
         })),
         service_fee_pct: fn,
+        service_fee_free: !!feeFree,
         service_fee_usd: totals.serviceFeeUsd,
         additional_services_total_usd: totals.additionalServicesUsd,
         total_due_usd: totals.totalDueUsd,
@@ -76240,6 +76599,7 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
           product_total_cny: 0,
           domestic_shipping_cny: 0,
           service_fee_pct: 0,
+          service_fee_free: false,
           service_fee_usd: 0,
           total_due_usd: 0,
           payment_status: "Unpaid",
@@ -76327,7 +76687,7 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
         }
       }
       lsWrite("cb_cn_rate", String(rn));
-      lsWrite("cb_cn_fee", String(fn));
+      if (!feeFree) lsWrite("cb_cn_fee", String(fn));
       emitCBToast("ok", "Parse Link Order created", data.order_id);
       onSaved(data);
       onClose();
@@ -76716,6 +77076,21 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
             onChange={(e) => setRate(e.target.value)}
             placeholder="e.g. 7.20"
           />
+          {fxRates().cny > 0 && (
+            <p className="mt-1 text-[11px] text-slate-500">
+              {Number(rate) === fxRates().cny ? (
+                "From Settings"
+              ) : (
+                <button
+                  type="button"
+                  className="font-semibold text-blue-600 hover:underline"
+                  onClick={() => setRate(String(fxRates().cny))}
+                >
+                  Use Settings ({fxRates().cny})
+                </button>
+              )}
+            </p>
+          )}
         </div>
         <div className={isDirect || pricingMode !== "usd" ? "hidden" : ""}>
           <label className={LABEL_CLS}>China Shipping (USD)</label>
@@ -76730,16 +77105,49 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
           />
         </div>
         <div className={isDirect ? "hidden" : ""}>
-          <label className={LABEL_CLS}>Service Fee %</label>
+          <div className="flex items-center justify-between gap-2">
+            <label className={LABEL_CLS}>Service Fee %</label>
+            <label className="mb-1.5 inline-flex cursor-pointer items-center gap-1.5 text-xs font-bold text-emerald-700">
+              <input
+                type="checkbox"
+                className="h-3.5 w-3.5 accent-emerald-600"
+                checked={feeFree}
+                onChange={(e) => setFeeFree(e.target.checked)}
+              />
+              Free
+            </label>
+          </div>
           <input
             type="number"
             min="0"
             max="100"
             step="0.01"
-            className={INPUT_CLS}
-            value={feePct}
-            onChange={(e) => setFeePct(e.target.value)}
+            disabled={feeFree}
+            className={`${INPUT_CLS} disabled:bg-slate-50 disabled:text-slate-400`}
+            value={feeFree ? "0" : effFeePct}
+            onChange={(e) => {
+              setFeeTouched(true);
+              setFeePct(e.target.value);
+            }}
           />
+          <p className="mt-1 text-[11px] leading-snug text-slate-500">
+            {feeFree ? (
+              "Free: no service fee on this order."
+            ) : feeTouched && autoFeePct != null ? (
+              <button
+                type="button"
+                className="font-semibold text-blue-600 hover:underline"
+                onClick={() => setFeeTouched(false)}
+              >
+                Use Settings ({autoFeePct}%)
+              </button>
+            ) : autoFeePct != null ? (
+              `From Settings (goods ${money(goodsUsdForFee)})`
+            ) : (
+              "Last % used"
+            )}
+            {!feeFree && ` · ${money(totals.serviceFeeUsd)}`}
+          </p>
         </div>
       </div>
 
@@ -77841,6 +78249,7 @@ function CnEditModal({ open, row, onClose, onSaved }) {
           domestic_shipping_usd:
             pricingMode === "usd" ? Number(domShipUsd) || 0 : 0,
           service_fee_pct: Number(feePct) || 0,
+          ...(Number(feePct) > 0 ? { service_fee_free: false } : {}),
           service_fee_usd: totals.serviceFeeUsd,
           total_due_usd: totals.totalDueUsd,
         });
@@ -83022,8 +83431,12 @@ function CnOrderDetailPage() {
                   ? [{ label: "Rate (CNY/USD)", value: row.cny_per_usd }]
                   : []),
                 {
-                  label: `Service fee ${row.service_fee_pct ?? 0}%`,
-                  value: money(row.service_fee_usd),
+                  label: row.service_fee_free
+                    ? "Service fee"
+                    : `Service fee ${row.service_fee_pct ?? 0}%`,
+                  value: row.service_fee_free
+                    ? "Free"
+                    : money(row.service_fee_usd),
                 },
                 ...(Number(row.additional_services_total_usd) > 0
                   ? [
@@ -89179,8 +89592,172 @@ function SettingsPage() {
                       />,
                       "KG (0 = no minimum)",
                     )}
+                    {field(
+                      "Exchange Rate (Rupiah)",
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        className={input}
+                        value={settings.shipping.idrPerUsd ?? 0}
+                        onChange={(e) =>
+                          setShip({ idrPerUsd: Number(e.target.value || 0) })
+                        }
+                      />,
+                      "IDR per 1 USD · staff can type AIR prices in Rupiah",
+                    )}
                   </div>,
                 )}
+              {section(
+                "Parse Link (China) — Exchange Rate",
+                "Default CNY per 1 USD on every new Parse Link order priced in CNY. Staff can still change it on one order.",
+                <div className="max-w-xs">
+                  {field(
+                    "Exchange Rate (Yuan)",
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.0001"
+                      className={input}
+                      value={settings.shipping.cnyPerUsd ?? 0}
+                      onChange={(e) =>
+                        setShip({ cnyPerUsd: Number(e.target.value || 0) })
+                      }
+                    />,
+                    "CNY per 1 USD (0 = last rate used)",
+                  )}
+                </div>,
+              )}
+              {[
+                ...(AIR_ENABLED
+                  ? [
+                      [
+                        "airServiceFee",
+                        "AIR Indonesia — Service Fee (buying service)",
+                        "AIR order",
+                      ],
+                    ]
+                  : []),
+                [
+                  "cnServiceFee",
+                  "Parse Link (China) — Service Fee (buying service)",
+                  "Parse Link order",
+                ],
+              ].map(([feeKey, feeTitle, feeWhat]) => (
+                <React.Fragment key={feeKey}>
+                  {section(
+                    feeTitle,
+                    `Service fee = % of the goods total (USD). The highest row whose "From" is reached is used. Staff can still change the % or tick Free on each new ${feeWhat}. Example: from $0 → 3%, from $100 → 2%, from $500 → 1%.`,
+                    (() => {
+                      const tiers = settings.shipping[feeKey]?.tiers || [];
+                      const setTiers = (next) =>
+                        setShip({
+                          [feeKey]: {
+                            ...(settings.shipping[feeKey] || {}),
+                            tiers: next,
+                          },
+                        });
+                      return (
+                        <div className="space-y-3">
+                          {tiers.length === 0 && (
+                            <p className="text-sm text-slate-500">
+                              No tiers yet: staff type the % on each order.
+                            </p>
+                          )}
+                          {tiers.map((t, i) => (
+                            <div
+                              key={i}
+                              className="flex flex-wrap items-end gap-3"
+                            >
+                              <div className="w-44">
+                                {field(
+                                  "From goods total",
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    className={input}
+                                    value={t.from ?? 0}
+                                    onChange={(e) =>
+                                      setTiers(
+                                        tiers.map((x, j) =>
+                                          j === i
+                                            ? {
+                                                ...x,
+                                                from: Number(
+                                                  e.target.value || 0,
+                                                ),
+                                              }
+                                            : x,
+                                        ),
+                                      )
+                                    }
+                                  />,
+                                  `${cur} and above`,
+                                )}
+                              </div>
+                              <div className="w-40">
+                                {field(
+                                  "Service fee",
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    max="100"
+                                    step="0.01"
+                                    className={input}
+                                    value={t.pct ?? 0}
+                                    onChange={(e) =>
+                                      setTiers(
+                                        tiers.map((x, j) =>
+                                          j === i
+                                            ? {
+                                                ...x,
+                                                pct: Number(
+                                                  e.target.value || 0,
+                                                ),
+                                              }
+                                            : x,
+                                        ),
+                                      )
+                                    }
+                                  />,
+                                  "%",
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                aria-label="Remove"
+                                onClick={() =>
+                                  setTiers(tiers.filter((_, j) => j !== i))
+                                }
+                                className="mb-6 grid h-11 w-11 place-items-center rounded-xl border border-slate-200 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              >
+                                <Icons.Trash2 size={16} />
+                              </button>
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const last = tiers[tiers.length - 1];
+                              setTiers([
+                                ...tiers,
+                                {
+                                  from: last ? Number(last.from || 0) + 100 : 0,
+                                  pct: last ? last.pct : 0,
+                                },
+                              ]);
+                            }}
+                            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-dashed border-blue-300 px-4 text-sm font-semibold text-blue-600 hover:bg-blue-50"
+                          >
+                            <Icons.Plus size={16} /> Add tier
+                          </button>
+                        </div>
+                      );
+                    })(),
+                  )}
+                </React.Fragment>
+              ))}
               {["Normal", "Sensitive"].map((cargoType) => (
                 <React.Fragment key={cargoType}>
                   {section(
@@ -95513,8 +96090,16 @@ function cnInvoiceHtml({
             ? (Number(o.domestic_shipping_cny) || 0) / rate
             : 0;
       if (shipUsd > 0) addExtra("China Shipping", dash, dash, shipUsd);
-      if ((Number(o.service_fee_usd) || 0) > 0)
-        addExtra("Service Fee", dash, dash, Number(o.service_fee_usd));
+      if (o.service_fee_free) addExtra("Service Fee (Free)", dash, dash, 0);
+      else if ((Number(o.service_fee_usd) || 0) > 0)
+        addExtra(
+          Number(o.service_fee_pct) > 0
+            ? `Service Fee (${Number(o.service_fee_pct)}%)`
+            : "Service Fee",
+          dash,
+          dash,
+          Number(o.service_fee_usd),
+        );
       (Array.isArray(o.additional_services)
         ? o.additional_services
         : []
@@ -95595,7 +96180,7 @@ function CnInvoiceModal({ row, onClose, air = false }) {
           : supabase
               .from("cn_orders")
               .select(
-                "id,order_id,customer,customer_id,product_name,product_url,shop_name,variant,quantity,total_due_usd,status,created_at,order_type,cn_order_items,pricing_mode,unit_price_cny,unit_price_usd,cny_per_usd,product_total_cny,domestic_shipping_cny,domestic_shipping_usd,service_fee_usd,additional_services,additional_services_total_usd",
+                "id,order_id,customer,customer_id,product_name,product_url,shop_name,variant,quantity,total_due_usd,status,created_at,order_type,cn_order_items,pricing_mode,unit_price_cny,unit_price_usd,cny_per_usd,product_total_cny,domestic_shipping_cny,domestic_shipping_usd,service_fee_usd,service_fee_pct,service_fee_free,additional_services,additional_services_total_usd",
               )
               .order("created_at", { ascending: false });
         query = row.customer_id
