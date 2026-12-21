@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.5";
+const APP_VERSION = "1.0.7";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -49480,6 +49480,8 @@ const CustomerApp = (() => {
     const logout = () => {
       try {
         localStorage.removeItem("jz_me_cache");
+        localStorage.removeItem("cb_tg_status");
+        if (typeof TG_STATUS_CACHE !== "undefined") TG_STATUS_CACHE.v = null;
       } catch {
         /* ignore */
       }
@@ -59941,7 +59943,18 @@ const CustomerApp = (() => {
   }
 
   // Telegram bot link (Settings): deep link  t.me/<bot>?start=<code>
-  const TG_STATUS_CACHE = { v: null };
+  // Telegram link status: kept in memory AND localStorage, so the Profile
+  // banner shows at once when the app is reopened (no pop-in while the RPC
+  // reloads in the background).
+  const TG_STATUS_CACHE = {
+    v: (() => {
+      try {
+        return JSON.parse(localStorage.getItem("cb_tg_status") || "null");
+      } catch {
+        return null;
+      }
+    })(),
+  };
   function TelegramMenuRow({ variant }) {
     const { tr } = useApp();
     // Keep the last good answer (module cache) so the row never flickers away
@@ -59974,6 +59987,11 @@ const CustomerApp = (() => {
         const { data, error } = await supabase.rpc("telegram_my_status");
         if (!error && data) {
           TG_STATUS_CACHE.v = data;
+          try {
+            localStorage.setItem("cb_tg_status", JSON.stringify(data));
+          } catch {
+            /* storage full / private mode */
+          }
           setSt(data);
           return;
         }
@@ -60034,19 +60052,22 @@ const CustomerApp = (() => {
             className="jz-tg-banner relative flex w-full items-center gap-3.5 overflow-hidden rounded-2xl px-4 py-3.5 text-left text-white"
           >
             <style>{`
-              .jz-tg-banner{background:linear-gradient(110deg,#1d4ed8 0%,#229ED9 45%,#38bdf8 100%);background-size:200% 100%;animation:jzTgBg 6s ease-in-out infinite;box-shadow:0 12px 26px -14px rgba(34,158,217,.9);}
-              .jz-tg-banner::after{content:"";position:absolute;top:0;bottom:0;left:-40%;width:35%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.38),transparent);transform:skewX(-18deg);animation:jzTgShine 2.6s ease-in-out infinite;pointer-events:none;}
-              .jz-tg-arrows span{display:inline-block;opacity:.25;animation:jzTgArrow 1.4s ease-in-out infinite;}
-              .jz-tg-arrows span:nth-child(2){animation-delay:.18s}
-              .jz-tg-arrows span:nth-child(3){animation-delay:.36s}
-              .jz-tg-plane{animation:jzTgFloat 2.4s ease-in-out infinite;}
-              @keyframes jzTgShine{0%{left:-40%}60%,100%{left:130%}}
+              .jz-tg-banner{background:linear-gradient(115deg,#0b3a8f 0%,#1565c0 28%,#229ED9 58%,#4cc3f0 82%,#1e6fd9 100%);background-size:260% 100%;animation:jzTgBg 14s cubic-bezier(.45,0,.55,1) infinite;box-shadow:0 14px 30px -16px rgba(21,101,192,.85),inset 0 1px 0 rgba(255,255,255,.22);}
+              .jz-tg-banner::after{content:"";position:absolute;top:-20%;bottom:-20%;left:-60%;width:55%;background:linear-gradient(100deg,rgba(255,255,255,0) 0%,rgba(255,255,255,.16) 45%,rgba(255,255,255,.26) 50%,rgba(255,255,255,.16) 55%,rgba(255,255,255,0) 100%);transform:skewX(-16deg);filter:blur(2px);animation:jzTgShine 6.5s cubic-bezier(.4,0,.2,1) infinite;pointer-events:none;}
+              .jz-tg-arrows span{display:inline-block;opacity:.3;animation:jzTgArrow 2.8s cubic-bezier(.45,0,.55,1) infinite;}
+              .jz-tg-arrows span:nth-child(2){animation-delay:.35s}
+              .jz-tg-arrows span:nth-child(3){animation-delay:.7s}
+              .jz-tg-plane{animation:jzTgFloat 5s cubic-bezier(.45,0,.55,1) infinite;}
+              @keyframes jzTgShine{0%{left:-60%}45%,100%{left:130%}}
               @keyframes jzTgBg{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
-              @keyframes jzTgArrow{0%,100%{opacity:.25;transform:translateX(0)}50%{opacity:1;transform:translateX(3px)}}
-              @keyframes jzTgFloat{0%,100%{transform:translate(0,0) rotate(0)}50%{transform:translate(2px,-2px) rotate(-6deg)}}
+              @keyframes jzTgArrow{0%,100%{opacity:.3;transform:translateX(0)}50%{opacity:.95;transform:translateX(2px)}}
+              @keyframes jzTgFloat{0%,100%{transform:translate(0,0) rotate(0)}50%{transform:translate(1.5px,-1.5px) rotate(-4deg)}}
               @media (prefers-reduced-motion:reduce){.jz-tg-banner,.jz-tg-banner::after,.jz-tg-arrows span,.jz-tg-plane{animation:none}}
             `}</style>
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white text-[#229ED9] shadow">
+            <span
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-full shadow"
+              style={{ background: "#ffffff", color: "#229ED9" }}
+            >
               <Icons.Send
                 size={20}
                 strokeWidth={2.3}
