@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.9";
+const APP_VERSION = "1.0.10";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -32346,18 +32346,33 @@ function ListPage({
   const [pkgLoading, setPkgLoading] = useState(true);
   const [pkgError, setPkgError] = useState("");
   const [pkgCounts, setPkgCounts] = useState(null);
+  const [pkgCountsDone, setPkgCountsDone] = useState(false);
   const [pkgNonce, setPkgNonce] = useState(0);
   // AIR Indonesia orders at the matching warehouse step are listed on the
   // Inbound / Outbound Origin tables too (tag "AIR Order", opens AIR detail).
   const airStageOfPage = AIR_STAGE_LIST_PAGES[path] || "";
   const airStageKey = [].concat(airStageOfPage).join("|");
   const [airStageRows, setAirStageRows] = useState([]);
+  // First load of the AIR rows keeps the skeleton up, so cards and list
+  // appear together instead of AIR orders popping in afterwards. Background
+  // refreshes (same page) stay quiet.
+  const [airStageLoading, setAirStageLoading] = useState(
+    !!airStageOfPage && !!supabase && AIR_ENABLED,
+  );
+  const airLoadedKey = useRef(null);
   useEffect(() => {
     if (!airStageOfPage || !supabase || !AIR_ENABLED) {
       setAirStageRows([]);
+      setAirStageLoading(false);
       return undefined;
     }
     let alive = true;
+    if (airLoadedKey.current !== airStageKey) setAirStageLoading(true);
+    const airDone = () => {
+      if (!alive) return;
+      airLoadedKey.current = airStageKey;
+      setAirStageLoading(false);
+    };
     supabase
       .from("air_orders")
       .select(
@@ -32371,7 +32386,9 @@ function ListPage({
       .then(async ({ data }) => {
         const rows = await airRowsWithBranch(data);
         if (alive) setAirStageRows(rows);
-      });
+        airDone();
+      })
+      .catch(airDone);
     return () => {
       alive = false;
     };
@@ -32446,6 +32463,7 @@ function ListPage({
         head().eq("status", "Completed"),
       ]);
       if (cancelled) return;
+      setPkgCountsDone(true);
       if (res.some((r) => r.error)) return setPkgCounts(null);
       setPkgCounts({
         total: res[0].count ?? 0,
@@ -32653,7 +32671,13 @@ function ListPage({
           : isExceptionsModule
             ? !packagesReady
             : !tableReady;
-  const listLoading = listLoadingBase || refSpin;
+  // Packages / Inbound / Outbound: wait for every source (TK page, AIR
+  // orders, the Total/At China/... counts) before the first paint.
+  const listLoading =
+    listLoadingBase ||
+    refSpin ||
+    (isLinkedTk && airStageLoading) ||
+    (pkgServerMode && path === "/packages" && !pkgCountsDone);
   const visiblePackages = packages.filter(
     (p) =>
       user?.role !== "Customer" ||
