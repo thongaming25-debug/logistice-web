@@ -35,7 +35,11 @@ import {
   Route,
   BrowserRouter,
 } from "react-router-dom";
-import * as Icons from "lucide-react";
+// Perf 2026-12-21: "import * as Icons" plus Icons[name] pulled ALL ~7,500
+// lucide icons (~1 MB) into the app. Only the icons the app uses are listed
+// here. Add a new icon name to this list when you use Icons.Something or
+// Icons[name] with a new name (a missing one renders the Circle fallback).
+import * as LucideAll from "lucide-react";
 import {
   Check,
   Menu,
@@ -76,6 +80,234 @@ import {
   SUPABASE_CONFIG,
   createSupabaseAuthProbe,
 } from "./lib/supabaseClient";
+
+const Icons = {
+  AlarmClock: LucideAll.AlarmClock,
+  AlertCircle: LucideAll.AlertCircle,
+  AlertTriangle: LucideAll.AlertTriangle,
+  AlignJustify: LucideAll.AlignJustify,
+  Archive: LucideAll.Archive,
+  ArchiveRestore: LucideAll.ArchiveRestore,
+  ArrowDown: LucideAll.ArrowDown,
+  ArrowDownLeft: LucideAll.ArrowDownLeft,
+  ArrowDownToLine: LucideAll.ArrowDownToLine,
+  ArrowLeft: LucideAll.ArrowLeft,
+  ArrowLeftRight: LucideAll.ArrowLeftRight,
+  ArrowRight: LucideAll.ArrowRight,
+  ArrowUp: LucideAll.ArrowUp,
+  ArrowUpDown: LucideAll.ArrowUpDown,
+  ArrowUpFromLine: LucideAll.ArrowUpFromLine,
+  ArrowUpRight: LucideAll.ArrowUpRight,
+  BadgeCheck: LucideAll.BadgeCheck,
+  BadgeDollarSign: LucideAll.BadgeDollarSign,
+  Ban: LucideAll.Ban,
+  Banknote: LucideAll.Banknote,
+  BarChart3: LucideAll.BarChart3,
+  Barcode: LucideAll.Barcode,
+  Bell: LucideAll.Bell,
+  BellOff: LucideAll.BellOff,
+  BellRing: LucideAll.BellRing,
+  Bike: LucideAll.Bike,
+  BookOpen: LucideAll.BookOpen,
+  Boxes: LucideAll.Boxes,
+  Building2: LucideAll.Building2,
+  Bus: LucideAll.Bus,
+  Cake: LucideAll.Cake,
+  Calculator: LucideAll.Calculator,
+  Calendar: LucideAll.Calendar,
+  CalendarDays: LucideAll.CalendarDays,
+  Camera: LucideAll.Camera,
+  Check: LucideAll.Check,
+  CheckCheck: LucideAll.CheckCheck,
+  CheckCircle2: LucideAll.CheckCircle2,
+  ChevronDown: LucideAll.ChevronDown,
+  ChevronLeft: LucideAll.ChevronLeft,
+  ChevronRight: LucideAll.ChevronRight,
+  ChevronUp: LucideAll.ChevronUp,
+  Circle: LucideAll.Circle,
+  CircleAlert: LucideAll.CircleAlert,
+  CircleCheck: LucideAll.CircleCheck,
+  CircleDollarSign: LucideAll.CircleDollarSign,
+  CircleDot: LucideAll.CircleDot,
+  CircleX: LucideAll.CircleX,
+  ClipboardCheck: LucideAll.ClipboardCheck,
+  ClipboardList: LucideAll.ClipboardList,
+  Clock: LucideAll.Clock,
+  Clock3: LucideAll.Clock3,
+  CloudOff: LucideAll.CloudOff,
+  Code: LucideAll.Code,
+  Code2: LucideAll.Code2,
+  Coins: LucideAll.Coins,
+  Computer: LucideAll.Computer,
+  Contact: LucideAll.Contact,
+  Container: LucideAll.Container,
+  Copy: LucideAll.Copy,
+  CornerUpLeft: LucideAll.CornerUpLeft,
+  CreditCard: LucideAll.CreditCard,
+  CreditCardOff: LucideAll.CreditCardOff,
+  Crown: LucideAll.Crown,
+  Currency: LucideAll.Currency,
+  Database: LucideAll.Database,
+  Delete: LucideAll.Delete,
+  DollarSign: LucideAll.DollarSign,
+  Download: LucideAll.Download,
+  Edit: LucideAll.Edit,
+  Ellipsis: LucideAll.Ellipsis,
+  EllipsisVertical: LucideAll.EllipsisVertical,
+  ExternalLink: LucideAll.ExternalLink,
+  Eye: LucideAll.Eye,
+  EyeOff: LucideAll.EyeOff,
+  Factory: LucideAll.Factory,
+  File: LucideAll.File,
+  FileSearch: LucideAll.FileSearch,
+  FileSpreadsheet: LucideAll.FileSpreadsheet,
+  FileText: LucideAll.FileText,
+  Filter: LucideAll.Filter,
+  Fingerprint: LucideAll.Fingerprint,
+  FlipHorizontal: LucideAll.FlipHorizontal,
+  FlipVertical: LucideAll.FlipVertical,
+  Focus: LucideAll.Focus,
+  Gauge: LucideAll.Gauge,
+  Gift: LucideAll.Gift,
+  GitBranch: LucideAll.GitBranch,
+  Globe: LucideAll.Globe,
+  Grid3x3: LucideAll.Grid3x3,
+  Hash: LucideAll.Hash,
+  Headset: LucideAll.Headset,
+  HelpCircle: LucideAll.HelpCircle,
+  History: LucideAll.History,
+  Home: LucideAll.Home,
+  Hourglass: LucideAll.Hourglass,
+  Image: LucideAll.Image,
+  ImageOff: LucideAll.ImageOff,
+  ImagePlus: LucideAll.ImagePlus,
+  Images: LucideAll.Images,
+  Inbox: LucideAll.Inbox,
+  Info: LucideAll.Info,
+  KeyRound: LucideAll.KeyRound,
+  Keyboard: LucideAll.Keyboard,
+  Landmark: LucideAll.Landmark,
+  Languages: LucideAll.Languages,
+  Layers: LucideAll.Layers,
+  LayoutDashboard: LucideAll.LayoutDashboard,
+  Link: LucideAll.Link,
+  Link2: LucideAll.Link2,
+  List: LucideAll.List,
+  ListChecks: LucideAll.ListChecks,
+  ListFilter: LucideAll.ListFilter,
+  Loader2: LucideAll.Loader2,
+  Lock: LucideAll.Lock,
+  LockKeyhole: LucideAll.LockKeyhole,
+  LogIn: LucideAll.LogIn,
+  LogOut: LucideAll.LogOut,
+  Mail: LucideAll.Mail,
+  Map: LucideAll.Map,
+  MapPin: LucideAll.MapPin,
+  Megaphone: LucideAll.Megaphone,
+  Menu: LucideAll.Menu,
+  MessageCircle: LucideAll.MessageCircle,
+  MessageCircleMore: LucideAll.MessageCircleMore,
+  MessageCirclePlus: LucideAll.MessageCirclePlus,
+  MessageSquare: LucideAll.MessageSquare,
+  MessagesSquare: LucideAll.MessagesSquare,
+  Mic: LucideAll.Mic,
+  Minus: LucideAll.Minus,
+  Monitor: LucideAll.Monitor,
+  Moon: LucideAll.Moon,
+  MoreHorizontal: LucideAll.MoreHorizontal,
+  MoreVertical: LucideAll.MoreVertical,
+  Music2: LucideAll.Music2,
+  Navigation: LucideAll.Navigation,
+  Package: LucideAll.Package,
+  PackageCheck: LucideAll.PackageCheck,
+  PackagePlus: LucideAll.PackagePlus,
+  PackageSearch: LucideAll.PackageSearch,
+  Palette: LucideAll.Palette,
+  PanelLeftClose: LucideAll.PanelLeftClose,
+  PanelLeftOpen: LucideAll.PanelLeftOpen,
+  Paperclip: LucideAll.Paperclip,
+  Pause: LucideAll.Pause,
+  PenSquare: LucideAll.PenSquare,
+  Pencil: LucideAll.Pencil,
+  Phone: LucideAll.Phone,
+  PhoneCall: LucideAll.PhoneCall,
+  Plane: LucideAll.Plane,
+  PlaneTakeoff: LucideAll.PlaneTakeoff,
+  Play: LucideAll.Play,
+  Plus: LucideAll.Plus,
+  PlusSquare: LucideAll.PlusSquare,
+  Printer: LucideAll.Printer,
+  QrCode: LucideAll.QrCode,
+  Receipt: LucideAll.Receipt,
+  RefreshCw: LucideAll.RefreshCw,
+  Reply: LucideAll.Reply,
+  RotateCcw: LucideAll.RotateCcw,
+  RotateCw: LucideAll.RotateCw,
+  Route: LucideAll.Route,
+  Ruler: LucideAll.Ruler,
+  Save: LucideAll.Save,
+  Scale: LucideAll.Scale,
+  Scan: LucideAll.Scan,
+  ScanFace: LucideAll.ScanFace,
+  ScanLine: LucideAll.ScanLine,
+  Search: LucideAll.Search,
+  SearchX: LucideAll.SearchX,
+  Send: LucideAll.Send,
+  SendHorizonal: LucideAll.SendHorizonal,
+  SendHorizontal: LucideAll.SendHorizontal,
+  Settings: LucideAll.Settings,
+  Share: LucideAll.Share,
+  Share2: LucideAll.Share2,
+  ShieldAlert: LucideAll.ShieldAlert,
+  ShieldCheck: LucideAll.ShieldCheck,
+  Ship: LucideAll.Ship,
+  ShoppingCart: LucideAll.ShoppingCart,
+  SlidersHorizontal: LucideAll.SlidersHorizontal,
+  Smartphone: LucideAll.Smartphone,
+  Snowflake: LucideAll.Snowflake,
+  Sparkles: LucideAll.Sparkles,
+  SquarePen: LucideAll.SquarePen,
+  Star: LucideAll.Star,
+  StickyNote: LucideAll.StickyNote,
+  Store: LucideAll.Store,
+  Summary: LucideAll.Summary,
+  Sun: LucideAll.Sun,
+  Table2: LucideAll.Table2,
+  Tag: LucideAll.Tag,
+  Tags: LucideAll.Tags,
+  Timeline: LucideAll.Timeline,
+  Timer: LucideAll.Timer,
+  ToggleRight: LucideAll.ToggleRight,
+  Trash2: LucideAll.Trash2,
+  TrendingDown: LucideAll.TrendingDown,
+  TrendingUp: LucideAll.TrendingUp,
+  TriangleAlert: LucideAll.TriangleAlert,
+  Trophy: LucideAll.Trophy,
+  Truck: LucideAll.Truck,
+  Type: LucideAll.Type,
+  Undo2: LucideAll.Undo2,
+  Upload: LucideAll.Upload,
+  UploadCloud: LucideAll.UploadCloud,
+  User: LucideAll.User,
+  UserCheck: LucideAll.UserCheck,
+  UserPlus: LucideAll.UserPlus,
+  UserRound: LucideAll.UserRound,
+  UserX: LucideAll.UserX,
+  Users: LucideAll.Users,
+  Verified: LucideAll.Verified,
+  View: LucideAll.View,
+  Volume: LucideAll.Volume,
+  Wallet: LucideAll.Wallet,
+  Warehouse: LucideAll.Warehouse,
+  Waypoints: LucideAll.Waypoints,
+  Weight: LucideAll.Weight,
+  Wrench: LucideAll.Wrench,
+  X: LucideAll.X,
+  XCircle: LucideAll.XCircle,
+  Zap: LucideAll.Zap,
+  ZoomIn: LucideAll.ZoomIn,
+  ZoomOut: LucideAll.ZoomOut,
+};
 
 // News & Promotions — shared Customer carousel and Admin banner management.
 // Run banners_setup.sql once before using this module. Images are public marketing assets.
@@ -33826,6 +34058,9 @@ export function AuthProvider({ children }) {
       emitCBToast("err", "Account disabled", DISABLED_MSG);
     };
     const check = async () => {
+      // Realtime above is the fast path; this is only a fallback, so skip it
+      // while the tab is hidden (perf 2026-12-21).
+      if (document.visibilityState === "hidden") return;
       const { data, error } = await supabase
         .from("users")
         .select("status")
@@ -33848,7 +34083,7 @@ export function AuthProvider({ children }) {
         },
       )
       .subscribe();
-    const timer = setInterval(check, 15000);
+    const timer = setInterval(check, 60000);
     const onVisible = () => {
       if (document.visibilityState === "visible") check();
     };
@@ -43369,7 +43604,9 @@ function PackageDetail() {
     };
 
     fetchLivePackage();
-    const timer = window.setInterval(fetchLivePackage, 5000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") fetchLivePackage();
+    }, 10000);
     const onFocus = () => fetchLivePackage();
     window.addEventListener("focus", onFocus);
 
@@ -43385,7 +43622,9 @@ function PackageDetail() {
   useEffect(() => {
     if (!supabase || !tk) return undefined;
     loadDbHistory(tk);
-    const timer = window.setInterval(() => loadDbHistory(tk), 5000);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") loadDbHistory(tk);
+    }, 10000);
     const onFocus = () => loadDbHistory(tk);
     window.addEventListener("focus", onFocus);
     return () => {
@@ -48533,15 +48772,31 @@ const CustomerApp = (() => {
     };
 
     const loadShips = async () => {
-      const [{ data: pkgs }, { data: ords }, { data: feeRows }] =
-        await Promise.all([
-          supabase
-            .from("customer_packages")
-            .select("*")
-            .order("created_at", { ascending: false }),
-          supabase.from("customer_orders").select("order_no, platform"),
-          supabase.rpc("customer_shipping_fees"), // needs supabase_customer_wallet.sql
-        ]);
+      // All five reads go out at once (perf 2026-12-21: was 3 waves in a row).
+      // The two optional RPCs never throw here; their errors are ignored below.
+      const safeRpc = (fn) =>
+        supabase.rpc(fn).then(
+          (r) => r,
+          () => ({ data: null, error: true }),
+        );
+      const [
+        { data: pkgs },
+        { data: ords },
+        { data: feeRows },
+        { data: it, error: itErr },
+        { data: rq, error: rqErr },
+      ] = await Promise.all([
+        supabase
+          .from("customer_packages")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase.from("customer_orders").select("order_no, platform"),
+        supabase.rpc("customer_shipping_fees"), // needs supabase_customer_wallet.sql
+        safeRpc("customer_indo_tks"),
+        // Customers cannot read packages directly here (RLS): use the
+        // customer_ship_pay_requests() RPC (only their own requested TKs).
+        safeRpc("customer_ship_pay_requests"),
+      ]);
       const feeOf = Object.fromEntries(
         (feeRows || []).map((r) => [
           r.tk,
@@ -48556,34 +48811,19 @@ const CustomerApp = (() => {
       );
       // Shipment Indonesia TKs (sql/part36) → their own, shorter steps.
       let indoSet = new Set();
-      try {
-        const { data: it, error: itErr } =
-          await supabase.rpc("customer_indo_tks");
-        if (!itErr)
-          indoSet = new Set(
-            (it || []).map((r) =>
-              typeof r === "string" ? r : r?.customer_indo_tks || r?.tk,
-            ),
-          );
-      } catch (_e) {
-        /* optional */
-      }
+      if (!itErr)
+        indoSet = new Set(
+          (it || []).map((r) =>
+            typeof r === "string" ? r : r?.customer_indo_tks || r?.tk,
+          ),
+        );
       // "Request Shipping Payment" flag (needs cn-ship-pay-request.sql;
       // ignored while the column does not exist yet).
       let reqOf = {};
-      try {
-        // Customers cannot read packages directly here (RLS): use the
-        // customer_ship_pay_requests() RPC (only their own requested TKs).
-        const { data: rq, error: rqErr } = await supabase.rpc(
-          "customer_ship_pay_requests",
+      if (!rqErr)
+        reqOf = Object.fromEntries(
+          (rq || []).map((r) => [r.tk, r.ship_pay_requested_at]),
         );
-        if (!rqErr)
-          reqOf = Object.fromEntries(
-            (rq || []).map((r) => [r.tk, r.ship_pay_requested_at]),
-          );
-      } catch (_e) {
-        /* optional */
-      }
       setShips(
         // TKs that belong to a Parse Link Order (Assisted Purchase / Customer
         // Direct) are tracked under "Parse Link Orders" only, so the same status is
@@ -51248,7 +51488,8 @@ const CustomerApp = (() => {
       };
       window.addEventListener("focus", onFocus);
       document.addEventListener("visibilitychange", onVisibility);
-      const refreshTimer = window.setInterval(refreshFeatures, 15000);
+      // Realtime below pushes changes; the timer is only a fallback.
+      const refreshTimer = window.setInterval(refreshFeatures, 60000);
       let featureChannel = null;
       try {
         featureChannel = supabase
