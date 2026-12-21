@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.8";
+const APP_VERSION = "1.0.9";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -52939,7 +52939,8 @@ const CustomerApp = (() => {
       return newest.indo ? "indonesia" : "china";
     })();
     const [originRaw, setOrigin] = useState(null);
-    const origin = hasIndo ? originRaw || defaultOrigin : "china";
+    // Both tabs always show (even with no Indonesia parcels yet).
+    const origin = originRaw || defaultOrigin;
     const tabBusy = useTabFetch("ships", t, refreshMoney);
     // Customer shipment filters use the same customer-facing status names as
     // Parse Link Order Table / TK tracking. The underlying numeric TK step stays intact.
@@ -53016,7 +53017,7 @@ const CustomerApp = (() => {
       <>
         <Top title={tr("My Shipments", "ការដឹកជញ្ជូនរបស់ខ្ញុំ")} />
         <div className="px-4 pt-4 space-y-3">
-          {hasIndo && (
+          {
             <div className="brt-origin-seg grid grid-cols-2 gap-1 rounded-2xl p-1 bg-slate-100">
               {[
                 ["china", tr("From China", "ពីចិន")],
@@ -53036,7 +53037,7 @@ const CustomerApp = (() => {
                 </button>
               ))}
             </div>
-          )}
+          }
           <OrdSearch
             value={q}
             onChange={setQ}
@@ -53126,10 +53127,15 @@ const CustomerApp = (() => {
               </p>
               <p className="text-sm text-slate-400 mt-1">
                 {!pool.length
-                  ? tr(
-                      "Your shipments will appear here.",
-                      "ការដឹកជញ្ជូនរបស់អ្នកនឹងបង្ហាញនៅទីនេះ",
-                    )
+                  ? origin === "indonesia"
+                    ? tr(
+                        "Your shipments from Indonesia will appear here.",
+                        "ការដឹកជញ្ជូនពីឥណ្ឌូនេស៊ីរបស់អ្នកនឹងបង្ហាញនៅទីនេះ",
+                      )
+                    : tr(
+                        "Your shipments will appear here.",
+                        "ការដឹកជញ្ជូនរបស់អ្នកនឹងបង្ហាញនៅទីនេះ",
+                      )
                   : t === "All"
                     ? tr(
                         "No active shipments. Completed ones are under the Completed tab.",
