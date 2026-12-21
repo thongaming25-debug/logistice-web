@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.1";
+const APP_VERSION = "1.0.4";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -58844,7 +58844,7 @@ const CustomerApp = (() => {
         style={{
           ...FONT,
           background:
-            "radial-gradient(circle at 50% 46%, rgba(244,124,32,.28), rgba(244,124,32,0) 58%), #0b0b0d",
+            "radial-gradient(circle at 50% 46%, rgba(255,212,59,.30), rgba(255,212,59,0) 58%), #0b0b0d",
         }}
       >
         {copied && (
@@ -58876,10 +58876,11 @@ const CustomerApp = (() => {
           onClick={(e) => e.stopPropagation()}
           className="rounded-[32px] px-7 pt-7 pb-6 w-full max-w-[340px] text-center text-slate-900"
           style={{
-            background: "linear-gradient(180deg,#ffffff 0%,#fff6ec 100%)",
-            border: "1px solid rgba(244,124,32,.28)",
+            background:
+              "linear-gradient(160deg,#FFE45C 0%,#FFD43B 55%,#F7C500 100%)",
+            border: "1px solid rgba(255,212,59,.6)",
             boxShadow:
-              "0 30px 80px -20px rgba(244,124,32,.55), 0 0 0 6px rgba(255,255,255,.04)",
+              "0 30px 80px -20px rgba(255,212,59,.55), 0 0 0 6px rgba(255,255,255,.04)",
           }}
         >
           <div className="aspect-square w-full">
@@ -58899,9 +58900,9 @@ const CustomerApp = (() => {
                     x2={n}
                     y2={n}
                   >
-                    <stop offset="0" stopColor="#ff8a2b" />
-                    <stop offset="0.55" stopColor="#f47c20" />
-                    <stop offset="1" stopColor="#d4560a" />
+                    <stop offset="0" stopColor="#000000" />
+                    <stop offset="0.55" stopColor="#111111" />
+                    <stop offset="1" stopColor="#2a2a2a" />
                   </linearGradient>
                 </defs>
                 {[
@@ -58958,7 +58959,7 @@ const CustomerApp = (() => {
                   dominantBaseline="central"
                   fontSize={fs}
                   fontWeight={900}
-                  fill="#fff"
+                  fill="#FFD43B"
                 >
                   {brandName}
                 </text>
@@ -58977,13 +58978,13 @@ const CustomerApp = (() => {
               aria-label={tr("Copy Customer ID", "ចម្លង Customer ID")}
               className="mt-2 inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-base font-bold active:opacity-60"
               style={{
-                color: "#d4560a",
-                backgroundColor: "rgba(244,124,32,.12)",
+                color: "#FFD43B",
+                backgroundColor: "#111",
               }}
             >
               {tr("Customer ID", "លេខសម្គាល់អតិថិជន")} · {id}
               {copied ? (
-                <Icons.Check size={15} className="text-emerald-600" />
+                <Icons.Check size={15} className="text-emerald-400" />
               ) : (
                 <Icons.Copy size={15} />
               )}
@@ -59340,14 +59341,29 @@ const CustomerApp = (() => {
     teal: ["#22d3ee", "#0a8aa0", "10,138,160"],
     slate: ["#8794ab", "#475569", "71,85,105"],
   };
-  // BT Logistics: every menu icon uses the brand tile (yellow, black icon),
-  // not the rainbow tiles of the old app. `tone` is kept for callers.
-  // eslint-disable-next-line no-unused-vars
-  const IconTile = ({ i: I, tone = "blue" }) => (
-    <span className="brt-tile w-10 h-10 rounded-full grid place-items-center shrink-0 bg-[#FFD43B] text-black">
-      <I size={19} strokeWidth={2.3} />
-    </span>
-  );
+  // Soft tile: light tinted rounded square + coloured icon (12-21 look).
+  // Tint is an rgba of the tone colour, so it also works in dark mode.
+  const SOFT_TILE = {
+    blue: ["37,99,235", "#2563eb"],
+    amber: ["217,119,6", "#d97706"],
+    rose: ["225,29,72", "#e11d48"],
+    violet: ["124,58,237", "#7c3aed"],
+    green: ["5,150,105", "#059669"],
+    teal: ["8,145,178", "#0891b2"],
+    sky: ["2,132,199", "#0284c7"],
+    slate: ["71,85,105", "#475569"],
+  };
+  const IconTile = ({ i: I, tone = "blue" }) => {
+    const [rgb, ink] = SOFT_TILE[tone] || SOFT_TILE.blue;
+    return (
+      <span
+        className="brt-tile w-10 h-10 rounded-xl grid place-items-center shrink-0"
+        style={{ background: `rgba(${rgb},.1)`, color: ink }}
+      >
+        <I size={19} strokeWidth={2.1} />
+      </span>
+    );
+  };
 
   // One tappable row: [tile] label ........ value  >
   const MenuRow = ({ icon, tone, label, value, onClick }) => (
@@ -60214,7 +60230,7 @@ const CustomerApp = (() => {
           </button>
         </header>
         <div className="px-4 pt-1 space-y-4">
-          <div className="jz-pf-hero text-center">
+          <div className="jz-pf-hero is-center text-center">
             <input
               ref={fileRef}
               type="file"
@@ -60226,10 +60242,8 @@ const CustomerApp = (() => {
               <button
                 type="button"
                 disabled={avatarBusy}
-                onClick={() =>
-                  me.avatar_url ? setPhotoOpen(true) : fileRef.current?.click()
-                }
-                aria-label={tr("Change photo", "ប្តូររូបភាព")}
+                onClick={() => nav(P("/profile/info"))}
+                aria-label={tr("User information", "ព័ត៌មានអ្នកប្រើ")}
                 className="jz-pf-av relative w-full h-full rounded-full overflow-hidden bg-blue-600 text-white text-4xl font-bold grid place-items-center disabled:opacity-60"
               >
                 {me.avatar_url && !imgBroken ? (
@@ -60244,11 +60258,7 @@ const CustomerApp = (() => {
                 )}
               </button>
               <span className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-white border border-slate-200 shadow grid place-items-center text-blue-600 pointer-events-none">
-                {avatarBusy ? (
-                  <AuthSpinner size={14} />
-                ) : (
-                  <Icons.Camera size={15} />
-                )}
+                <Icons.Pencil size={14} />
               </span>
             </div>
             {photoOpen && (
@@ -60259,7 +60269,14 @@ const CustomerApp = (() => {
                 onClose={() => setPhotoOpen(false)}
               />
             )}
-            <p className="jz-pf-name">{me.name}</p>
+            <button
+              type="button"
+              className="jz-pf-name block w-full"
+              onClick={() => nav(P("/profile/info"))}
+            >
+              {me.name}
+            </button>
+            {me.phone && <p className="jz-pf-phone">{me.phone}</p>}
             <div className="jz-pf-chips">
               <button
                 type="button"
@@ -60288,15 +60305,6 @@ const CustomerApp = (() => {
                 {me.customer_role || DEFAULT_CUSTOMER_ROLE}
               </span>
             </div>
-            <button
-              type="button"
-              data-haptic
-              onClick={() => setEditOpen(true)}
-              className="jz-pf-edit"
-            >
-              <Icons.Pencil size={15} />
-              {tr("Edit Profile", "កែប្រែប្រវត្តិរូប")}
-            </button>
           </div>
           {(feat("wallet") || (loyalty.on && loyalty.data)) && (
             <div
@@ -60338,31 +60346,6 @@ const CustomerApp = (() => {
           )}
           {editOpen && <EditProfileSheet onClose={() => setEditOpen(false)} />}
           {qrOpen && <MyQrSheet onClose={() => setQrOpen(false)} />}
-          <p className="jz-pf-sec">
-            {tr("Personal Info", "ព័ត៌មានផ្ទាល់ខ្លួន")}
-          </p>
-          <Card className="jz-pf-info divide-y divide-slate-100">
-            {info.map(([k, v], i) => {
-              const II = [
-                Icons.User,
-                Icons.Phone,
-                Icons.Mail,
-                Icons.Users || Icons.User,
-                Icons.Cake || Icons.Calendar,
-                Icons.MapPin,
-                Icons.BadgeCheck || Icons.Star,
-              ][i];
-              return (
-                <div key={k} className="jz-pf-row">
-                  <span className="jz-pf-row-ic">
-                    {II ? <II size={16} strokeWidth={2.2} /> : null}
-                  </span>
-                  <span className="jz-pf-row-k">{k}</span>
-                  <span className="jz-pf-row-v">{v}</span>
-                </div>
-              );
-            })}
-          </Card>
           {links.length > 0 && (
             <Card className="divide-y divide-slate-100 overflow-hidden">
               {links.map(([I, tone, l, fn]) => (
@@ -60399,6 +60382,209 @@ const CustomerApp = (() => {
           {themeOpen && <ThemeSheet onClose={() => setThemeOpen(false)} />}
         </div>
       </>
+    );
+  }
+
+  // ---------- User information (tap photo / name on Profile) ----------
+  // Big photo header + camera button, then the editable personal details.
+  function ProfileInfo() {
+    const { me, addrs, tr, say, uploadAvatar, removeAvatar } = useApp();
+    const nav = useNavigate();
+    const fileRef = useRef(null);
+    const [editOpen, setEditOpen] = useState(false);
+    const [photoOpen, setPhotoOpen] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [imgBroken, setImgBroken] = useState(false);
+    useEffect(() => setImgBroken(false), [me.avatar_url]);
+    const def = (addrs || []).find((a) => a.def);
+    const onPick = async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      setBusy(true);
+      const msg = await uploadAvatar(file);
+      setBusy(false);
+      say(msg || tr("Photo updated", "បានប្តូររូបភាព"));
+    };
+    const onRemove = async () => {
+      setBusy(true);
+      const msg = await removeAvatar();
+      setBusy(false);
+      if (msg) say(msg);
+    };
+    const card =
+      "rounded-2xl overflow-hidden divide-y divide-slate-100 bg-[color:var(--jz-c-card,#fff)]";
+    const field = (label, value, onClick, locked) => (
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={!onClick}
+        className="flex w-full items-center gap-3 px-4 py-3.5 text-left"
+      >
+        <span className="min-w-0 flex-1">
+          <span className="block text-[11px] font-medium text-slate-400">
+            {label}
+          </span>
+          <span className="block truncate text-[15px] font-semibold text-[color:var(--jz-c-text,#14284b)]">
+            {value || "—"}
+          </span>
+        </span>
+        {locked ? (
+          <Icons.Lock size={14} className="text-slate-300" />
+        ) : (
+          <Icons.Pencil size={15} className="text-slate-400" />
+        )}
+      </button>
+    );
+    const row = (I, tone, label, value, onClick, sub) => (
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={!onClick}
+        className="jz-menu-row flex w-full items-center gap-3.5 px-4 py-3 text-left text-[15px] font-semibold"
+      >
+        <IconTile i={I} tone={tone} />
+        <span className="min-w-0 flex-1">
+          <span className="block">{label}</span>
+          {sub && (
+            <span className="block truncate text-xs font-medium text-slate-400">
+              {sub}
+            </span>
+          )}
+        </span>
+        {value && (
+          <span className="text-[14px] font-semibold text-amber-700">
+            {value}
+          </span>
+        )}
+        {onClick && !value && (
+          <ChevronRight
+            size={18}
+            strokeWidth={2.4}
+            className="text-slate-400"
+          />
+        )}
+      </button>
+    );
+    const showImg = me.avatar_url && !imgBroken;
+    return (
+      <div className="pb-10">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={onPick}
+        />
+        <div
+          className="relative h-[42vh] max-h-[360px] min-h-[260px] overflow-hidden"
+          style={{
+            background: showImg
+              ? "#111"
+              : "linear-gradient(160deg,#FFE45C 0%,#FFD43B 55%,#F7C500 100%)",
+          }}
+        >
+          {showImg ? (
+            <img
+              src={me.avatar_url}
+              alt=""
+              onError={() => setImgBroken(true)}
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+          ) : (
+            <span className="absolute inset-0 grid place-items-center text-[120px] font-extrabold text-black/15">
+              {(me.name || "?")[0]?.toUpperCase()}
+            </span>
+          )}
+          <button
+            type="button"
+            data-haptic
+            onClick={() => nav(-1)}
+            aria-label={tr("Back", "ត្រឡប់")}
+            className="absolute left-4 grid h-11 w-11 place-items-center rounded-full bg-white/85 text-black shadow backdrop-blur"
+            style={{ top: "calc(max(.75rem, env(safe-area-inset-top)) + 4px)" }}
+          >
+            <Icons.ChevronLeft size={22} />
+          </button>
+        </div>
+        <div className="relative -mt-7 rounded-t-[28px] bg-[color:var(--jz-c-page,#f4f5f7)] px-4 pt-6">
+          <button
+            type="button"
+            data-haptic
+            disabled={busy}
+            onClick={() =>
+              me.avatar_url ? setPhotoOpen(true) : fileRef.current?.click()
+            }
+            aria-label={tr("Change photo", "ប្តូររូបភាព")}
+            className="absolute -top-7 right-5 grid h-14 w-14 place-items-center rounded-full bg-black text-[#FFD43B] shadow-lg ring-4 ring-[color:var(--jz-c-page,#f4f5f7)] disabled:opacity-60"
+          >
+            {busy ? <AuthSpinner size={18} /> : <Icons.Camera size={22} />}
+          </button>
+          <p className="px-1 pb-2 text-[15px] font-bold text-[color:var(--jz-c-text,#14284b)]">
+            {tr("User information", "ព័ត៌មានអ្នកប្រើ")}
+          </p>
+          <div className={card}>
+            {field(tr("Full Name", "ឈ្មោះពេញ"), me.name, () =>
+              setEditOpen(true),
+            )}
+            {field(tr("Email", "អ៊ីមែល"), me.email, () => setEditOpen(true))}
+            {field(tr("Phone Number", "លេខទូរស័ព្ទ"), me.phone, null, true)}
+          </div>
+          <div className={`${card} mt-3`}>
+            {row(
+              Icons.Users || Icons.User,
+              "rose",
+              tr("Gender", "ភេទ"),
+              me.gender === "Male"
+                ? tr("Male", "ប្រុស")
+                : me.gender === "Female"
+                  ? tr("Female", "ស្រី")
+                  : "—",
+              () => setEditOpen(true),
+            )}
+            {row(
+              Icons.Cake || Icons.Calendar,
+              "blue",
+              tr("Date of Birth", "ថ្ងៃខែឆ្នាំកំណើត"),
+              me.date_of_birth
+                ? me.date_of_birth.split("-").reverse().join("/")
+                : "—",
+              () => setEditOpen(true),
+            )}
+          </div>
+          <p className="px-1 pb-2 pt-4 text-[15px] font-bold text-[color:var(--jz-c-text,#14284b)]">
+            {tr("Other", "ផ្សេងៗ")}
+          </p>
+          <div className={card}>
+            {row(
+              MapPin,
+              "green",
+              tr("Default Address", "អាសយដ្ឋានលំនាំដើម"),
+              null,
+              () => nav(P("/addresses")),
+              def
+                ? [def.district, def.province].filter(Boolean).join(", ")
+                : tr("Not set", "មិនទាន់កំណត់"),
+            )}
+            {row(
+              Icons.BadgeCheck || Icons.Star,
+              "amber",
+              tr("Customer Role", "តួនាទីអតិថិជន"),
+              me.customer_role || DEFAULT_CUSTOMER_ROLE,
+              null,
+            )}
+          </div>
+        </div>
+        {photoOpen && (
+          <AvatarSheet
+            hasPhoto={!!me.avatar_url}
+            onChoose={() => fileRef.current?.click()}
+            onRemove={onRemove}
+            onClose={() => setPhotoOpen(false)}
+          />
+        )}
+        {editOpen && <EditProfileSheet onClose={() => setEditOpen(false)} />}
+      </div>
     );
   }
 
@@ -63047,6 +63233,7 @@ const CustomerApp = (() => {
             <Route path="change-pin" element={<ChangePin />} />
             <Route path="biometric" element={<BiometricSettings />} />
             <Route path="profile" element={<Profile />} />
+            <Route path="profile/info" element={<ProfileInfo />} />
             <Route path="profile/settings" element={<CustomerSettings />} />
             <Route
               path="profile/help"
@@ -120757,6 +120944,11 @@ html body .jz-customer .jz-pf-name,html body .jz-customer .jz-pf-chips,html body
 html body .jz-customer .jz-pf-name{margin:0;align-self:end;color:#111;font-size:22px;}
 html body .jz-customer .jz-pf-chips{justify-content:flex-start;margin-top:8px;}
 html body .jz-customer .jz-pf-chip{background:rgba(255,255,255,.7);color:#111;box-shadow:none;}
+html body .jz-customer .jz-pf-hero.is-center{display:block;text-align:center;}
+html body .jz-customer .jz-pf-hero.is-center .jz-pf-ring{width:104px!important;height:104px!important;margin:0 auto!important;}
+html body .jz-customer .jz-pf-hero.is-center .jz-pf-name{margin:12px 0 0;text-align:center;}
+html body .jz-customer .jz-pf-hero.is-center .jz-pf-chips{justify-content:center;}
+html body .jz-customer .jz-pf-phone{margin:2px 0 0;font-size:14px;font-weight:500;color:rgba(0,0,0,.6);}
 html body .jz-customer .jz-pf-chip-k{color:#111;}
 html body .jz-customer .jz-pf-role{background:#111;color:#FFD43B;box-shadow:none;}
 html body .jz-customer .jz-pf-edit{justify-self:start;height:34px;margin-top:10px;padding:0 14px;font-size:13px;color:#FFD43B;background:#111;box-shadow:none;}
