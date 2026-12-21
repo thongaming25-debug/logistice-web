@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.4";
+const APP_VERSION = "1.0.5";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -59942,7 +59942,7 @@ const CustomerApp = (() => {
 
   // Telegram bot link (Settings): deep link  t.me/<bot>?start=<code>
   const TG_STATUS_CACHE = { v: null };
-  function TelegramMenuRow() {
+  function TelegramMenuRow({ variant }) {
     const { tr } = useApp();
     // Keep the last good answer (module cache) so the row never flickers away
     // while reloading or after a temporary network / RPC error.
@@ -60021,19 +60021,86 @@ const CustomerApp = (() => {
             onConfirm={confirmLink}
           />
         )}
-        <MenuRow
-          icon={Icons.Send}
-          tone="sky"
-          label={tr("Telegram notifications", "ការជូនដំណឹង Telegram")}
-          value={
-            st.linked
-              ? st.username
-                ? `@${st.username}`
-                : tr("Linked", "បានភ្ជាប់")
-              : tr("Link", "ភ្ជាប់")
-          }
-          onClick={onClick}
-        />
+        {variant === "banner" ? (
+          <button
+            type="button"
+            data-haptic
+            onClick={() => {
+              // Linked: open the bot chat (unlink stays in Settings).
+              if (st.linked)
+                window.location.href = `https://t.me/${st.bot_username}`;
+              else onClick();
+            }}
+            className="jz-tg-banner relative flex w-full items-center gap-3.5 overflow-hidden rounded-2xl px-4 py-3.5 text-left text-white"
+          >
+            <style>{`
+              .jz-tg-banner{background:linear-gradient(110deg,#1d4ed8 0%,#229ED9 45%,#38bdf8 100%);background-size:200% 100%;animation:jzTgBg 6s ease-in-out infinite;box-shadow:0 12px 26px -14px rgba(34,158,217,.9);}
+              .jz-tg-banner::after{content:"";position:absolute;top:0;bottom:0;left:-40%;width:35%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.38),transparent);transform:skewX(-18deg);animation:jzTgShine 2.6s ease-in-out infinite;pointer-events:none;}
+              .jz-tg-arrows span{display:inline-block;opacity:.25;animation:jzTgArrow 1.4s ease-in-out infinite;}
+              .jz-tg-arrows span:nth-child(2){animation-delay:.18s}
+              .jz-tg-arrows span:nth-child(3){animation-delay:.36s}
+              .jz-tg-plane{animation:jzTgFloat 2.4s ease-in-out infinite;}
+              @keyframes jzTgShine{0%{left:-40%}60%,100%{left:130%}}
+              @keyframes jzTgBg{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+              @keyframes jzTgArrow{0%,100%{opacity:.25;transform:translateX(0)}50%{opacity:1;transform:translateX(3px)}}
+              @keyframes jzTgFloat{0%,100%{transform:translate(0,0) rotate(0)}50%{transform:translate(2px,-2px) rotate(-6deg)}}
+              @media (prefers-reduced-motion:reduce){.jz-tg-banner,.jz-tg-banner::after,.jz-tg-arrows span,.jz-tg-plane{animation:none}}
+            `}</style>
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white text-[#229ED9] shadow">
+              <Icons.Send
+                size={20}
+                strokeWidth={2.3}
+                className="jz-tg-plane -ml-0.5"
+              />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15px] font-bold">
+                {st.linked
+                  ? tr("Telegram linked", "បានភ្ជាប់ Telegram")
+                  : tr("Link Telegram", "ភ្ជាប់ Telegram")}
+              </span>
+              <span className="block truncate text-[12px] text-white/85">
+                {st.linked
+                  ? st.username
+                    ? `@${st.username} · ${tr("Parcel updates on", "កំពុងទទួលដំណឹងទំនិញ")}`
+                    : tr("Parcel updates are on", "កំពុងទទួលដំណឹងទំនិញ")
+                  : tr(
+                      "Get every parcel update on Telegram",
+                      "ទទួលដំណឹងរាល់ការ update ទំនិញតាម Telegram",
+                    )}
+              </span>
+            </span>
+            {busy ? (
+              <AuthSpinner size={16} />
+            ) : (
+              <span className="jz-tg-arrows flex text-white" aria-hidden="true">
+                <span>
+                  <ChevronRight size={16} strokeWidth={3} />
+                </span>
+                <span className="-ml-2">
+                  <ChevronRight size={16} strokeWidth={3} />
+                </span>
+                <span className="-ml-2">
+                  <ChevronRight size={16} strokeWidth={3} />
+                </span>
+              </span>
+            )}
+          </button>
+        ) : (
+          <MenuRow
+            icon={Icons.Send}
+            tone="sky"
+            label={tr("Telegram notifications", "ការជូនដំណឹង Telegram")}
+            value={
+              st.linked
+                ? st.username
+                  ? `@${st.username}`
+                  : tr("Linked", "បានភ្ជាប់")
+                : tr("Link", "ភ្ជាប់")
+            }
+            onClick={onClick}
+          />
+        )}
       </>
     );
   }
@@ -60353,6 +60420,7 @@ const CustomerApp = (() => {
               ))}
             </Card>
           )}
+          <TelegramMenuRow variant="banner" />
           {support.length > 0 && (
             <>
               <p className="px-1 pt-1 text-[13px] font-semibold text-slate-500">
@@ -60368,14 +60436,8 @@ const CustomerApp = (() => {
                       value={val}
                       onClick={fn}
                     />
-                    {l === tr("Notifications", "ការជូនដំណឹង") && (
-                      <TelegramMenuRow />
-                    )}
                   </React.Fragment>
                 ))}
-                {!support.some(
-                  (r) => r[2] === tr("Notifications", "ការជូនដំណឹង"),
-                ) && <TelegramMenuRow />}
               </Card>
             </>
           )}
