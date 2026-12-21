@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.7";
+const APP_VERSION = "1.0.8";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -60216,6 +60216,7 @@ const CustomerApp = (() => {
               "blue",
               tr("My Wallet", "កាបូបរបស់ខ្ញុំ"),
               () => nav(P("/wallet")),
+              walletReady ? moneyS(wallet.balance) : "",
             ],
           ]
         : []),
@@ -60394,54 +60395,39 @@ const CustomerApp = (() => {
               </span>
             </div>
           </div>
-          {(feat("wallet") || (loyalty.on && loyalty.data)) && (
-            <div
-              className={`jz-pf-stats ${feat("wallet") && loyalty.on && loyalty.data ? "is-two" : ""}`}
-            >
-              {feat("wallet") && (
-                <button
-                  type="button"
-                  data-haptic
-                  className="jz-pf-stat"
-                  onClick={() => nav(P("/wallet"))}
-                >
-                  <span className="jz-pf-stat-ic is-green">
-                    <Wallet size={18} strokeWidth={2.4} />
-                  </span>
-                  <span className="jz-pf-stat-k">{tr("Wallet", "កាបូប")}</span>
-                  <b
-                    className={`jz-pf-stat-v ${wallet?.balance < 0 ? "is-neg" : ""}`}
-                  >
-                    {walletReady ? moneyS(wallet.balance) : "…"}
-                  </b>
-                </button>
-              )}
-              {loyalty.on && loyalty.data && (
-                <button
-                  type="button"
-                  data-haptic
-                  className="jz-pf-stat"
-                  onClick={() => nav(P("/points"))}
-                >
-                  <span className="jz-pf-stat-ic is-amber">
-                    <Gift size={18} strokeWidth={2.4} />
-                  </span>
-                  <span className="jz-pf-stat-k">{tr("Points", "ពិន្ទុ")}</span>
-                  <b className="jz-pf-stat-v">{fmtPts(loyalty.data.balance)}</b>
-                </button>
-              )}
+          <TelegramMenuRow variant="banner" />
+          {loyalty.on && loyalty.data && (
+            <div className="jz-pf-stats">
+              <button
+                type="button"
+                data-haptic
+                className="jz-pf-stat"
+                onClick={() => nav(P("/points"))}
+              >
+                <span className="jz-pf-stat-ic is-amber">
+                  <Gift size={18} strokeWidth={2.4} />
+                </span>
+                <span className="jz-pf-stat-k">{tr("Points", "ពិន្ទុ")}</span>
+                <b className="jz-pf-stat-v">{fmtPts(loyalty.data.balance)}</b>
+              </button>
             </div>
           )}
           {editOpen && <EditProfileSheet onClose={() => setEditOpen(false)} />}
           {qrOpen && <MyQrSheet onClose={() => setQrOpen(false)} />}
           {links.length > 0 && (
             <Card className="divide-y divide-slate-100 overflow-hidden">
-              {links.map(([I, tone, l, fn]) => (
-                <MenuRow key={l} icon={I} tone={tone} label={l} onClick={fn} />
+              {links.map(([I, tone, l, fn, val]) => (
+                <MenuRow
+                  key={l}
+                  icon={I}
+                  tone={tone}
+                  label={l}
+                  value={val}
+                  onClick={fn}
+                />
               ))}
             </Card>
           )}
-          <TelegramMenuRow variant="banner" />
           {support.length > 0 && (
             <>
               <p className="px-1 pt-1 text-[13px] font-semibold text-slate-500">
