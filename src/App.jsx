@@ -81,10 +81,15 @@ import {
   createSupabaseAuthProbe,
 } from "./lib/supabaseClient";
 
+// Version shown in the admin top bar. Raise it each time a new App.jsx is
+// deployed (or set VITE_APP_VERSION in Vercel, which wins).
+const APP_VERSION = "1.0.1";
+
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
   AlertCircle: LucideAll.AlertCircle,
   AlertTriangle: LucideAll.AlertTriangle,
+  Award: LucideAll.Award,
   AlignJustify: LucideAll.AlignJustify,
   Archive: LucideAll.Archive,
   ArchiveRestore: LucideAll.ArchiveRestore,
@@ -232,6 +237,7 @@ const Icons = {
   Phone: LucideAll.Phone,
   PhoneCall: LucideAll.PhoneCall,
   Plane: LucideAll.Plane,
+  PlaneLanding: LucideAll.PlaneLanding,
   PlaneTakeoff: LucideAll.PlaneTakeoff,
   Play: LucideAll.Play,
   Plus: LucideAll.Plus,
@@ -27549,11 +27555,9 @@ function Topbar({ title, onMenuClick }) {
           {shortcutLabel}
         </kbd>
 
-        {import.meta.env?.VITE_APP_VERSION && (
-          <span className="cbx-version hidden lg:inline-flex">
-            Version {import.meta.env.VITE_APP_VERSION}
-          </span>
-        )}
+        <span className="cbx-version hidden lg:inline-flex" title="App version">
+          Version {import.meta.env?.VITE_APP_VERSION || APP_VERSION}
+        </span>
 
         <AdminLangDropdown />
 
@@ -35381,10 +35385,10 @@ function FinancialRevenueChart({ points, currency = "USD", onSelectPoint }) {
 // whole year can be compared at a glance. Every metric has an Amount (USD) and
 // a Count view, because dollars and counts cannot share one axis.
 const FIN_MONTHLY_SERIES = [
-  { key: "sales", label: "Order Sales", color: "#3b82f6" },
-  { key: "orders", label: "Orders", color: "#8b5cf6" },
-  { key: "topup", label: "Top Up", color: "#10b981" },
-  { key: "complete", label: "Order Complete", color: "#f59e0b" },
+  { key: "sales", label: "Paid Sales", color: "#2563eb" },
+  { key: "waiting", label: "Waiting Order Payment", color: "#f59e0b" },
+  { key: "topup", label: "Top Up", color: "#06b6d4", unit: "top-ups" },
+  { key: "complete", label: "Order Complete", color: "#10b981" },
   { key: "refund", label: "Order Refund", color: "#f43f5e" },
 ];
 
@@ -35404,12 +35408,19 @@ function finNiceStep(v) {
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * pow;
 }
 
-function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
+function FinancialMonthlyChart({
+  cn,
+  air = [],
+  wallet,
+  refundDates,
+  loading,
+  range = { preset: "", from: "", to: "" },
+}) {
   const [mode, setMode] = useState("amount"); // "amount" | "count"
   // Same date picker as every list page (presets + two-month calendar), with
   // 6 months / 12 months / This year added. Opens on Today; clearing the
   // filter falls back to the last 6 calendar months.
-  const [range, setRange] = useState({ preset: "today", from: "", to: "" });
+  // The date comes from the one picker at the top of the dashboard.
   const [hidden, setHidden] = useState([]);
   const [hovered, setHovered] = useState(null);
   // Real plot width, so the value labels can adapt to the room each bar has.
@@ -35446,10 +35457,21 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
   }, [ready]);
 
   const { from: rangeFrom, to: rangeTo } = resolveDateRange(range);
+  // Short ranges (up to 31 days) are shown day by day, longer ones by month.
+  const spanDays =
+    rangeFrom && rangeTo
+      ? Math.round(
+          (new Date(`${rangeTo}T12:00:00`) -
+            new Date(`${rangeFrom}T12:00:00`)) /
+            86400000,
+        ) + 1
+      : 0;
+  const daily = spanDays > 0 && spanDays <= 31;
   const months = useMemo(() => {
     const now = new Date();
     const parse = (k) => new Date(`${k}T12:00:00`);
     const endD = rangeTo ? parse(rangeTo) : now;
+    const bucketKey = (raw) => (daily ? localDayKey(raw) : finMonthKey(raw));
     const startD = rangeFrom
       ? parse(rangeFrom)
       : new Date(endD.getFullYear(), endD.getMonth() - (rangeTo ? 11 : 5), 1);
@@ -35472,14 +35494,40 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
       );
     };
     const list = [];
-    for (let i = n - 1; i >= 0; i--) {
-      const d = new Date(endD.getFullYear(), endD.getMonth() - i, 1);
-      const item = {
-        key: finMonthKey(d),
-        label: d.toLocaleString("en-US", { month: "short" }),
-        year: d.getFullYear(),
-        full: d.toLocaleString("en-US", { month: "long", year: "numeric" }),
-      };
+    const slots = daily
+      ? Array.from(
+          { length: spanDays },
+          (_, i) =>
+            new Date(
+              startD.getFullYear(),
+              startD.getMonth(),
+              startD.getDate() + i,
+            ),
+        )
+      : Array.from(
+          { length: n },
+          (_, i) =>
+            new Date(endD.getFullYear(), endD.getMonth() - (n - 1 - i), 1),
+        );
+    for (const d of slots) {
+      const item = daily
+        ? {
+            key: localDayKey(d),
+            label: d.toLocaleString("en-US", { day: "numeric" }),
+            year: d.toLocaleString("en-US", { month: "short" }),
+            full: d.toLocaleString("en-US", {
+              weekday: "short",
+              day: "numeric",
+              month: "long",
+              year: "numeric",
+            }),
+          }
+        : {
+            key: finMonthKey(d),
+            label: d.toLocaleString("en-US", { month: "short" }),
+            year: d.getFullYear(),
+            full: d.toLocaleString("en-US", { month: "long", year: "numeric" }),
+          };
       FIN_MONTHLY_SERIES.forEach(
         (s) => (item[s.key] = { amount: 0, count: 0 }),
       );
@@ -35495,7 +35543,7 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
       // Order Refund is counted on the day the refund was made.
       if (refunded) {
         const rd = finRefundDate(r, refundDates);
-        const rm = byKey.get(finMonthKey(rd));
+        const rm = byKey.get(bucketKey(rd));
         if (rm && inDays(rd))
           add(
             rm,
@@ -35509,9 +35557,12 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
           );
       }
       // Orders / Sales / Complete stay on the day the order was created.
-      const m = byKey.get(finMonthKey(r.created_at));
+      const m = byKey.get(bucketKey(r.created_at));
       if (!m || !inDays(r.created_at)) return;
-      add(m, "orders", finCharge(r));
+      // Waiting Order Payment = ordered but not paid yet (kept apart from
+      // paid sales so the two are never mixed).
+      if (!refunded && cnOrderTableStatus(r) === "Waiting Order Payment")
+        add(m, "waiting", Math.max(0, finCharge(r) - finPaid(r)));
       if (!refunded) {
         // Order Sales = the customer has paid: every stage from Approve
         // Purchase onward (anything except Waiting Order Payment).
@@ -35534,12 +35585,12 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
       const refunded = canonicalAirStatus(r.status) === AIR_ORDER_TERMINAL;
       if (refunded) {
         const rd = r.refunded_at || r.updated_at || r.created_at;
-        const rm = byKey.get(finMonthKey(rd));
+        const rm = byKey.get(bucketKey(rd));
         if (rm && inDays(rd)) add(rm, "refund", finNum(r.refunded_usd) ?? 0);
       }
-      const m = byKey.get(finMonthKey(r.created_at));
+      const m = byKey.get(bucketKey(r.created_at));
       if (!m || !inDays(r.created_at)) return;
-      add(m, "orders", finCharge(r));
+      if (!refunded && airNeedsPayment(r)) add(m, "waiting", airOutstanding(r));
       if (!refunded) {
         if (finPaid(r) > 0) add(m, "sales", finPaid(r));
         if (canonicalAirStatus(r.status) === "Complete Order")
@@ -35547,7 +35598,7 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
       }
     });
     (wallet || []).forEach((r) => {
-      const m = byKey.get(finMonthKey(r.created_at));
+      const m = byKey.get(bucketKey(r.created_at));
       if (!m || !inDays(r.created_at)) return;
       const type = String(r.type || "").toLowerCase();
       const amt = Math.abs(finNum(r.amount, r.amount_usd, r.value) ?? 0);
@@ -35557,7 +35608,7 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
       }
     });
     return list;
-  }, [cn, air, wallet, refundDates, rangeFrom, rangeTo]);
+  }, [cn, air, wallet, refundDates, rangeFrom, rangeTo, daily, spanDays]);
 
   const visible = FIN_MONTHLY_SERIES.filter((s) => !hidden.includes(s.key));
   const maxVal = Math.max(
@@ -35605,18 +35656,16 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
     <section className="cb-surface rounded-2xl border border-mist-100">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-mist-100 px-4 py-4 sm:px-5">
         <div>
-          <h2 className="font-semibold text-ink-900">Monthly Overview</h2>
+          <h2 className="font-semibold text-ink-900">
+            {daily ? "Daily Overview" : "Monthly Overview"}
+          </h2>
           <p className="mt-0.5 text-xs text-ink-600/55">
-            Order sales, orders, top-ups, completed and refunded orders by month
+            Paid sales, orders waiting for payment, top-ups, completed and
+            refunded orders {daily ? "by day" : "by month"} (Parse Link + AIR
+            Parse Link)
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <DateRangeFilter
-            label="Date"
-            value={range}
-            onChange={setRange}
-            presets={FIN_MONTHLY_PRESETS}
-          />
           <div className="inline-flex rounded-lg border border-mist-200 p-1">
             {[
               ["amount", "Amount (USD)"],
@@ -35642,26 +35691,57 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
         <div
           className={`px-4 pb-5 pt-4 sm:px-6 ${ready ? "" : "pointer-events-none animate-pulse"}`}
         >
-          <div className="mb-3 flex flex-wrap gap-2">
+          <div className="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
             {FIN_MONTHLY_SERIES.map((s) => {
               const off = hidden.includes(s.key);
+              const tot = months.reduce(
+                (acc, m) => ({
+                  amount: acc.amount + m[s.key].amount,
+                  count: acc.count + m[s.key].count,
+                }),
+                { amount: 0, count: 0 },
+              );
               return (
                 <button
                   key={s.key}
                   type="button"
                   aria-pressed={!off}
+                  title={off ? "Show in chart" : "Hide from chart"}
                   onClick={() =>
                     setHidden((h) =>
                       off ? h.filter((k) => k !== s.key) : [...h, s.key],
                     )
                   }
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${off ? "border-mist-200 text-ink-600/40" : "border-mist-200 text-ink-800"}`}
+                  className={`relative overflow-hidden rounded-xl border px-3 py-2.5 text-left transition ${off ? "border-mist-200 opacity-45" : "border-mist-200 hover:shadow-sm"}`}
+                  style={
+                    off
+                      ? undefined
+                      : {
+                          background: `linear-gradient(160deg, ${s.color}14, transparent 70%)`,
+                        }
+                  }
                 >
                   <span
-                    className="h-2.5 w-2.5 rounded-sm"
+                    className="absolute inset-x-0 top-0 h-[3px]"
                     style={{ background: off ? "#cbd5e1" : s.color }}
                   />
-                  {s.label}
+                  <span className="flex items-center gap-1.5 text-[11px] font-semibold text-ink-600">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ background: off ? "#cbd5e1" : s.color }}
+                    />
+                    {s.label}
+                  </span>
+                  <span className="mt-1 block text-lg font-extrabold tabular-nums text-ink-900">
+                    {mode === "amount"
+                      ? finMoney(tot.amount)
+                      : tot.count.toLocaleString("en-US")}
+                  </span>
+                  <span className="block text-[10px] text-ink-600/55">
+                    {mode === "amount"
+                      ? `${tot.count.toLocaleString("en-US")} ${s.unit || "orders"}`
+                      : finMoney(tot.amount)}
+                  </span>
                 </button>
               );
             })}
@@ -35670,10 +35750,12 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
           <div className="overflow-x-auto pt-6">
             <div
               className="relative flex"
-              style={{ minWidth: Math.max(600, months.length * 96) }}
+              style={{
+                minWidth: Math.max(600, months.length * (daily ? 56 : 96)),
+              }}
             >
               <div
-                className={`relative mr-2 h-80 w-14 shrink-0 text-right text-[11px] text-ink-600/60 transition-opacity duration-500 sm:h-[26rem] ${ready ? "opacity-100" : "opacity-0"}`}
+                className={`relative mr-2 h-72 w-14 shrink-0 text-right text-[11px] text-ink-600/60 transition-opacity duration-500 sm:h-[22rem] ${ready ? "opacity-100" : "opacity-0"}`}
               >
                 {[4, 3, 2, 1, 0].map((i) => (
                   <span
@@ -35688,7 +35770,7 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
               <div className="relative flex-1">
                 <div
                   ref={plotRef}
-                  className="relative flex h-80 items-end border-b border-l border-mist-200 sm:h-[26rem]"
+                  className="relative flex h-72 items-end border-b border-mist-200 sm:h-[22rem]"
                   onMouseMove={(e) => {
                     // One tracker for the whole plot: moving between months
                     // never passes through a "nothing hovered" state.
@@ -35724,7 +35806,7 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
                   {[1, 2, 3, 4].map((i) => (
                     <div
                       key={i}
-                      className="pointer-events-none absolute inset-x-0 border-t border-mist-100"
+                      className="pointer-events-none absolute inset-x-0 border-t border-dashed border-mist-200"
                       style={{ top: `${(i / 4) * 100}%`, bottom: "auto" }}
                     />
                   ))}
@@ -35747,12 +35829,16 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
                         return (
                           <div
                             key={s.key}
-                            className="relative h-full w-full max-w-10"
+                            className="relative h-full w-full max-w-8"
                           >
                             <div
-                              className="absolute bottom-0 w-full rounded-t-md transition-[height] duration-[900ms] motion-reduce:transition-none"
+                              className="absolute bottom-0 w-full rounded-t-lg transition-[height] duration-[900ms] motion-reduce:transition-none"
                               style={{
-                                background: s.color,
+                                background: `linear-gradient(180deg, ${s.color}, ${s.color}99)`,
+                                boxShadow:
+                                  hovered === idx
+                                    ? `0 4px 14px ${s.color}55`
+                                    : "none",
                                 height: `${pct}%`,
                                 minHeight: grown && v > 0 ? 4 : 0,
                                 transitionDelay: delay,
@@ -35821,7 +35907,8 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
                       className="min-w-0 flex-1 text-center leading-tight"
                     >
                       {m.label}
-                      {m.label === "Jan" || idx === 0 ? (
+                      {(daily ? m.label === "1" : m.label === "Jan") ||
+                      idx === 0 ? (
                         <span className="block text-ink-600/40">{m.year}</span>
                       ) : null}
                     </span>
@@ -35837,11 +35924,11 @@ function FinancialMonthlyChart({ cn, air = [], wallet, refundDates, loading }) {
             </p>
           )}
           <p className="mt-3 text-[11px] leading-4 text-ink-600/50">
-            Order Sales counts orders the customer has paid, from Approve
-            Purchase onward (amount = paid; unpaid and refunded orders are
-            excluded). Order Complete counts orders with status Complete Order
-            (amount = paid). Top Up is net of reversals. Hover a month for all
-            figures; the number in brackets is the count.
+            Paid Sales = orders the customer has paid (amount = paid). Waiting
+            Order Payment = orders placed but not paid yet (amount still owed).
+            Order Complete = orders with status Complete Order. Top Up is net of
+            reversals. Click a box above to hide or show it; hover a bar for all
+            figures (the number in brackets is the count).
           </p>
         </div>
       }
@@ -35900,9 +35987,11 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   };
-  const [range, setRange] = useState("date");
-  const [from, setFrom] = useState(localToday());
-  const [to, setTo] = useState("");
+  // One date picker for the whole dashboard (chart + every card).
+  // Cleared = all dates (the chart then shows the last 6 months).
+  const [period, setPeriod] = useState({ preset: "today", from: "", to: "" });
+  const { from, to } = resolveDateRange(period);
+  const range = "custom";
   const [view, setView] = useState("chart");
   const [rows, setRows] = useState({
     cn: [],
@@ -35938,7 +36027,7 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
           ? supabase
               .from("packages")
               .select(
-                "id,tk,status,freight_fee,paid_amount,created_at,updated_at,customer_id,cn_order_id",
+                "id,tk,status,freight_fee,paid_amount,created_at,updated_at,customer_id,cn_order_id,origin_country",
               )
               .order("created_at", { ascending: false })
               .limit(20000)
@@ -35972,7 +36061,7 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
           ? supabase
               .from("air_orders")
               .select(
-                "id,order_id,status,payment_status,total_due_usd,amount_paid_usd,refunded_usd,refunded_at,paid_at,created_at,updated_at",
+                "id,order_id,status,payment_status,total_due_usd,amount_paid_usd,refunded_usd,refunded_at,paid_at,created_at,updated_at,ship_fee_usd,ship_paid_usd",
               )
               .not("payment_status", "is", null)
               .order("created_at", { ascending: false })
@@ -36071,9 +36160,34 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
     (s, r) => s + Math.max(0, Number(r.freight_fee) || 0),
     0,
   );
-  const totalRevenue = cnRevenue + shippingRevenue + airRevenue;
+  // AIR Shipment = shipping fee on AIR orders (ship_fee_usd / ship_paid_usd).
+  // Indonesia shipping-only TKs are packages with origin_country Indonesia.
+  const airShipBilled = activeAir.reduce(
+    (s, r) => s + Math.max(0, Number(r.ship_fee_usd) || 0),
+    0,
+  );
+  const airShipPaid = activeAir.reduce(
+    (s, r) => s + Math.max(0, Number(r.ship_paid_usd) || 0),
+    0,
+  );
+  const unpaidAirShipRows = (rows.air || []).filter(
+    (r) =>
+      !airIsRefund(r) &&
+      (Number(r.ship_fee_usd) || 0) - (Number(r.ship_paid_usd) || 0) > 0.005,
+  );
+  const unpaidAirShipAmount = unpaidAirShipRows.reduce(
+    (s, r) =>
+      s +
+      Math.max(
+        0,
+        (Number(r.ship_fee_usd) || 0) - (Number(r.ship_paid_usd) || 0),
+      ),
+    0,
+  );
+  const totalRevenue = cnRevenue + shippingRevenue + airRevenue + airShipBilled;
   const totalCollected =
     airPaidAmount +
+    airShipPaid +
     activeCn.reduce((s, r) => s + finPaid(r), 0) +
     shippingRows.reduce(
       (s, r) => s + Math.max(0, finNum(r.paid_amount) ?? 0),
@@ -36208,7 +36322,12 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
   const airOrderWallet =
     walletSum(["air_order_payment_wallet"]) - walletSum(["air_order_refund"]);
   const walletPayGrand =
-    productOrderWallet + cnOrderWallet + shippingFeeWallet + airOrderWallet;
+    productOrderWallet +
+    cnOrderWallet +
+    shippingFeeWallet +
+    airOrderWallet +
+    walletSum(["air_shipping_payment_wallet"]) -
+    walletSum(["air_shipping_payment_refund"]);
   // Purchase: money actually paid on Parse Link orders. Orders that reached
   // "Complete Order" are completed; every other paid order is in progress.
   const cnDone = (r) =>
@@ -36257,6 +36376,113 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
       (Number(r.freight_fee) || 0) > 0 &&
       (Number(r.paid_amount) || 0) + 0.005 >= Number(r.freight_fee),
   ).length;
+
+  // ---- Compact layout (2026-12-21): one row per service + wallet list ----
+  const airShipWallet =
+    walletSum(["air_shipping_payment_wallet"]) -
+    walletSum(["air_shipping_payment_refund"]);
+  const isIndoPkg = (r) =>
+    String(r.origin_country || "").toLowerCase() === "indonesia";
+  const pkgFee = (r) => Math.max(0, Number(r.freight_fee) || 0);
+  const pkgPaid = (r) => Math.max(0, finNum(r.paid_amount) ?? 0);
+  const pkgIsPaid = (r) =>
+    pkgFee(r) > 0 && (Number(r.paid_amount) || 0) + 0.005 >= pkgFee(r);
+  const shipCnRows = shippingRows.filter((r) => !isIndoPkg(r));
+  const shipIdRows = shippingRows.filter(isIndoPkg);
+  const sumBy = (list, fn) => list.reduce((s, r) => s + fn(r), 0);
+  const pkgNote = (list, extraPaid = 0, extraWait = 0) => {
+    const billed = list.filter((r) => pkgFee(r) > 0);
+    const paidN = billed.filter(pkgIsPaid).length + extraPaid;
+    const waitN = billed.length - billed.filter(pkgIsPaid).length + extraWait;
+    return `${paidN.toLocaleString("en-US")} paid · ${waitN.toLocaleString("en-US")} waiting`;
+  };
+  const airShipFeeRows = activeAir.filter(
+    (r) => (Number(r.ship_fee_usd) || 0) > 0,
+  );
+  const airShipPaidN = airShipFeeRows.filter(
+    (r) => (Number(r.ship_paid_usd) || 0) + 0.005 >= Number(r.ship_fee_usd),
+  ).length;
+  const finServiceRows = [
+    ...(showChina
+      ? [
+          {
+            key: "cn",
+            label: "Parse Link",
+            sub: "Buying from China",
+            short: "Parse Link",
+            icon: "ShoppingCart",
+            chip: "bg-orange-50 text-orange-600",
+            bar: "#fed7aa",
+            billed: cnRevenue,
+            paid: inProgressPurchase + completedPurchase,
+            inProgress: inProgressPurchase,
+            done: completedPurchase,
+          },
+          {
+            key: "ship",
+            label: "Shipment China",
+            sub: "Shipping from China",
+            short: "Shipment CN",
+            icon: "Package",
+            chip: "bg-cyan-50 text-cyan-600",
+            bar: "#a5f3fc",
+            billed: sumBy(shipCnRows, pkgFee),
+            paid: sumBy(shipCnRows, pkgPaid),
+            note: pkgNote(shipCnRows),
+          },
+        ]
+      : []),
+    ...(AIR_ENABLED
+      ? [
+          {
+            key: "air",
+            label: "AIR Parse Link",
+            sub: "Buying from Indonesia",
+            short: "AIR Parse Link",
+            icon: "Plane",
+            chip: "bg-violet-50 text-violet-600",
+            bar: "#ddd6fe",
+            billed: airRevenue,
+            paid: airPaidAmount,
+            inProgress: airInProgressPaid,
+            done: airCompletedPaid,
+          },
+          {
+            key: "airship",
+            label: "AIR Shipment",
+            sub: "Shipping from Indonesia",
+            short: "AIR Shipment",
+            icon: "PlaneLanding",
+            chip: "bg-pink-50 text-pink-600",
+            bar: "#fbcfe8",
+            billed: airShipBilled + sumBy(shipIdRows, pkgFee),
+            paid: airShipPaid + sumBy(shipIdRows, pkgPaid),
+            note: pkgNote(
+              shipIdRows,
+              airShipPaidN,
+              airShipFeeRows.length - airShipPaidN,
+            ),
+          },
+        ]
+      : []),
+  ];
+  // Rows that are $0 (e.g. no shop / no ABA PayWay yet) are hidden.
+  const finWalletIn = [
+    ["Admin top up (cash)", adminTopUp],
+    ["Online top up (ABA PayWay)", onlineTopUp],
+    ["Top up reversed", topUpReversed, true],
+  ].filter(([, v], i) => i === 0 || Math.abs(v) > 0.005);
+  const finWalletOut = [
+    ["Product orders (shop)", productOrderWallet],
+    ["Parse Link orders", cnOrderWallet],
+    ["Shipment fees", shippingFeeWallet],
+    ...(AIR_ENABLED
+      ? [
+          ["AIR Parse Link orders", airOrderWallet],
+          ["AIR Shipment fees", airShipWallet],
+        ]
+      : []),
+  ].filter(([, v]) => Math.abs(v) > 0.005);
 
   const chartPoints = useMemo(() => {
     const all = [
@@ -36449,19 +36675,19 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
             Financial &amp; Business Overview
           </h1>
           <p className="cbx-sub mt-1 text-sm">
-            Revenue, collections, balances and purchase performance from
-            recorded system data.
+            {dateText}
+            {lastUpdated
+              ? ` · Updated ${lastUpdated.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`
+              : ""}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="cbx-pill">
-            {new Date().toLocaleDateString("en-GB", {
-              weekday: "short",
-              day: "2-digit",
-              month: "short",
-              year: "numeric",
-            })}
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <DateRangeFilter
+            label="Period"
+            value={period}
+            onChange={setPeriod}
+            presets={FIN_MONTHLY_PRESETS}
+          />
           <button
             type="button"
             className="cbx-btn"
@@ -36490,33 +36716,8 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
         wallet={rows.wallet}
         refundDates={refundDates}
         loading={loading}
+        range={period}
       />
-
-      <div className="cb-surface rounded-2xl border border-mist-100 p-3 sm:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-semibold text-ink-900">
-              Reporting period
-            </p>
-            <p className="mt-0.5 text-xs text-ink-600/55">
-              {dateText}
-              {lastUpdated
-                ? ` · Updated ${lastUpdated.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`
-                : ""}
-            </p>
-          </div>
-          <div className="flex items-end gap-2.5">
-            <FinancialPeriodPicker
-              range={range}
-              from={from}
-              to={to}
-              setRange={setRange}
-              setFrom={setFrom}
-              setTo={setTo}
-            />
-          </div>
-        </div>
-      </div>
 
       {errors.length > 0 && (
         <div
@@ -36548,331 +36749,294 @@ function FinancialDashboard({ showChina, onRefresh, refreshing }) {
           ))}
         </div>
       ) : (
-        <div className="space-y-8">
-          <FinancialSection
-            tone="green"
-            title="Customer Paid"
-            subtitle="Money already received from customers"
-          >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              {paidCards.map((card) => (
-                <FinancialStat key={card.label} {...card} />
-              ))}
+        <div className="space-y-4">
+          {/* Key figures */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div
+              className="relative overflow-hidden rounded-2xl p-5 text-white shadow-sm"
+              style={{
+                background: "linear-gradient(135deg,#10b981,#047857)",
+              }}
+            >
+              <span className="pointer-events-none absolute -right-8 -top-8 h-28 w-28 rounded-full bg-white/10" />
+              <div className="flex items-center gap-2 text-xs font-semibold text-white/80">
+                <Icon name="Wallet" size={14} /> Money Collected
+              </div>
+              <div className="mt-2 text-3xl font-extrabold tabular-nums">
+                {finMoney(totalCollected)}
+              </div>
+              <div className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-white/20">
+                {finServiceRows.map((s) => (
+                  <span
+                    key={s.key}
+                    style={{
+                      width: `${totalCollected > 0 ? (s.paid / totalCollected) * 100 : 0}%`,
+                      background: s.bar,
+                    }}
+                  />
+                ))}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-white/85">
+                {finServiceRows.map((s) => (
+                  <span key={s.key} className="inline-flex items-center gap-1">
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ background: s.bar }}
+                    />
+                    {s.short} {finMoney(s.paid)}
+                  </span>
+                ))}
+              </div>
             </div>
-            <FinancialGroup
-              icon="ShoppingCart"
-              title="Paid Parse Link Purchase"
-              items={[
-                {
-                  label: "Total In-Progress Purchase",
-                  value: finMoney(inProgressPurchase),
-                  hint: "Paid Parse Link orders not yet completed",
-                },
-                {
-                  label: "Total Completed Purchase",
-                  value: finMoney(completedPurchase),
-                  hint: "Paid Parse Link orders with status Complete Order",
-                },
-              ]}
-            />
-            {AIR_ENABLED && (
-              <FinancialGroup
-                icon="Plane"
-                title="Paid AIR Indonesia Purchase"
-                items={[
-                  {
-                    label: "Total In-Progress Purchase",
-                    value: finMoney(airInProgressPaid),
-                    hint: "Paid AIR orders not yet completed",
-                  },
-                  {
-                    label: "Total Completed Purchase",
-                    value: finMoney(airCompletedPaid),
-                    hint: "Paid AIR orders with status Complete Order",
-                  },
-                ]}
-              />
-            )}
-            <FinancialGroup
-              icon="Wallet"
-              title="Top Up"
-              items={[
-                {
-                  label: "Total Admin Top Up (Cash)",
-                  value: finMoney(adminTopUp),
-                },
-                {
-                  label: "Online Top Up (ABA PayWay)",
-                  value: finMoney(onlineTopUp),
-                  hint: "Paid by customers through the app",
-                },
-                {
-                  label: "Top Up Reversed",
-                  value: finMoney(topUpReversed),
-                },
-                {
-                  label: "Grand Total",
-                  value: finMoney(topUpGrand),
-                  hint: "Admin + online top up minus reversals",
-                  grand: true,
-                },
-              ]}
-            />
-            <FinancialGroup
-              icon="CreditCard"
-              title="Payment By Wallet"
-              items={[
-                {
-                  label: "Product Order",
-                  value: finMoney(productOrderWallet),
-                  hint: "Shop orders, net of refunds",
-                },
-                {
-                  label: "Parse Link Order",
-                  value: finMoney(cnOrderWallet),
-                  hint: "Parse Link orders, net of refunds",
-                },
-                { label: "Shipping Fee", value: finMoney(shippingFeeWallet) },
-                ...(AIR_ENABLED
-                  ? [
-                      {
-                        label: "AIR Indonesia Order",
-                        value: finMoney(airOrderWallet),
-                        hint: "AIR orders, net of refunds",
-                      },
-                    ]
-                  : []),
-                {
-                  label: "Grand Total",
-                  value: finMoney(walletPayGrand),
-                  grand: true,
-                  tone: "red",
-                },
-              ]}
-            />
-          </FinancialSection>
 
-          <FinancialSection
-            tone="amber"
-            title="Not Yet Paid"
-            subtitle="Customers who ordered but have not paid, or have not paid the shipping fee. Once paid, they move to Customer Paid."
-          >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              {unpaidCards.map((card) => (
-                <FinancialStat key={card.label} {...card} />
-              ))}
+            <div className="cb-surface rounded-2xl border border-amber-200 p-5 shadow-sm">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-ink-600/70">
+                  <span className="grid h-7 w-7 place-items-center rounded-lg bg-amber-50 text-amber-600">
+                    <Icon name="Clock3" size={14} />
+                  </span>
+                  Not Yet Paid
+                </div>
+                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                  All dates
+                </span>
+              </div>
+              <div className="mt-2 text-3xl font-extrabold tabular-nums text-amber-600">
+                {finMoney(
+                  unpaidCnAmount +
+                    unpaidShipAmount +
+                    unpaidAirAmount +
+                    unpaidAirShipAmount,
+                )}
+              </div>
+              <div className="mt-2 text-xs text-ink-600/70">
+                <b className="text-ink-900">
+                  {(unpaidCnCount + unpaidAirRows.length).toLocaleString(
+                    "en-US",
+                  )}
+                </b>{" "}
+                orders ·{" "}
+                <b className="text-ink-900">
+                  {(
+                    unpaidShipRows.length + unpaidAirShipRows.length
+                  ).toLocaleString("en-US")}
+                </b>{" "}
+                shipping fees waiting
+              </div>
             </div>
-            <p className="px-1 text-[11px] leading-4 text-ink-600/55">
-              Shows every unpaid order and package of all dates (not limited by
-              the reporting period) until it is paid.
-            </p>
-          </FinancialSection>
 
-          <FinancialSection
-            tone="blue"
-            title="Billing, Cost & Refunds"
-            subtitle="Billed amounts, purchase cost and refunds in the selected reporting period"
-          >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              {billingCards.map((card) => (
-                <FinancialStat key={card.label} {...card} />
-              ))}
+            <div className="cb-surface rounded-2xl border border-mist-100 p-5 shadow-sm">
+              <div className="flex items-center gap-2 text-xs font-semibold text-ink-600/70">
+                <span className="grid h-7 w-7 place-items-center rounded-lg bg-blue-50 text-blue-600">
+                  <Icon name="ArrowDownLeft" size={14} />
+                </span>
+                Top Up (net)
+              </div>
+              <div className="mt-2 text-3xl font-extrabold tabular-nums text-ink-900">
+                {finMoney(topUpGrand)}
+              </div>
+              <div className="mt-2 text-xs text-ink-600/70">
+                {onlineTopUp > 0
+                  ? `Cash ${finMoney(adminTopUp)} · ABA ${finMoney(onlineTopUp)}`
+                  : `Cash ${finMoney(adminTopUp)}`}
+                {topUpReversed > 0 && (
+                  <>
+                    {" · Reversed "}
+                    <span className="text-red-600">
+                      −{finMoney(topUpReversed)}
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
-          </FinancialSection>
-        </div>
-      )}
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <section className="cb-surface overflow-hidden rounded-2xl border border-mist-100 xl:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-mist-100 px-4 py-4 sm:px-5">
-            <div>
-              <h2 className="font-semibold text-ink-900">Revenue Trend</h2>
-              <p className="mt-0.5 text-xs text-ink-600/55">
-                Daily billed revenue from Parse Link orders and Shipment
-                shipping fees
-              </p>
-            </div>
-            <div className="inline-flex rounded-lg border border-mist-200 p-1">
-              <button
-                type="button"
-                onClick={() => setView("chart")}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold ${view === "chart" ? "bg-blue-600 text-white" : "text-ink-600"}`}
-              >
-                Chart View
-              </button>
-              <button
-                type="button"
-                onClick={() => setView("table")}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold ${view === "table" ? "bg-blue-600 text-white" : "text-ink-600"}`}
-              >
-                Table View
-              </button>
+            <div className="cb-surface rounded-2xl border border-mist-100 p-5 shadow-sm">
+              <div className="flex items-center gap-2 text-xs font-semibold text-ink-600/70">
+                <span className="grid h-7 w-7 place-items-center rounded-lg bg-red-50 text-red-600">
+                  <Icon name="RotateCcw" size={14} />
+                </span>
+                Refunds
+              </div>
+              <div className="mt-2 text-3xl font-extrabold tabular-nums text-ink-900">
+                {finMoney(refunds)}
+              </div>
+              <div className="mt-2 text-xs text-ink-600/70">
+                Refunded Parse Link + AIR orders in this period
+              </div>
             </div>
           </div>
-          {loading ? (
-            <div className="h-64 animate-pulse bg-mist-50" />
-          ) : view === "chart" ? (
-            <FinancialRevenueChart
-              points={chartPoints}
-              onSelectPoint={(point) => {
-                setRange("date");
-                setFrom(point.key);
-                setTo("");
-              }}
-            />
-          ) : (
-            <div className="max-h-72 overflow-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="sticky top-0 bg-mist-50 text-xs text-ink-600/65">
-                  <tr>
-                    <th className="px-4 py-3 font-semibold">Date</th>
-                    <th className="px-4 py-3 text-right font-semibold">
-                      Revenue
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-mist-100">
-                  {chartPoints
-                    .filter((p) => p.value > 0)
-                    .slice()
-                    .reverse()
-                    .map((p) => (
-                      <tr key={p.key}>
-                        <td className="px-4 py-3">{p.key}</td>
-                        <td className="px-4 py-3 text-right font-semibold tabular-nums">
-                          {finMoney(p.value)}
-                        </td>
-                      </tr>
-                    ))}
-                  {chartPoints.every((p) => p.value === 0) && (
+
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.6fr_1fr]">
+            {/* By service */}
+            <section className="cb-surface overflow-hidden rounded-2xl border border-mist-100 shadow-sm">
+              <div className="border-b border-mist-100 px-5 py-3.5">
+                <h2 className="text-sm font-bold text-ink-900">By service</h2>
+                <p className="text-[11px] text-ink-600/55">
+                  Billed vs paid in this period
+                </p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[620px] text-sm">
+                  <thead className="text-[11px] font-semibold uppercase tracking-wide text-ink-600/55">
                     <tr>
-                      <td
-                        colSpan={2}
-                        className="px-4 py-8 text-center text-ink-600/55"
-                      >
-                        No revenue recorded for this period.
+                      <th className="px-5 py-2 text-left">Service</th>
+                      <th className="px-3 py-2 text-right">Billed</th>
+                      <th className="px-3 py-2 text-right">Paid</th>
+                      <th className="px-3 py-2 text-right">Unpaid</th>
+                      <th className="w-[30%] px-5 py-2 text-left">
+                        Paid: in progress / done
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-mist-100">
+                    {finServiceRows.map((s) => {
+                      const unpaid = Math.max(0, s.billed - s.paid);
+                      const split = s.inProgress + s.done;
+                      return (
+                        <tr key={s.key}>
+                          <td className="px-5 py-3">
+                            <div className="flex items-center gap-2.5">
+                              <span
+                                className={`grid h-8 w-8 place-items-center rounded-lg ${s.chip}`}
+                              >
+                                <Icon name={s.icon} size={15} />
+                              </span>
+                              <div>
+                                <b className="text-ink-900">{s.label}</b>
+                                <div className="text-[11px] text-ink-600/55">
+                                  {s.sub}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 text-right tabular-nums">
+                            {finMoney(s.billed)}
+                          </td>
+                          <td className="px-3 text-right font-bold tabular-nums text-emerald-600">
+                            {finMoney(s.paid)}
+                          </td>
+                          <td
+                            className={`px-3 text-right tabular-nums ${unpaid > 0.005 ? "font-semibold text-amber-600" : "text-ink-600/40"}`}
+                          >
+                            {unpaid > 0.005 ? finMoney(unpaid) : "—"}
+                          </td>
+                          <td className="px-5 py-3">
+                            {s.note ? (
+                              <span className="text-[11px] text-ink-600/65">
+                                {s.note}
+                              </span>
+                            ) : (
+                              <>
+                                <div className="flex h-2 overflow-hidden rounded-full bg-mist-100">
+                                  <span
+                                    className="bg-blue-500"
+                                    style={{
+                                      width: `${split > 0 ? (s.inProgress / split) * 100 : 0}%`,
+                                    }}
+                                  />
+                                  <span
+                                    className="bg-emerald-500"
+                                    style={{
+                                      width: `${split > 0 ? (s.done / split) * 100 : 0}%`,
+                                    }}
+                                  />
+                                </div>
+                                <div className="mt-1 text-[11px] text-ink-600/65">
+                                  {finMoney(s.inProgress)} in progress ·{" "}
+                                  {finMoney(s.done)} done
+                                </div>
+                              </>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-mist-200 bg-mist-50/70 font-bold">
+                      <td className="px-5 py-3 text-ink-800">Total</td>
+                      <td className="px-3 text-right tabular-nums">
+                        {finMoney(totalRevenue)}
+                      </td>
+                      <td className="px-3 text-right tabular-nums text-emerald-600">
+                        {finMoney(totalCollected)}
+                      </td>
+                      <td className="px-3 text-right tabular-nums text-amber-600">
+                        {finMoney(
+                          finServiceRows.reduce(
+                            (s, r) => s + Math.max(0, r.billed - r.paid),
+                            0,
+                          ),
+                        )}
+                      </td>
+                      <td className="px-5 text-[11px] font-medium text-ink-600/60">
+                        {showChina &&
+                          (purchaseProfit === null
+                            ? "Purchase profit: add Actual Cost in Parse Link Orders to see it"
+                            : `Purchase profit ${finMoney(purchaseProfit)} (cost ${finMoney(purchaseAmount)}${costComplete ? "" : `, ${costCount} orders`})`)}
                       </td>
                     </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+                  </tfoot>
+                </table>
+              </div>
+            </section>
 
-        <section className="cb-surface overflow-hidden rounded-2xl border border-mist-100">
-          <div className="border-b border-mist-100 px-4 py-4">
-            <h2 className="font-semibold text-ink-900">Wallet Activity</h2>
-            <p className="mt-0.5 text-xs text-ink-600/55">
-              Recorded wallet transactions in the selected period
-            </p>
-          </div>
-          <div className="space-y-4 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-50 text-emerald-600">
-                  <Icon name="ArrowDownLeft" size={17} />
-                </span>
-                <div>
-                  <p className="text-sm font-medium text-ink-800">
-                    Top-ups / Deposits
+            {/* Wallet */}
+            <section className="cb-surface overflow-hidden rounded-2xl border border-mist-100 shadow-sm">
+              <div className="border-b border-mist-100 px-5 py-3.5">
+                <h2 className="text-sm font-bold text-ink-900">Wallet</h2>
+                <p className="text-[11px] text-ink-600/55">
+                  Money in and paid out of customer wallets
+                </p>
+              </div>
+              <div className="px-5 py-2">
+                <div className="pb-1 pt-2 text-[11px] font-bold uppercase tracking-wide text-emerald-600">
+                  In
+                </div>
+                {finWalletIn.map(([label, v, neg]) => (
+                  <div
+                    key={label}
+                    className="flex justify-between gap-3 py-1.5 text-sm"
+                  >
+                    <span className="text-ink-600">{label}</span>
+                    <span
+                      className={`font-semibold tabular-nums ${neg ? "text-red-600" : "text-ink-900"}`}
+                    >
+                      {neg ? "−" : ""}
+                      {finMoney(v)}
+                    </span>
+                  </div>
+                ))}
+                <div className="pb-1 pt-3 text-[11px] font-bold uppercase tracking-wide text-blue-600">
+                  Paid with wallet
+                </div>
+                {finWalletOut.length === 0 && (
+                  <p className="py-1.5 text-sm text-ink-600/50">
+                    No wallet payments in this period.
                   </p>
-                  <p className="text-xs text-ink-600/50">Wallet funding</p>
+                )}
+                {finWalletOut.map(([label, v]) => (
+                  <div
+                    key={label}
+                    className="flex justify-between gap-3 py-1.5 text-sm"
+                  >
+                    <span className="text-ink-600">{label}</span>
+                    <span className="font-semibold tabular-nums text-ink-900">
+                      {finMoney(v)}
+                    </span>
+                  </div>
+                ))}
+                <div className="mt-2 flex justify-between border-t border-mist-100 py-2.5 text-sm font-bold text-ink-900">
+                  <span>Total paid with wallet</span>
+                  <span className="tabular-nums">
+                    {finMoney(walletPayGrand)}
+                  </span>
                 </div>
               </div>
-              <p className="font-semibold tabular-nums text-emerald-600">
-                {finMoney(walletTopups)}
-              </p>
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <span className="grid h-9 w-9 place-items-center rounded-xl bg-amber-50 text-amber-700">
-                  <Icon name="ArrowUpRight" size={17} />
-                </span>
-                <div>
-                  <p className="text-sm font-medium text-ink-800">
-                    Withdrawals / Reversals
-                  </p>
-                  <p className="text-xs text-ink-600/50">Wallet outflow</p>
-                </div>
-              </div>
-              <p className="font-semibold tabular-nums text-amber-700">
-                {finMoney(walletWithdrawals)}
-              </p>
-            </div>
-            <div className="border-t border-mist-100 pt-3">
-              <p className="text-xs text-ink-600/55">Transactions loaded</p>
-              <p className="mt-1 text-lg font-bold text-ink-900">
-                {wallet.length.toLocaleString("en-US")}
-              </p>
-              <p className="mt-1 text-[11px] leading-4 text-ink-600/50">
-                Wallet funding is shown separately from customer order revenue
-                to avoid double counting.
-              </p>
-            </div>
+            </section>
           </div>
-        </section>
-      </div>
-
-      <section className="cb-surface overflow-hidden rounded-2xl border border-mist-100">
-        <div className="border-b border-mist-100 px-4 py-4 sm:px-5">
-          <h2 className="font-semibold text-ink-900">
-            Financial Source Breakdown
-          </h2>
-          <p className="mt-0.5 text-xs text-ink-600/55">
-            Actual rows returned by Supabase for the selected reporting period
-          </p>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] text-left text-sm">
-            <thead className="bg-mist-50 text-xs uppercase tracking-wide text-ink-600/60">
-              <tr>
-                <th className="px-4 py-3 font-semibold">Source</th>
-                <th className="px-4 py-3 text-right font-semibold">
-                  Orders / Rows
-                </th>
-                <th className="px-4 py-3 text-right font-semibold">Revenue</th>
-                <th className="px-4 py-3 text-right font-semibold">
-                  Collected
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-mist-100">
-              <tr>
-                <td className="px-4 py-3 font-medium">Parse Link Orders</td>
-                <td className="px-4 py-3 text-right tabular-nums">
-                  {cn.length.toLocaleString("en-US")}
-                </td>
-                <td className="px-4 py-3 text-right tabular-nums">
-                  {finMoney(cnRevenue)}
-                </td>
-                <td className="px-4 py-3 text-right tabular-nums">
-                  {finMoney(activeCn.reduce((s, r) => s + finPaid(r), 0))}
-                </td>
-              </tr>
-              <tr>
-                <td className="px-4 py-3 font-medium">
-                  Shipping Fees (Shipment)
-                </td>
-                <td className="px-4 py-3 text-right tabular-nums">
-                  {shippingRows.length.toLocaleString("en-US")}
-                </td>
-                <td className="px-4 py-3 text-right tabular-nums">
-                  {finMoney(shippingRevenue)}
-                </td>
-                <td className="px-4 py-3 text-right tabular-nums">
-                  {finMoney(
-                    shippingRows.reduce(
-                      (s, r) => s + Math.max(0, finNum(r.paid_amount) ?? 0),
-                      0,
-                    ),
-                  )}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+      )}
     </div>
   );
 }
@@ -37146,7 +37310,6 @@ function Dashboard() {
           refreshing={refreshing}
         />
       )}
-      {showAir && <AirDashboardSection />}
     </div>
   );
 }
@@ -60421,12 +60584,16 @@ const CustomerApp = (() => {
               {tr("Log out", "ចាកចេញ")}
             </button>
           </div>
-          <div className="flex items-center justify-center gap-2.5 pt-4 pb-2">
+          <div className="flex items-center justify-center gap-2.5 pt-4">
             <LangFlag code="km" size={28} />
             <span className="text-[14px] font-semibold text-[color:var(--jz-c-text,#14284b)]">
               {tr("Proudly built in Cambodia", "ផលិតដោយមោទនភាពនៅកម្ពុជា")}
             </span>
           </div>
+          <p className="pb-2 text-center text-[12px] font-medium text-[color:var(--jz-c-muted,#94a3b8)]">
+            {tr("Version", "កំណែ")}{" "}
+            {import.meta.env?.VITE_APP_VERSION || APP_VERSION}
+          </p>
           <SignOutConfirm
             open={signOutOpen}
             onCancel={() => setSignOutOpen(false)}
@@ -63896,7 +64063,7 @@ function CustomerFeaturesPage() {
 }
 
 // Role picker shown on the staff-side Customer Detail page.
-function CustomerRoleRow({ cust, canEdit, onSaved }) {
+function CustomerRoleRow({ cust, canEdit, onSaved, tile = false }) {
   const roles = useCustomerRoles();
   const [busy, setBusy] = useState(false);
   const value = cust.customer_role || DEFAULT_CUSTOMER_ROLE;
@@ -63927,6 +64094,36 @@ function CustomerRoleRow({ cust, canEdit, onSaved }) {
       "ok",
       "Customer Role updated",
       `${fmtCustomerId(cust.customer_code)} → ${next}`,
+    );
+  }
+  if (tile) {
+    return (
+      <div className="min-w-0 rounded-xl bg-slate-50 px-3 py-2.5">
+        <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+          <Icons.Award size={12} className="shrink-0 text-slate-400" />
+          <span className="truncate">Customer Role</span>
+        </div>
+        {canEdit ? (
+          <select
+            value={
+              roles.some((r) => r.name === value)
+                ? value
+                : DEFAULT_CUSTOMER_ROLE
+            }
+            onChange={change}
+            disabled={busy}
+            className="mt-1 w-full cursor-pointer truncate rounded-md border-0 bg-transparent p-0 text-sm font-bold text-blue-700 focus:ring-0 disabled:opacity-60"
+          >
+            {roles.map((r) => (
+              <option key={r.name}>{r.name}</option>
+            ))}
+          </select>
+        ) : (
+          <div className="mt-1 truncate text-sm font-bold text-blue-700">
+            {value}
+          </div>
+        )}
+      </div>
     );
   }
   return (
@@ -97736,15 +97933,143 @@ const cdAgo = (v) => {
 const cdAddr = (a) =>
   [a.address, a.commune, a.district, a.province].filter(Boolean).join(", ");
 
-function CdCard({ title, icon, children }) {
+// Side card on Customer Detail: coloured icon tile + title/sub line,
+// optional header action, body rendered flush (children add padding).
+const CD_TONES = {
+  blue: "bg-blue-50 text-blue-600",
+  emerald: "bg-emerald-50 text-emerald-600",
+  amber: "bg-amber-50 text-amber-600",
+  violet: "bg-violet-50 text-violet-600",
+  slate: "bg-slate-100 text-slate-500",
+};
+function CdCard({ title, sub, icon, tone = "slate", action, children }) {
   const Ic = Icons[icon] || Icons.Info;
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900">
-        <Ic size={15} className="text-slate-400" /> {title}
-      </h3>
+    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <header className="flex items-center gap-3 border-b border-slate-100 px-4 py-3">
+        <span
+          className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${CD_TONES[tone] || CD_TONES.slate}`}
+        >
+          <Ic size={17} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-sm font-bold text-slate-900">{title}</h3>
+          {sub && <p className="truncate text-[11px] text-slate-400">{sub}</p>}
+        </div>
+        {action || null}
+      </header>
       {children}
     </section>
+  );
+}
+// Header stat cell on Customer Detail: coloured icon chip, big value, label,
+// optional thin progress bar.
+function CdStatTile({ icon, tone = "slate", value, label, valueClass, pct }) {
+  const Ic = Icons[icon] || Icons.Info;
+  return (
+    <div
+      className="flex min-w-[170px] flex-[1_1_170px] items-center gap-3 border-l border-t border-slate-100 px-5 py-3"
+      style={{ marginTop: -1 }}
+    >
+      <span
+        className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${CD_TONES[tone] || CD_TONES.slate}`}
+      >
+        <Ic size={18} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div
+          className={`text-2xl font-extrabold leading-none ${valueClass || "text-slate-900"}`}
+        >
+          {value}
+        </div>
+        <div className="mt-1 truncate text-[11px] font-semibold text-slate-500">
+          {label}
+        </div>
+        {pct != null && (
+          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              className="h-full rounded-full bg-emerald-500"
+              style={{ width: `${Math.max(3, Math.min(100, pct))}%` }}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+// Small grey info tile (label with icon on top, bold value below).
+const CdTile = ({ label, icon, children }) => {
+  const Ic = icon ? Icons[icon] : null;
+  return (
+    <div className="min-w-0 rounded-xl bg-slate-50 px-3 py-2.5">
+      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+        {Ic && <Ic size={12} className="shrink-0 text-slate-400" />}
+        <span className="truncate">{label}</span>
+      </div>
+      <div className="mt-1 flex min-w-0 items-center text-sm font-bold text-slate-900">
+        {children}
+      </div>
+    </div>
+  );
+};
+// Contact line: icon, label/value, copy button and a call/mail button.
+function CdContactRow({
+  icon,
+  label,
+  value,
+  href,
+  actionIcon,
+  actionLabel,
+  actionClass,
+}) {
+  const [done, setDone] = useState(false);
+  const Ic = Icons[icon] || Icons.Info;
+  const Act = Icons[actionIcon] || Icons.ExternalLink;
+  const v = String(value || "");
+  return (
+    <div className="flex items-center gap-3 py-3">
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-slate-50 text-slate-500">
+        <Ic size={15} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="text-[11px] text-slate-400">{label}</div>
+        <div className="truncate text-sm font-semibold text-slate-900">
+          {v || "—"}
+        </div>
+      </div>
+      {v && (
+        <>
+          <button
+            type="button"
+            title={`Copy ${label.toLowerCase()}`}
+            aria-label={`Copy ${label.toLowerCase()}`}
+            onClick={async () => {
+              const ok = await cnCopyText(v);
+              if (!ok) {
+                emitCBToast("error", "Copy failed", "Please copy it manually.");
+                return;
+              }
+              setDone(true);
+              setTimeout(() => setDone(false), 1400);
+              emitCBToast("success", "Copied", v);
+            }}
+            className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg border transition ${done ? "border-emerald-200 bg-emerald-50 text-emerald-600" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}
+          >
+            {done ? <Icons.Check size={14} /> : <Icons.Copy size={14} />}
+          </button>
+          {href && (
+            <a
+              href={href}
+              title={actionLabel}
+              aria-label={actionLabel}
+              className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white shadow-sm ${actionClass}`}
+            >
+              <Act size={14} />
+            </a>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 const CdRow = ({ label, value, icon }) => {
@@ -101052,9 +101377,14 @@ function CustomerDetailPage() {
         )}
 
         {/* Summary header */}
-        <div>
-          <div className="flex flex-wrap items-stretch gap-3">
-            <div className="flex items-center gap-3.5 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div
+            className="flex flex-wrap items-center gap-4 px-5 py-4"
+            style={{
+              background: "linear-gradient(120deg,#eff6ff 0%,#fff 55%)",
+            }}
+          >
+            <div className="relative shrink-0">
               {cust.avatar_url ? (
                 <>
                   <button
@@ -101062,7 +101392,7 @@ function CustomerDetailPage() {
                     onClick={() => setAvatarViewer(true)}
                     aria-label="View profile photo"
                     title="View photo"
-                    className="relative flex h-14 w-14 shrink-0 cursor-zoom-in items-center justify-center rounded-full overflow-hidden bg-slate-100 text-lg font-semibold leading-none whitespace-nowrap text-slate-600 ring-4 ring-slate-50 transition hover:ring-blue-200 focus:outline-none focus-visible:ring-blue-300"
+                    className="relative flex h-16 w-16 shrink-0 cursor-zoom-in items-center justify-center rounded-full overflow-hidden bg-slate-100 text-lg font-semibold leading-none whitespace-nowrap text-slate-600 ring-4 ring-white shadow transition hover:ring-blue-200 focus:outline-none focus-visible:ring-blue-300"
                   >
                     <UserAvatar
                       url={cust.avatar_url}
@@ -101082,77 +101412,59 @@ function CustomerDetailPage() {
                   )}
                 </>
               ) : (
-                <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-full overflow-hidden bg-slate-100 text-lg font-semibold leading-none whitespace-nowrap text-slate-600 ring-4 ring-slate-50">
+                <div className="relative flex h-16 w-16 shrink-0 items-center justify-center rounded-full overflow-hidden bg-slate-100 text-lg font-semibold leading-none whitespace-nowrap text-slate-600 ring-4 ring-white shadow">
                   <UserAvatar
                     url={cust.avatar_url}
                     initials={nameInitials(cust.name)}
                   />
                 </div>
               )}
-              <div className="min-w-0">
-                <div className="text-xs font-medium text-slate-500">
-                  {fmtCustomerId(cust.customer_code)}
-                </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-2">
-                  <span className="truncate text-lg font-bold text-slate-900">
-                    {cust.name || "—"}
-                  </span>
+              {isActive && (
+                <span className="pointer-events-none absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full bg-emerald-500 ring-2 ring-white" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="truncate text-xl font-extrabold text-slate-900">
+                  {cust.name || "—"}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${isActive ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-slate-100 text-slate-500 ring-slate-200"}`}
+                >
                   <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${isActive ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${isActive ? "bg-emerald-500" : "bg-slate-400"}`}
-                    />
-                    {isActive ? "Active" : cust.status}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-stretch gap-3">
-              <div
-                className="relative flex flex-col justify-center overflow-hidden rounded-2xl px-4 py-2.5 text-white shadow-sm"
-                style={{
-                  background:
-                    Number(cust.balance) < 0
-                      ? "linear-gradient(135deg,#ef4444,#b91c1c)"
-                      : "linear-gradient(135deg,#3b82f6,#1d4ed8)",
-                }}
-              >
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/80">
-                  <Icons.Wallet size={13} /> Current Balance
-                </div>
-                <div className="mt-0.5 text-2xl font-extrabold leading-tight text-white">
-                  {moneyS(cust.balance || 0)}
-                </div>
-              </div>
-              <div className="flex flex-wrap items-stretch gap-3">
-                <CdMetric
-                  label="Total Tracking Number"
-                  value={packages.length}
-                  tone="text-blue-700"
-                />
-                {canViewAir && (
-                  <CdMetric
-                    label="AIR Orders"
-                    value={airList.length}
-                    tone="text-violet-700"
+                    className={`h-1.5 w-1.5 rounded-full ${isActive ? "bg-emerald-500" : "bg-slate-400"}`}
                   />
+                  {isActive ? "Active" : cust.status}
+                </span>
+                <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-700 ring-1 ring-violet-200">
+                  {cust.customer_role || DEFAULT_CUSTOMER_ROLE}
+                </span>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                <span className="inline-flex items-center gap-1 rounded-md bg-white px-1.5 py-0.5 font-mono font-semibold text-slate-700 ring-1 ring-slate-200">
+                  <Icons.Hash size={11} className="text-slate-400" />
+                  <HoverCopy
+                    value={fmtCustomerId(cust.customer_code) || ""}
+                    label="Copy Customer ID"
+                  >
+                    <span>{fmtCustomerId(cust.customer_code)}</span>
+                  </HoverCopy>
+                </span>
+                {cust.phone && (
+                  <span className="inline-flex items-center gap-1">
+                    <Icons.Phone size={12} className="text-slate-400" />
+                    {cust.phone}
+                  </span>
                 )}
-                <CdMetric
-                  label="In Progress"
-                  value={active}
-                  tone="text-amber-600"
-                />
-                <CdMetric
-                  label="Completed"
-                  value={done}
-                  tone="text-emerald-600"
-                />
+                {cust.created_at && (
+                  <span className="inline-flex items-center gap-1">
+                    <Icons.CalendarDays size={12} className="text-slate-400" />
+                    Joined {cdDate(cust.created_at)}
+                  </span>
+                )}
               </div>
             </div>
-
-            <div className="ml-auto flex items-center gap-2 self-center">
+            <div className="ml-auto flex items-center gap-2">
               {canTopUp && (
                 <button
                   type="button"
@@ -101224,7 +101536,57 @@ function CustomerDetailPage() {
               )}
             </div>
           </div>
-        </div>
+          <div className="flex flex-wrap border-t border-slate-100">
+            <div className="min-w-[240px] flex-[1.4_1_240px] p-3">
+              <div
+                className="relative h-full overflow-hidden rounded-xl px-4 py-3 text-white"
+                style={{
+                  background:
+                    Number(cust.balance) < 0
+                      ? "linear-gradient(135deg,#ef4444,#b91c1c)"
+                      : "linear-gradient(135deg,#3b82f6,#1d4ed8)",
+                }}
+              >
+                <span className="pointer-events-none absolute -right-6 -top-6 h-24 w-24 rounded-full bg-white/10" />
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-white/80">
+                  <Icons.Wallet size={13} /> Current Balance
+                </div>
+                <div className="mt-1 text-2xl font-extrabold leading-tight text-white">
+                  {moneyS(cust.balance || 0)}
+                </div>
+              </div>
+            </div>
+            <CdStatTile
+              icon="Package"
+              tone="blue"
+              value={packages.length}
+              label="Tracking Numbers"
+            />
+            {canViewAir && (
+              <CdStatTile
+                icon="Plane"
+                tone="violet"
+                value={airList.length}
+                label="AIR Orders"
+              />
+            )}
+            <CdStatTile
+              icon="Timer"
+              tone="amber"
+              value={active}
+              label="In Progress"
+              valueClass="text-amber-600"
+            />
+            <CdStatTile
+              icon="CircleCheck"
+              tone="emerald"
+              value={done}
+              label={`Completed · ${packages.length ? Math.round((done / packages.length) * 100) : 0}%`}
+              valueClass="text-emerald-600"
+              pct={packages.length ? (done / packages.length) * 100 : 0}
+            />
+          </div>
+        </section>
 
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
           {/* Main: tabs */}
@@ -101330,117 +101692,177 @@ function CustomerDetailPage() {
 
           {/* Side: separate cards */}
           <div className="space-y-4">
-            <CdCard title="Customer Details" icon="User">
-              <CdRow
-                label="Customer ID"
-                icon="Hash"
-                value={fmtCustomerId(cust.customer_code)}
-              />
-              <CdRow
-                label="Registered"
-                icon="CalendarDays"
-                value={cdDate(cust.created_at)}
-              />
-              <CdRow
-                label="Status"
-                icon="CircleDot"
-                value={isActive ? "Active" : cust.status}
-              />
-              <CdRow label="Gender" icon="User" value={cust.gender || "—"} />
-              <CdRow
-                label="Date of Birth"
-                icon="Cake"
-                value={cust.date_of_birth || "—"}
-              />
-              <CustomerRoleRow
-                cust={cust}
-                canEdit={hasPermission(user, "customer.edit")}
-                onSaved={(role) =>
-                  setState((st) => ({
-                    ...st,
-                    cust: { ...st.cust, customer_role: role },
-                  }))
-                }
-              />
-            </CdCard>
-            <CdCard title="Contact Information" icon="Phone">
-              <div className="flex flex-col items-start gap-2">
-                <span className="inline-flex max-w-full items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-700">
-                  <Icons.Phone size={14} className="shrink-0 text-slate-400" />
-                  <HoverCopy value={cust.phone || ""} label="Copy phone number">
-                    <span className="truncate">{cust.phone || "—"}</span>
+            <CdCard
+              title="Customer Details"
+              sub="Profile & account"
+              icon="UserRound"
+              tone="blue"
+            >
+              <div className="grid grid-cols-2 gap-2 p-3">
+                <CdTile label="Customer ID" icon="Hash">
+                  <HoverCopy
+                    value={fmtCustomerId(cust.customer_code) || ""}
+                    label="Copy Customer ID"
+                  >
+                    <span className="truncate">
+                      {fmtCustomerId(cust.customer_code)}
+                    </span>
                   </HoverCopy>
-                </span>
-                <span className="inline-flex max-w-full items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-700">
-                  <Icons.Mail size={14} className="shrink-0 text-slate-400" />
-                  <HoverCopy value={cust.email || ""} label="Copy email">
-                    <span className="truncate">{cust.email || "—"}</span>
-                  </HoverCopy>
-                </span>
+                </CdTile>
+                <CdTile label="Status" icon="CircleDot">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold ${isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate-200 text-slate-600"}`}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${isActive ? "bg-emerald-500" : "bg-slate-400"}`}
+                    />
+                    {isActive ? "Active" : cust.status}
+                  </span>
+                </CdTile>
+                <CdTile label="Registered" icon="CalendarDays">
+                  {cdDate(cust.created_at) || "—"}
+                </CdTile>
+                <CdTile label="Date of Birth" icon="Cake">
+                  {cust.date_of_birth || "—"}
+                </CdTile>
+                <CdTile label="Gender" icon="User">
+                  {cust.gender || "—"}
+                </CdTile>
+                <CustomerRoleRow
+                  tile
+                  cust={cust}
+                  canEdit={hasPermission(user, "customer.edit")}
+                  onSaved={(role) =>
+                    setState((st) => ({
+                      ...st,
+                      cust: { ...st.cust, customer_role: role },
+                    }))
+                  }
+                />
               </div>
             </CdCard>
-            <CdCard title="Warehouse Route" icon="Warehouse">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <CdRow
-                    label="China Warehouse"
-                    value={whLabel(cust.default_china_wh || cust.warehouse)}
-                  />
-                  <CdRow
-                    label="Cambodia Branch"
-                    value={whLabel(cust.default_kh_branch)}
-                  />
-                </div>
-                {canEditRoute && (
+            <CdCard
+              title="Contact Information"
+              sub="Tap to call or copy"
+              icon="Phone"
+              tone="emerald"
+            >
+              <div className="divide-y divide-slate-100 px-4">
+                <CdContactRow
+                  icon="Phone"
+                  label="Phone"
+                  value={cust.phone}
+                  href={
+                    cust.phone
+                      ? `tel:${String(cust.phone).replace(/[^\d+]/g, "")}`
+                      : ""
+                  }
+                  actionIcon="PhoneCall"
+                  actionLabel="Call"
+                  actionClass="bg-emerald-600 hover:bg-emerald-700"
+                />
+                <CdContactRow
+                  icon="Mail"
+                  label="Email"
+                  value={cust.email}
+                  href={cust.email ? `mailto:${cust.email}` : ""}
+                  actionIcon="Send"
+                  actionLabel="Send email"
+                  actionClass="bg-blue-600 hover:bg-blue-700"
+                />
+              </div>
+            </CdCard>
+            <CdCard
+              title="Warehouse Route"
+              sub="Default shipping path"
+              icon="Warehouse"
+              tone="amber"
+              action={
+                canEditRoute && (
                   <button
                     type="button"
                     onClick={() => setRouteModal(true)}
-                    className="mt-0.5 h-8 w-8 shrink-0 grid place-items-center rounded-lg text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-slate-200 text-slate-500 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
                     title="Edit warehouse route"
                   >
-                    <Icons.Pencil size={15} />
+                    <Icons.Pencil size={14} />
                   </button>
-                )}
+                )
+              }
+            >
+              <div className="p-4">
+                <div className="relative pl-11">
+                  <div className="absolute bottom-8 left-[15px] top-8 border-l-2 border-dashed border-slate-300" />
+                  <div className="relative mb-3">
+                    <span className="absolute -left-11 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full bg-red-50 ring-4 ring-white">
+                      <OriginFlag size={16} />
+                    </span>
+                    <div className="rounded-xl border border-slate-200 px-3 py-2">
+                      <div className="text-[11px] font-medium text-slate-500">
+                        China Warehouse
+                      </div>
+                      <div className="text-sm font-bold text-slate-900">
+                        {whLabel(cust.default_china_wh || cust.warehouse)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="relative">
+                    <span className="absolute -left-11 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full bg-blue-600 text-white ring-4 ring-white">
+                      <Icons.MapPin size={15} />
+                    </span>
+                    <div className="rounded-xl border border-blue-200 bg-blue-50/50 px-3 py-2">
+                      <div className="text-[11px] font-medium text-slate-500">
+                        Cambodia Branch
+                      </div>
+                      <div className="text-sm font-bold text-slate-900">
+                        {whLabel(cust.default_kh_branch)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </CdCard>
-            <CdCard title="Address" icon="MapPin">
-              <div className="flex items-center justify-between gap-3 mb-3">
-                <div className="text-xs font-semibold text-slate-500">
-                  {addrs.length
-                    ? `${addrs.length} saved location${addrs.length > 1 ? "s" : ""}`
-                    : "No saved location"}
-                </div>
-                {canCreateAddresses && (
+            <CdCard
+              title="Address"
+              sub={
+                addrs.length
+                  ? `${addrs.length} saved location${addrs.length > 1 ? "s" : ""}`
+                  : "No saved location"
+              }
+              icon="MapPin"
+              tone="violet"
+              action={
+                canCreateAddresses && (
                   <button
                     type="button"
                     onClick={() => setAddressModal(true)}
-                    className="inline-flex items-center gap-1 text-sm font-bold text-blue-600 hover:text-blue-700"
+                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-bold text-white shadow-sm hover:bg-blue-700"
                   >
-                    <Icons.Plus size={15} /> Create
+                    <Icons.Plus size={13} /> Create
                   </button>
-                )}
-              </div>
-              {defAddr ? (
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
+                )
+              }
+            >
+              <div className="p-4">
+                {defAddr ? (
+                  <div className="relative overflow-hidden rounded-xl border border-slate-200 p-3 pl-4">
+                    <span className="absolute inset-y-0 left-0 w-1 bg-emerald-500" />
+                    <div className="flex items-center gap-2">
                       <Icons.Home
                         size={15}
-                        className="text-blue-600 shrink-0"
+                        className="shrink-0 text-slate-500"
                       />
-                      <span className="text-sm font-bold text-slate-800 truncate">
+                      <span className="min-w-0 flex-1 truncate text-sm font-bold text-slate-900">
                         {defAddr.label || "Primary Location"}
                       </span>
-                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 shrink-0">
+                      <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
                         Primary
                       </span>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
                       {canEditAddresses && (
                         <button
                           type="button"
                           onClick={() => setEditAddress(defAddr)}
-                          className="h-7 w-7 grid place-items-center rounded-lg text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                          className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-blue-50 hover:text-blue-700"
                           title="Edit location"
                         >
                           <Icons.Pencil size={13} />
@@ -101450,46 +101872,48 @@ function CustomerDetailPage() {
                         <button
                           type="button"
                           onClick={() => deleteAddress(defAddr)}
-                          className="h-7 w-7 grid place-items-center rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600"
+                          className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600"
                           title="Delete location"
                         >
                           <Icons.Trash2 size={13} />
                         </button>
                       )}
                     </div>
-                  </div>
-                  <p className="mt-1 text-sm leading-relaxed text-slate-700">
-                    {cdAddr(defAddr)}
-                  </p>
-                  {defAddr.kh_branch_code && (
-                    <p className="mt-1 text-xs font-semibold text-blue-700">
-                      {whLabel(defAddr.kh_branch_code)}
+                    <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                      {cdAddr(defAddr)}
                     </p>
-                  )}
-                </div>
-              ) : (
-                <div className="rounded-xl border border-dashed border-slate-300 p-4 text-center">
-                  <p className="text-sm text-slate-400">No address saved.</p>
-                  {canCreateAddresses && (
-                    <button
-                      type="button"
-                      onClick={() => setAddressModal(true)}
-                      className="mt-2 text-sm font-bold text-blue-600"
-                    >
-                      Create first location
-                    </button>
-                  )}
-                </div>
-              )}
-              {addrs.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setTab("addresses")}
-                  className="mt-3 text-xs font-bold text-blue-600 hover:underline"
-                >
-                  View all {addrs.length} locations
-                </button>
-              )}
+                    {defAddr.kh_branch_code && (
+                      <p className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                        <Icons.Building2 size={11} />
+                        {whLabel(defAddr.kh_branch_code)}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-slate-300 p-4 text-center">
+                    <p className="text-sm text-slate-400">No address saved.</p>
+                    {canCreateAddresses && (
+                      <button
+                        type="button"
+                        onClick={() => setAddressModal(true)}
+                        className="mt-2 text-sm font-bold text-blue-600"
+                      >
+                        Create first location
+                      </button>
+                    )}
+                  </div>
+                )}
+                {addrs.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTab("addresses")}
+                    className="mt-3 flex w-full items-center justify-center gap-1 rounded-lg border border-slate-200 py-2 text-xs font-bold text-slate-600 hover:border-blue-200 hover:bg-blue-50 hover:text-blue-700"
+                  >
+                    View all {addrs.length} locations
+                    <Icons.ChevronRight size={13} />
+                  </button>
+                )}
+              </div>
             </CdCard>
           </div>
         </div>
