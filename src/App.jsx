@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.13";
+const APP_VERSION = "1.0.17";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -2314,6 +2314,16 @@ html.cb-admin-dark .text-indigo-700{color:#a5b4fc}
 .cbx-row-action.is-warn:hover{ background:var(--cbx-warn-soft); color:var(--cbx-warn-text); }
 .cbx-row-action.is-danger:hover{ background:var(--cbx-danger-soft); color:var(--cbx-danger-text); }
 .cbx-row-action:focus-visible{ outline:2px solid var(--cbx-blue); outline-offset:1px; }
+.cbx-row-kebab{ display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; border-radius:10px; color:var(--cbx-muted,#64748b); background:transparent; transition:background .15s,color .15s; }
+.cbx-row-kebab:hover,.cbx-row-kebab.is-open{ background:var(--cbx-hover,#f1f5f9); color:var(--cbx-text,#0f172a); }
+.cbx-row-kebab:focus-visible{ outline:2px solid var(--cbx-blue); outline-offset:1px; }
+.cbx-row-menu{ z-index:1000; min-width:190px; padding:6px; border-radius:12px; background:var(--cbx-card,#fff); border:1px solid var(--cbx-border,#e5e7eb); box-shadow:0 12px 32px -8px rgba(15,23,42,.22),0 2px 6px rgba(15,23,42,.06); animation:cbxRowMenuIn .12s ease-out; }
+.cbx-row-menu-item{ display:flex; width:100%; align-items:center; gap:10px; height:36px; padding:0 10px; border-radius:8px; font-size:13.5px; font-weight:500; text-align:left; white-space:nowrap; }
+.cbx-row-menu-item:hover{ background:var(--cbx-hover,#f1f5f9); }
+.cbx-row-menu-item.is-danger:hover{ background:var(--cbx-danger-soft,#fef2f2); }
+.cbx-row-menu-item svg{ opacity:.8; }
+.cbx-row-menu-sep{ height:1px; margin:4px 6px; background:var(--cbx-border,#e5e7eb); }
+@keyframes cbxRowMenuIn{ from{ opacity:0; transform:translateY(-4px) scale(.98); } to{ opacity:1; transform:none; } }
 
 /* ---- Dashboard (Phase B) ---- */
 .cbx-btn{
@@ -7353,6 +7363,12 @@ const PERMISSION_GROUPS = [
       ["support.rollback", "Rollback Completed Orders to Inbound Warehouse"],
       ["support.rollback_refund", "Rollback Refunded Parse Link Orders"],
       ["support.fix_order_id", "Fix Duplicate Order IDs"],
+      ["support.rollback_status", "Rollback Tracking Number Status"],
+      ["support.change_customer", "Change Customer of Orders"],
+      ["support.log", "View Support Log"],
+      ["support.lookup", "Tracking Number Lookup"],
+      ["support.health", "Data Health Check"],
+      ["support.merge_customer", "Merge Customer Accounts"],
     ],
   },
   {
@@ -7448,6 +7464,12 @@ const PATH_VIEW = {
   "/support/rollback-completed": "support.rollback",
   "/support/rollback-refund": "support.rollback_refund",
   "/support/fix-duplicate-order-id": "support.fix_order_id",
+  "/support/rollback-status": "support.rollback_status",
+  "/support/change-customer": "support.change_customer",
+  "/support/log": "support.log",
+  "/support/lookup": "support.lookup",
+  "/support/health": "support.health",
+  "/support/merge-customer": "support.merge_customer",
 };
 
 // Generic list pages: which permission creates / edits / deletes a row.
@@ -23108,6 +23130,103 @@ function RowAction({ label, subject, icon, onClick, to, tone = "default" }) {
   );
 }
 
+// Row "⋮" menu: one button that opens a small list of the row's actions
+// (Reset Password / Reset PIN / Delete …). Rendered in a portal with fixed
+// position so the table's overflow never clips it; flips up near the bottom.
+// items: [{ label, icon, tone: "default"|"warn"|"danger", onClick }]
+function RowActionMenu({ items, subject }) {
+  const list = (items || []).filter(Boolean);
+  const btnRef = useRef(null);
+  const menuRef = useRef(null);
+  const [pos, setPos] = useState(null);
+  const close = () => setPos(null);
+  useEffect(() => {
+    if (!pos) return undefined;
+    const onDown = (e) => {
+      if (menuRef.current?.contains(e.target)) return;
+      if (btnRef.current?.contains(e.target)) return;
+      close();
+    };
+    const onKey = (e) => e.key === "Escape" && close();
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [pos]);
+  if (!list.length) return null;
+  const open = (e) => {
+    e.stopPropagation();
+    if (pos) return close();
+    const r = btnRef.current.getBoundingClientRect();
+    const h = list.length * 40 + 12;
+    const up = r.bottom + h + 8 > window.innerHeight && r.top > h + 8;
+    setPos({
+      right: Math.max(8, window.innerWidth - r.right),
+      top: up ? r.top - h - 4 : r.bottom + 4,
+    });
+  };
+  const TONE = {
+    default: "var(--cbx-text, #0f172a)",
+    warn: "var(--cbx-text, #0f172a)",
+    danger: "var(--cbx-danger-text, #dc2626)",
+  };
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        title="Actions"
+        aria-label={subject ? `Actions ${subject}` : "Actions"}
+        aria-haspopup="menu"
+        aria-expanded={!!pos}
+        onClick={open}
+        className={`cbx-row-kebab${pos ? " is-open" : ""}`}
+      >
+        <Icons.EllipsisVertical size={18} aria-hidden="true" />
+      </button>
+      {pos &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            className="cbx-row-menu"
+            style={{ position: "fixed", top: pos.top, right: pos.right }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {list.map((it, i) => (
+              <React.Fragment key={it.label}>
+                {it.tone === "danger" && i > 0 && (
+                  <div className="cbx-row-menu-sep" />
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={`cbx-row-menu-item is-${it.tone || "default"}`}
+                  style={{ color: TONE[it.tone || "default"] }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    close();
+                    it.onClick?.();
+                  }}
+                >
+                  <Icon name={it.icon} size={16} aria-hidden="true" />
+                  <span>{it.label}</span>
+                </button>
+              </React.Fragment>
+            ))}
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
 // ------------------------------------------------------------
 // components/InfoGrid.jsx
 // ------------------------------------------------------------
@@ -33622,35 +33741,27 @@ function ListPage({
             !isTransferModule
               ? (row) =>
                   row._air ? null : (
-                    <div className="inline-flex items-center gap-1">
-                      {canResetPassword && (
-                        <RowAction
-                          label="Reset Password"
-                          subject={row.id}
-                          icon="KeyRound"
-                          tone="warn"
-                          onClick={() => setResetPwRow(row)}
-                        />
-                      )}
-                      {canResetPin && (
-                        <RowAction
-                          label="Reset PIN"
-                          subject={row.id}
-                          icon="ShieldCheck"
-                          tone="warn"
-                          onClick={() => setResetPinRow(row)}
-                        />
-                      )}
-                      {canDeleteRows && (
-                        <RowAction
-                          label="Delete"
-                          subject={isLinkedTk ? row.tk : (row.id ?? row.name)}
-                          icon="Trash2"
-                          tone="danger"
-                          onClick={() => setDeletingRow(row)}
-                        />
-                      )}
-                    </div>
+                    <RowActionMenu
+                      subject={isLinkedTk ? row.tk : (row.id ?? row.name)}
+                      items={[
+                        canResetPassword && {
+                          label: "Reset Password",
+                          icon: "KeyRound",
+                          onClick: () => setResetPwRow(row),
+                        },
+                        canResetPin && {
+                          label: "Reset PIN",
+                          icon: "ShieldCheck",
+                          onClick: () => setResetPinRow(row),
+                        },
+                        canDeleteRows && {
+                          label: "Delete",
+                          icon: "Trash2",
+                          tone: "danger",
+                          onClick: () => setDeletingRow(row),
+                        },
+                      ]}
+                    />
                   )
               : undefined
           }
@@ -55734,6 +55845,14 @@ const CustomerApp = (() => {
         "AIR shipping fee refunded",
         "សងថ្លៃដឹក AIR វិញ",
       ),
+      account_merge_in: tr(
+        "Moved from your other account",
+        "ផ្ទេរពីគណនីផ្សេងរបស់អ្នក",
+      ),
+      account_merge_out: tr(
+        "Moved to your other account",
+        "ផ្ទេរទៅគណនីផ្សេងរបស់អ្នក",
+      ),
       cn_order_payment_wallet: tr(
         "Parse Link order payment from Wallet",
         "បានបង់ Parse Link Order ពី Wallet",
@@ -72209,30 +72328,19 @@ function AirChangeTkModal({ row, onClose, onSaved }) {
 // Same permission as the Support "Rollback Completed" tool.
 async function rollbackAirComplete({ row, user, note }) {
   requirePermission(user, "support.rollback");
-  const by = user?.email || user?.name || "Admin";
-  const { data, error } = await supabase
-    .from("air_orders")
-    .update({
-      status: "Received at Cambodia Warehouse",
-      updated_at: new Date().toISOString(),
-      updated_by: by,
-    })
-    .eq("id", row.id)
-    .eq("status", "Complete Order")
-    .select("*");
-  if (error) throw error;
-  if (!data?.length)
+  // The DB only lets an AIR order move back through this function
+  // (support_rollback_air_status, part54); it also writes the history row.
+  if (canonicalAirStatus(row.status) !== "Complete Order")
     throw new Error(
       "Nothing was changed. The order is no longer Complete — refresh and try again.",
     );
-  await supabase.from("air_order_history").insert({
-    air_order_id: row.id,
-    status: "Received at Cambodia Warehouse",
-    tk: row.tk || null,
-    created_by: by,
-    note: `Rollback from Complete Order${note?.trim() ? `: ${note.trim()}` : ""}`,
+  const { data, error } = await supabase.rpc("support_rollback_air_status", {
+    p_air_id: row.id,
+    p_target: "Received at Cambodia Warehouse",
+    p_reason: note?.trim() || "Completed by mistake",
   });
-  return normalizeAirRow(data[0]);
+  if (error) throw error;
+  return normalizeAirRow(data);
 }
 
 function AirRollbackModal({ row, onClose, onSaved }) {
@@ -85692,6 +85800,54 @@ const SUPPORT_TOOLS = [
     desc: "Shipment and Parse Link share the same Order ID? Search it and renumber one of them.",
     perm: "support.fix_order_id",
   },
+  {
+    key: "rollback-status",
+    code: "RS",
+    color: "bg-blue-500",
+    title: "Rollback Status",
+    desc: "Scanned or moved a Tracking Number to the wrong step? Move it back one or more steps, with a reason.",
+    perm: "support.rollback_status",
+  },
+  {
+    key: "change-customer",
+    code: "CC",
+    color: "bg-violet-500",
+    title: "Change Customer",
+    desc: "Tracking Number or order saved under the wrong customer? Move it (with its Tracking Numbers) to the right one.",
+    perm: "support.change_customer",
+  },
+  {
+    key: "merge-customer",
+    code: "MC",
+    color: "bg-fuchsia-600",
+    title: "Merge Customer",
+    desc: "One person with two accounts? Move Tracking Numbers, orders, wallet and points into one account and close the other.",
+    perm: "support.merge_customer",
+  },
+  {
+    key: "lookup",
+    code: "TL",
+    color: "bg-sky-500",
+    title: "Tracking Number Lookup",
+    desc: "Everything about one Tracking Number or order on one page: status, fees, history, wallet, problems. View only.",
+    perm: "support.lookup",
+  },
+  {
+    key: "health",
+    code: "HC",
+    color: "bg-teal-500",
+    title: "Data Health Check",
+    desc: "Finds wrong-looking data: overpaid, no customer, completed but unpaid, no fee, no update for days. View only.",
+    perm: "support.health",
+  },
+  {
+    key: "log",
+    code: "SL",
+    color: "bg-slate-700",
+    title: "Support Log",
+    desc: "Who used which support tool, on which Tracking Number or order, when and why.",
+    perm: "support.log",
+  },
 ];
 
 function SupportHubPage() {
@@ -85860,6 +86016,12 @@ async function rollbackCompletedToInboundWarehouse({ group, ids, user, note }) {
     throw new Error("Select at least one Completed package.");
   if (group.kind === "air") {
     await rollbackAirComplete({ row: group.order, user, note });
+    await logSupportAction(user, {
+      tool: "Rollback Completed",
+      ref: group.order.order_id,
+      summary: "Complete Order → Received at Cambodia Warehouse",
+      reason: note,
+    });
     return { count: 1, tks: [group.order.order_id], air: true };
   }
 
@@ -85931,6 +86093,15 @@ async function rollbackCompletedToInboundWarehouse({ group, ids, user, note }) {
       if (chErr) console.error("[Rollback] cn_order_history failed", chErr);
     }
   }
+  await logSupportAction(user, {
+    tool: "Rollback Completed",
+    ref:
+      group.kind === "cn" && group.order
+        ? group.order.order_id
+        : done.map((p) => p.tk).join(", "),
+    summary: `Completed → Inbound Warehouse: ${done.map((p) => p.tk).join(", ")}`,
+    reason: note,
+  });
   return {
     count: done.length,
     tks: done.map((p) => p.tk),
@@ -86267,6 +86438,2120 @@ function RollbackCompletedPage() {
   );
 }
 
+// ============================================================
+// SUPPORT: shared helpers + Support Log, Rollback Status, Change Customer
+// ------------------------------------------------------------
+// Every Support tool writes one row to audit_logs (module "Support"):
+// action = tool name, target_id = TK / Order ID, metadata.reason = why.
+// The Support Log page lists them. History "by" is always the staff email.
+// ============================================================
+const supportBy = (user) => user?.email || user?.name || "Admin";
+
+async function logSupportAction(user, { tool, ref, summary, reason, meta }) {
+  if (!supabase) return;
+  try {
+    const { error } = await supabase.from("audit_logs").insert({
+      module: "Support",
+      action: tool,
+      target_id: ref ? String(ref) : null,
+      ref: ref ? String(ref) : null,
+      summary: summary || tool,
+      by: supportBy(user),
+      actor_email: user?.email || null,
+      actor_name: user?.name || null,
+      metadata: { ...(meta || {}), reason: reason?.trim() || null },
+    });
+    if (error) console.error("[Support log] insert failed", error);
+  } catch (e) {
+    console.error("[Support log] insert failed", e);
+  }
+}
+
+function SupportPageHead({ title, desc }) {
+  return (
+    <div className="flex items-start gap-3">
+      <Link
+        to="/support"
+        className="mt-1 rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+        aria-label="Back to Support"
+      >
+        <Icons.ArrowLeft size={18} />
+      </Link>
+      <div>
+        <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
+          {title}
+        </h1>
+        <p className="text-sm text-slate-500">{desc}</p>
+      </div>
+    </div>
+  );
+}
+
+function SupportNoPerm({ perm }) {
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+      You do not have permission to use this tool. Ask a Super Admin to grant "
+      {perm}" in Role Management.
+    </div>
+  );
+}
+
+function SupportSearchBox({
+  value,
+  onChange,
+  onSubmit,
+  busy,
+  label,
+  placeholder,
+}) {
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSubmit();
+      }}
+      className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+    >
+      <label className="mb-1.5 block text-sm font-semibold text-slate-900">
+        {label} <span className="text-red-500">*</span>
+      </label>
+      <div className="flex gap-3">
+        <div className="relative flex-1">
+          <Icons.Search
+            size={15}
+            className="absolute left-3 top-3 text-slate-400"
+          />
+          <input
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder={placeholder}
+            autoFocus
+            className="h-10 w-full rounded-xl border border-slate-200 pl-9 pr-3 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={busy || !value.trim()}
+          className="inline-flex h-10 items-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {busy ? (
+            <Icons.Loader2 size={15} className="animate-spin" />
+          ) : (
+            <Icons.Search size={15} />
+          )}
+          Search
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function SupportReasonBox({ value, onChange, placeholder }) {
+  return (
+    <div>
+      <label className="mb-1 block text-sm font-semibold text-slate-900">
+        Reason <span className="text-red-500">*</span>
+      </label>
+      <textarea
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        rows={2}
+        placeholder={placeholder}
+        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+      />
+    </div>
+  );
+}
+
+function SupportMsg({ tone = "err", children }) {
+  const cls =
+    tone === "ok"
+      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+      : tone === "warn"
+        ? "border-amber-200 bg-amber-50 text-amber-800"
+        : "border-red-200 bg-red-50 text-red-700";
+  const I =
+    tone === "ok"
+      ? Icons.CheckCircle2
+      : tone === "warn"
+        ? Icons.TriangleAlert
+        : Icons.CircleAlert;
+  return (
+    <div
+      className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-sm ${cls}`}
+    >
+      {I && <I size={16} className="mt-0.5 shrink-0" />}
+      <span>{children}</span>
+    </div>
+  );
+}
+
+// ---- Support Log -------------------------------------------------------
+function SupportLogPage() {
+  const { user } = useAuth();
+  const canView = hasPermission(user, "support.log");
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
+  const [q, setQ] = useState("");
+  const [tool, setTool] = useState("");
+  useRealtimeRefresh(["audit_logs"], () => setReload((n) => n + 1));
+  useEffect(() => {
+    if (!canView || !supabase) return undefined;
+    let alive = true;
+    (async () => {
+      const { data, error: e } = await supabase
+        .from("audit_logs")
+        .select("*")
+        .eq("module", "Support")
+        .order("created_at", { ascending: false })
+        .limit(1000);
+      if (!alive) return;
+      if (e) {
+        setError(e.message || "Could not load the support log.");
+        setRows([]);
+      } else {
+        setError("");
+        setRows(data || []);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [reload, canView]);
+  const tools = useMemo(
+    () =>
+      [...new Set((rows || []).map((r) => r.action).filter(Boolean))].sort(),
+    [rows],
+  );
+  const needle = q.trim().toLowerCase();
+  const shown = (rows || []).filter(
+    (r) =>
+      (!tool || r.action === tool) &&
+      (!needle ||
+        [
+          r.target_id,
+          r.summary,
+          r.actor_email,
+          r.actor_name,
+          r.metadata?.reason,
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(needle)),
+  );
+  return (
+    <div className="min-h-full bg-slate-50/70">
+      <div className="mx-auto max-w-[1200px] space-y-5 p-5 md:p-7">
+        <SupportPageHead
+          title="Support Log"
+          desc="Every support tool action: who did it, on which Tracking Number or order, when, and why."
+        />
+        {!canView ? (
+          <SupportNoPerm perm="View Support Log" />
+        ) : (
+          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4">
+              <div className="relative min-w-[220px] flex-1">
+                <Icons.Search
+                  size={15}
+                  className="absolute left-3 top-3 text-slate-400"
+                />
+                <input
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="Search Tracking Number, Order ID, staff, reason…"
+                  className="h-10 w-full rounded-xl border border-slate-200 pl-9 pr-3 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+                />
+              </div>
+              <select
+                value={tool}
+                onChange={(e) => setTool(e.target.value)}
+                className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-blue-500"
+              >
+                <option value="">All tools</option>
+                {tools.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {error && (
+              <div className="p-4">
+                <SupportMsg>{error}</SupportMsg>
+              </div>
+            )}
+            {rows === null ? (
+              <div className="space-y-2 p-4">
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <div
+                    key={i}
+                    className="h-12 animate-pulse rounded-lg bg-slate-100"
+                  />
+                ))}
+              </div>
+            ) : !shown.length ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                {rows.length
+                  ? "No log entry matches your search."
+                  : "No support action has been recorded yet."}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-left text-[11px] uppercase tracking-wide text-slate-400">
+                      <th className="px-4 py-3 font-semibold">Time</th>
+                      <th className="px-4 py-3 font-semibold">Tool</th>
+                      <th className="px-4 py-3 font-semibold">
+                        Tracking / Order
+                      </th>
+                      <th className="px-4 py-3 font-semibold">What changed</th>
+                      <th className="px-4 py-3 font-semibold">Reason</th>
+                      <th className="px-4 py-3 font-semibold">Staff</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((r) => (
+                      <tr
+                        key={r.id}
+                        className="border-b border-slate-50 align-top hover:bg-slate-50/60"
+                      >
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-500">
+                          {formatDbTimestamp(r.created_at)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                            {r.action}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-900">
+                          {r.target_id || "—"}
+                        </td>
+                        <td className="min-w-[220px] px-4 py-3 text-slate-700">
+                          {r.summary || "—"}
+                        </td>
+                        <td className="min-w-[180px] px-4 py-3 text-slate-500">
+                          {r.metadata?.reason || "—"}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-700">
+                          {r.actor_email || r.by || "—"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Rollback Status (TK one or more steps back) -------------------------
+const pkgStageText = (p, s) => (isIndoPkg(p) ? INDO_STAGE_LABEL[s] || s : s);
+
+async function rollbackPackageStatus({ pkg, target, user, reason }) {
+  requirePermission(user, "support.rollback_status");
+  const by = supportBy(user);
+  const now = new Date().toISOString();
+  const from = String(pkg.status || "");
+  const { data, error } = await supabase
+    .from("packages")
+    .update({ status: target, updated_by: by, updated_at: now })
+    .eq("id", pkg.id)
+    .eq("status", from)
+    .select("id,tk,status");
+  if (error) throw error;
+  if (!data?.length)
+    throw new Error(
+      "Nothing was changed. Someone may have updated this Tracking Number already. Search again.",
+    );
+  const remark = `Rollback from ${pkgStageText(pkg, from)} to ${pkgStageText(pkg, target)}: ${reason.trim()}`;
+  // The DB trigger already wrote the status row ("Status updated"); put the
+  // reason on it instead of adding a second row to the timeline.
+  const since = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+  const { data: hist } = await supabase
+    .from("status_history")
+    .select("id")
+    .eq("tk", pkg.tk)
+    .eq("status", target)
+    .gte("created_at", since)
+    .order("created_at", { ascending: false })
+    .limit(1);
+  if (hist?.[0]?.id) {
+    await supabase
+      .from("status_history")
+      .update({ remark, created_by: by })
+      .eq("id", hist[0].id);
+  } else {
+    await supabase.from("status_history").insert({
+      tk: pkg.tk,
+      status: target,
+      remark,
+      created_by: by,
+      created_at: now,
+    });
+  }
+  await logSupportAction(user, {
+    tool: "Rollback Status",
+    ref: pkg.tk,
+    summary: `${pkgStageText(pkg, from)} → ${pkgStageText(pkg, target)}`,
+    reason,
+    meta: { package_id: pkg.id, from, to: target },
+  });
+  return data[0];
+}
+
+function RollbackStatusCard({ pkg, user, onDone }) {
+  const stages = pkgStagesOf(pkg);
+  const idx = stages.indexOf(String(pkg.status || ""));
+  const earlier = idx > 0 ? stages.slice(0, idx).reverse() : [];
+  const [target, setTarget] = useState(earlier[0] || "");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const cust = tkCustomerParts(pkg);
+  const completed = isCompletedStatus(pkg.status);
+  async function submit() {
+    if (!reason.trim()) return setErr("Reason is required.");
+    setBusy(true);
+    setErr("");
+    try {
+      await rollbackPackageStatus({ pkg, target, user, reason });
+      emitCBToast(
+        "ok",
+        "Rolled back",
+        `${pkg.tk} → ${pkgStageText(pkg, target)}`,
+      );
+      onDone(`${pkg.tk} moved back to ${pkgStageText(pkg, target)}.`);
+    } catch (e) {
+      setErr(e.message || "Rollback failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 p-5">
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+            {pkg.cn_order_id
+              ? "Parse Link · Tracking Number"
+              : isIndoPkg(pkg)
+                ? "Shipment Indonesia · Tracking Number"
+                : "Shipment · Tracking Number"}
+          </div>
+          <div className="mt-0.5 text-lg font-bold text-slate-900">
+            {pkg.tk}
+          </div>
+          {cust && cust.id !== "—" && (
+            <div className="text-sm text-slate-500">
+              {cust.id} · {cust.name}
+            </div>
+          )}
+        </div>
+        <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+          Now: {pkgStageText(pkg, pkg.status) || "No status"}
+        </span>
+      </div>
+      <div className="space-y-4 p-5">
+        {completed ? (
+          <SupportMsg tone="warn">
+            This Tracking Number is Completed. Use{" "}
+            <Link
+              to="/support/rollback-completed"
+              className="font-semibold underline"
+            >
+              Rollback Completed
+            </Link>{" "}
+            instead.
+          </SupportMsg>
+        ) : !earlier.length ? (
+          <SupportMsg tone="warn">
+            This Tracking Number is already at the first step, so there is no
+            step to go back to.
+          </SupportMsg>
+        ) : (
+          <>
+            <div>
+              <div className="mb-2 text-sm font-semibold text-slate-900">
+                Move back to
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {earlier.map((s, i) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setTarget(s)}
+                    className={`rounded-xl border px-3.5 py-2 text-sm font-medium transition ${
+                      target === s
+                        ? "border-blue-500 bg-blue-50 text-blue-700 ring-4 ring-blue-500/10"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {pkgStageText(pkg, s)}
+                    {i === 0 && (
+                      <span className="ml-1.5 text-xs font-normal text-slate-400">
+                        (one step)
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <SupportReasonBox
+              value={reason}
+              onChange={setReason}
+              placeholder="e.g. Scanned Outbound by mistake, the parcel is still in the warehouse"
+            />
+            <SupportMsg tone="warn">
+              Only the Tracking Number status changes. Payments and shipping fee
+              stay the same
+              {pkg.cn_order_id
+                ? ". The Parse Link order status is not moved back"
+                : ""}
+              . The customer may get a notification for the new status.
+            </SupportMsg>
+            {err && <SupportMsg>{err}</SupportMsg>}
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={submit}
+                disabled={busy || !target || !reason.trim()}
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-red-600 px-5 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {busy ? (
+                  <Icons.Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <Icons.Undo2 size={15} />
+                )}
+                {busy
+                  ? "Rolling back..."
+                  : `Move back to ${pkgStageText(pkg, target)}`}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RollbackStatusPage() {
+  const { user } = useAuth();
+  const { refetch } = usePackageTracking();
+  const canRun = hasPermission(user, "support.rollback_status");
+  const [tk, setTk] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [rows, setRows] = useState(null);
+  const [airRows, setAirRows] = useState([]);
+  const [success, setSuccess] = useState("");
+  const [searched, setSearched] = useState("");
+  async function search(value, keep = false) {
+    const v = String(value ?? tk).trim();
+    if (!v) return;
+    setBusy(true);
+    setError("");
+    if (!keep) setSuccess("");
+    try {
+      if (!supabase) throw new Error("Database is not connected.");
+      const like = escLike(v);
+      const [pr, ar] = await Promise.all([
+        supabase.from("packages").select("*").ilike("tk", like).limit(20),
+        AIR_ENABLED
+          ? supabase
+              .from("air_orders")
+              .select("*")
+              .or(`tk.ilike.${like},order_id.ilike.${like}`)
+              .limit(10)
+          : { data: [] },
+      ]);
+      if (pr.error) throw pr.error;
+      setRows(pr.data || []);
+      setAirRows(ar.data || []);
+      setSearched(v);
+    } catch (e) {
+      setRows(null);
+      setError(e.message || "Search failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function onDone(msg) {
+    setSuccess(msg);
+    try {
+      await refetch?.();
+    } catch {
+      /* realtime will refresh the lists */
+    }
+    search(searched, true);
+  }
+  return (
+    <div className="min-h-full bg-slate-50/70">
+      <div className="mx-auto max-w-[900px] space-y-5 p-5 md:p-7">
+        <SupportPageHead
+          title="Rollback Status"
+          desc="Scanned or moved a Tracking Number or AIR order to the wrong step? Move it back one or more steps. Every rollback needs a reason and is saved in the Support Log."
+        />
+        {!canRun ? (
+          <SupportNoPerm perm="Rollback Tracking Number Status" />
+        ) : (
+          <>
+            <SupportSearchBox
+              value={tk}
+              onChange={setTk}
+              onSubmit={() => search()}
+              busy={busy}
+              label="Tracking Number or AIR Order ID"
+              placeholder="Enter Tracking Number or AIR Order ID"
+            />
+            {error && <SupportMsg>{error}</SupportMsg>}
+            {success && <SupportMsg tone="ok">{success}</SupportMsg>}
+            {rows && !rows.length && !airRows.length && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+                Nothing found for "{searched}".
+              </div>
+            )}
+            {(rows || []).map((p) => (
+              <RollbackStatusCard
+                key={`${p.id}-${p.status}`}
+                pkg={p}
+                user={user}
+                onDone={onDone}
+              />
+            ))}
+            {airRows.map((a) => (
+              <RollbackAirCard
+                key={`${a.id}-${a.status}`}
+                row={a}
+                user={user}
+                onDone={onDone}
+              />
+            ))}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Change Customer (wrong customer on a TK / order) --------------------
+// Moves a Shipment TK, a Parse Link order (with all its TKs) or an AIR order
+// to another customer. Only while nothing is paid yet: money already taken
+// from a wallet must be rolled back first. Delivery address is cleared (it
+// belonged to the old customer); branch stays.
+async function findChangeCustomerRecords(raw) {
+  const q = String(raw || "").trim();
+  if (!q) throw new Error("Enter a Tracking Number or Order ID.");
+  if (!supabase) throw new Error("Database is not connected.");
+  const like = escLike(q);
+  const [pkgRes, cnRes, airRes] = await Promise.all([
+    supabase.from("packages").select("*").ilike("tk", like).limit(20),
+    supabase.from("cn_orders").select("*").ilike("order_id", like).limit(10),
+    AIR_ENABLED
+      ? supabase
+          .from("air_orders")
+          .select("*")
+          .or(`tk.ilike.${like},order_id.ilike.${like}`)
+          .limit(10)
+      : { data: [] },
+  ]);
+  if (pkgRes.error) throw pkgRes.error;
+  const pkgs = pkgRes.data || [];
+  const cnIds = [
+    ...new Set([
+      ...(cnRes.data || []).map((o) => o.id),
+      ...pkgs.map((p) => p.cn_order_id).filter(Boolean),
+    ]),
+  ];
+  let cnOrders = [];
+  let cnPkgs = [];
+  if (cnIds.length) {
+    const [o, l] = await Promise.all([
+      supabase.from("cn_orders").select("*").in("id", cnIds),
+      supabase.from("packages").select("*").in("cn_order_id", cnIds).limit(500),
+    ]);
+    cnOrders = o.data || [];
+    cnPkgs = l.data || [];
+  }
+  const out = cnOrders.map((o) => {
+    const tks = cnPkgs.filter((p) => String(p.cn_order_id) === String(o.id));
+    const paid =
+      (Number(o.amount_paid_usd) || 0) +
+      tks.reduce((a, p) => a + (Number(p.paid_amount) || 0), 0);
+    return {
+      key: `cn:${o.id}`,
+      kind: "cn",
+      title: o.order_id,
+      typeLabel: "Parse Link Order",
+      row: o,
+      tks,
+      paid,
+    };
+  });
+  pkgs
+    .filter((p) => !p.cn_order_id)
+    .forEach((p) =>
+      out.push({
+        key: `tk:${p.id}`,
+        kind: "tk",
+        title: p.tk,
+        typeLabel: isIndoPkg(p)
+          ? "Shipment Indonesia · Tracking Number"
+          : "Shipment · Tracking Number",
+        row: p,
+        tks: [p],
+        paid: Number(p.paid_amount) || 0,
+      }),
+    );
+  (airRes.data || []).forEach((a) =>
+    out.push({
+      key: `air:${a.id}`,
+      kind: "air",
+      title: a.order_id,
+      typeLabel: "AIR Indonesia Order",
+      row: a,
+      tks: [],
+      paid: (Number(a.amount_paid_usd) || 0) + (Number(a.ship_paid_usd) || 0),
+    }),
+  );
+  return out;
+}
+
+async function changeRecordCustomer({ rec, cust, user, reason }) {
+  requirePermission(user, "support.change_customer");
+  if (rec.paid > 0.004)
+    throw new Error(
+      "This order already has a payment. Roll back the payment first.",
+    );
+  const by = supportBy(user);
+  const now = new Date().toISOString();
+  const oldText = rec.row.customer || "—";
+  const newText = `${cust.customer_code} · ${cust.name}`;
+  const patch = {
+    customer_id: cust.id,
+    customer: newText,
+    customer_address_id: null,
+    updated_by: by,
+    updated_at: now,
+  };
+  const table =
+    rec.kind === "cn"
+      ? "cn_orders"
+      : rec.kind === "air"
+        ? "air_orders"
+        : "packages";
+  const { data, error } = await supabase
+    .from(table)
+    .update(patch)
+    .eq("id", rec.row.id)
+    .select("id");
+  if (error) throw error;
+  if (!data?.length)
+    throw new Error(
+      "Nothing was changed. Your role may not be allowed to edit this record.",
+    );
+  if (rec.kind === "cn" && rec.tks.length) {
+    const { error: pErr } = await supabase
+      .from("packages")
+      .update(patch)
+      .eq("cn_order_id", rec.row.id);
+    if (pErr)
+      throw new Error(
+        `The order moved, but its Tracking Numbers could not be moved: ${pErr.message}`,
+      );
+  }
+  const note = `Customer changed from ${oldText} to ${newText}: ${reason.trim()}`;
+  if (rec.kind === "cn") {
+    const { error: hErr } = await supabase.from("cn_order_history").insert({
+      cn_order_id: rec.row.id,
+      event: "note",
+      status: rec.row.status,
+      created_by: by,
+      note,
+    });
+    if (hErr) console.error("[Change Customer] cn_order_history failed", hErr);
+  }
+  await logSupportAction(user, {
+    tool: "Change Customer",
+    ref: rec.title,
+    summary: `${oldText} → ${newText}${rec.kind === "cn" && rec.tks.length ? ` (with ${rec.tks.length} Tracking Number${rec.tks.length > 1 ? "s" : ""})` : ""}`,
+    reason,
+    meta: {
+      kind: rec.kind,
+      record_id: rec.row.id,
+      from_customer_id: rec.row.customer_id || null,
+      to_customer_id: cust.id,
+      tks: rec.tks.map((p) => p.tk),
+    },
+  });
+}
+
+function ChangeCustomerCard({ rec, user, onDone }) {
+  const [cust, setCust] = useState(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const paid = rec.paid > 0.004;
+  const same = cust && String(cust.id) === String(rec.row.customer_id);
+  async function submit() {
+    if (!cust) return setErr("Choose the new customer.");
+    if (same) return setErr("This is already the customer of this order.");
+    if (!reason.trim()) return setErr("Reason is required.");
+    setBusy(true);
+    setErr("");
+    try {
+      await changeRecordCustomer({ rec, cust, user, reason });
+      emitCBToast(
+        "ok",
+        "Customer changed",
+        `${rec.title} → ${cust.customer_code} · ${cust.name}`,
+      );
+      onDone(
+        `${rec.title} now belongs to ${cust.customer_code} · ${cust.name}.`,
+      );
+    } catch (e) {
+      setErr(e.message || "Change failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 p-5">
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+            {rec.typeLabel}
+          </div>
+          <div className="mt-0.5 text-lg font-bold text-slate-900">
+            {rec.title}
+          </div>
+          <div className="text-sm text-slate-500">
+            Current customer:{" "}
+            <b className="text-slate-700">{rec.row.customer || "—"}</b>
+          </div>
+        </div>
+        <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+          {rec.kind === "cn"
+            ? cnStageLabel(rec.row.status)
+            : rec.kind === "air"
+              ? canonicalAirStatus(rec.row.status)
+              : rec.row.status || "No status"}
+        </span>
+      </div>
+      <div className="space-y-4 p-5">
+        {rec.kind === "cn" && rec.tks.length > 0 && (
+          <div className="text-sm text-slate-600">
+            These Tracking Numbers move with the order:{" "}
+            <b className="text-slate-800">
+              {rec.tks.map((p) => p.tk).join(", ")}
+            </b>
+          </div>
+        )}
+        {paid ? (
+          <SupportMsg tone="warn">
+            This order already has a payment (${rec.paid.toFixed(2)}). The money
+            came from the current customer, so it cannot be moved. Roll back the
+            payment first.
+          </SupportMsg>
+        ) : (
+          <>
+            <CustomerPicker
+              value={cust}
+              onChange={setCust}
+              label="New customer"
+              strict
+            />
+            <SupportReasonBox
+              value={reason}
+              onChange={setReason}
+              placeholder="e.g. Wrong customer ID typed when creating the Tracking Number"
+            />
+            <SupportMsg tone="warn">
+              The delivery address is cleared because it belonged to the old
+              customer. The branch stays the same. The new customer will see
+              this order in their app.
+            </SupportMsg>
+            {err && <SupportMsg>{err}</SupportMsg>}
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={submit}
+                disabled={busy || !cust || same || !reason.trim()}
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {busy ? (
+                  <Icons.Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <Icons.ArrowLeftRight size={15} />
+                )}
+                {busy ? "Changing..." : "Change customer"}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ChangeCustomerPage() {
+  const { user } = useAuth();
+  const { refetch } = usePackageTracking();
+  const canRun = hasPermission(user, "support.change_customer");
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [recs, setRecs] = useState(null);
+  const [success, setSuccess] = useState("");
+  const [searched, setSearched] = useState("");
+  async function search(value, keep = false) {
+    const v = String(value ?? q).trim();
+    if (!v) return;
+    setBusy(true);
+    setError("");
+    if (!keep) setSuccess("");
+    try {
+      setRecs(await findChangeCustomerRecords(v));
+      setSearched(v);
+    } catch (e) {
+      setRecs(null);
+      setError(e.message || "Search failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function onDone(msg) {
+    setSuccess(msg);
+    try {
+      await refetch?.();
+    } catch {
+      /* realtime will refresh the lists */
+    }
+    search(searched, true);
+  }
+  return (
+    <div className="min-h-full bg-slate-50/70">
+      <div className="mx-auto max-w-[900px] space-y-5 p-5 md:p-7">
+        <SupportPageHead
+          title="Change Customer"
+          desc="A Tracking Number or order was saved under the wrong customer? Move it to the right one. A Parse Link order moves together with all its Tracking Numbers."
+        />
+        {!canRun ? (
+          <SupportNoPerm perm="Change Customer of Orders" />
+        ) : (
+          <>
+            <SupportSearchBox
+              value={q}
+              onChange={setQ}
+              onSubmit={() => search()}
+              busy={busy}
+              label="Tracking Number or Order ID"
+              placeholder="Enter Tracking Number, Parse Link Order ID or AIR Order ID"
+            />
+            {error && <SupportMsg>{error}</SupportMsg>}
+            {success && <SupportMsg tone="ok">{success}</SupportMsg>}
+            {recs && !recs.length && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+                Nothing found for "{searched}".
+              </div>
+            )}
+            {(recs || []).map((r) => (
+              <ChangeCustomerCard
+                key={`${r.key}-${r.row.customer_id}`}
+                rec={r}
+                user={user}
+                onDone={onDone}
+              />
+            ))}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Data checks shared by TK Lookup and Data Health Check ----------------
+const SUPPORT_LATE_PKG = [
+  "Arrived Destination",
+  "Shipping To Branch",
+  "Inbound Warehouse",
+  "Completed",
+];
+const supportMoney = (n) => `$${(Number(n) || 0).toFixed(2)}`;
+const supportDaysAgo = (iso) =>
+  iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400000) : null;
+const supportOpenHref = (kind, row) =>
+  kind === "cn"
+    ? `/cn-orders/${encodeURIComponent(row.order_id)}`
+    : kind === "air"
+      ? `/air-shipments/${encodeURIComponent(row.order_id)}`
+      : row.cn_order_id && CN_ORDER_NO_BY_ID[row.cn_order_id]
+        ? `/cn-orders/${encodeURIComponent(CN_ORDER_NO_BY_ID[row.cn_order_id])}`
+        : `/packages/${encodeURIComponent(row.tk)}`;
+
+// One list of problems for a TK / Parse Link order / AIR order.
+// level: "high" = money or owner is wrong, "mid" = needs a look.
+function supportIssuesOf(kind, r, stuckDays = 14) {
+  const out = [];
+  const add = (level, code, title, detail) =>
+    out.push({ level, code, title, detail });
+  const age = supportDaysAgo(r.updated_at || r.created_at);
+  if (!r.customer_id)
+    add(
+      "high",
+      "no_customer",
+      "No customer",
+      "Not linked to any customer account.",
+    );
+  if (kind === "tk") {
+    const fee =
+      r.freight_fee == null || r.freight_fee === ""
+        ? null
+        : Number(r.freight_fee);
+    const paid = Number(r.paid_amount) || 0;
+    const status = String(r.status || "");
+    const late = isIndoPkg(r)
+      ? ["Inbound Warehouse", "Completed"].includes(status)
+      : SUPPORT_LATE_PKG.includes(status);
+    if (fee != null && paid > fee + 0.009)
+      add(
+        "high",
+        "overpaid",
+        "Paid more than the shipping fee",
+        `Fee ${supportMoney(fee)}, paid ${supportMoney(paid)}.`,
+      );
+    if (fee == null && paid > 0.009)
+      add(
+        "high",
+        "paid_no_fee",
+        "Paid but no shipping fee",
+        `Paid ${supportMoney(paid)} while the fee is empty.`,
+      );
+    if (fee == null && late)
+      add(
+        "mid",
+        "no_fee",
+        "No shipping fee yet",
+        `Status is ${pkgStageText(r, status)} but the fee is empty.`,
+      );
+    if (isCompletedStatus(status) && fee != null && fee - paid > 0.009)
+      add(
+        "mid",
+        "completed_unpaid",
+        "Completed but not fully paid",
+        `Still owes ${supportMoney(fee - paid)}.`,
+      );
+    if (!isCompletedStatus(status) && age != null && age >= stuckDays)
+      add(
+        "mid",
+        "stuck",
+        `No update for ${age} days`,
+        `Still at ${pkgStageText(r, status) || "no status"}.`,
+      );
+  } else if (kind === "cn") {
+    const due = Number(r.total_due_usd) || 0;
+    const paid = Number(r.amount_paid_usd) || 0;
+    const st = cnNormalizeStatus(r.status);
+    const closed = ["Complete Order", "Refund Order", "Cancelled"].includes(st);
+    if (st !== "Refund Order" && paid > due + 0.009)
+      add(
+        "high",
+        "overpaid",
+        "Paid more than the order total",
+        `Total ${supportMoney(due)}, paid ${supportMoney(paid)}.`,
+      );
+    if (st === "Complete Order" && due - paid > 0.009)
+      add(
+        "mid",
+        "completed_unpaid",
+        "Completed but not fully paid",
+        `Still owes ${supportMoney(due - paid)}.`,
+      );
+    if (!closed && age != null && age >= stuckDays)
+      add(
+        "mid",
+        "stuck",
+        `No update for ${age} days`,
+        `Still at ${cnStageLabel(r.status)}.`,
+      );
+  } else if (kind === "air") {
+    const due = Number(r.total_due_usd) || 0;
+    const paid = Number(r.amount_paid_usd) || 0;
+    const sFee = Number(r.ship_fee_usd) || 0;
+    const sPaid = Number(r.ship_paid_usd) || 0;
+    const st = canonicalAirStatus(r.status);
+    const closed = ["Complete Order", "Refund Order", "Cancelled"].includes(st);
+    if (st !== "Refund Order" && paid > due + 0.009)
+      add(
+        "high",
+        "overpaid",
+        "Paid more than the order total",
+        `Total ${supportMoney(due)}, paid ${supportMoney(paid)}.`,
+      );
+    if (sPaid > sFee + 0.009)
+      add(
+        "high",
+        "ship_overpaid",
+        "Paid more than the shipping fee",
+        `Fee ${supportMoney(sFee)}, paid ${supportMoney(sPaid)}.`,
+      );
+    if (st === "Complete Order" && sFee - sPaid > 0.009)
+      add(
+        "mid",
+        "completed_unpaid",
+        "Completed but shipping fee not paid",
+        `Still owes ${supportMoney(sFee - sPaid)}.`,
+      );
+    if (!closed && age != null && age >= stuckDays)
+      add("mid", "stuck", `No update for ${age} days`, `Still at ${st}.`);
+  }
+  return out;
+}
+
+function SupportIssueList({ issues }) {
+  if (!issues.length)
+    return <SupportMsg tone="ok">No problem found.</SupportMsg>;
+  return (
+    <div className="space-y-2">
+      {issues.map((i) => (
+        <div
+          key={i.code}
+          className={`flex items-start gap-2 rounded-xl border px-4 py-2.5 text-sm ${
+            i.level === "high"
+              ? "border-red-200 bg-red-50 text-red-800"
+              : "border-amber-200 bg-amber-50 text-amber-800"
+          }`}
+        >
+          <Icons.TriangleAlert size={16} className="mt-0.5 shrink-0" />
+          <span>
+            <b>{i.title}.</b> {i.detail}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ---- TK Lookup / Trace ----------------------------------------------------
+async function loadLookupDetails(rec) {
+  const refs = [rec.title, ...rec.tks.map((p) => p.tk)].filter(Boolean);
+  const histQ =
+    rec.kind === "cn"
+      ? supabase
+          .from("cn_order_history")
+          .select("*")
+          .eq("cn_order_id", rec.row.id)
+          .order("created_at", { ascending: false })
+          .limit(200)
+      : rec.kind === "air"
+        ? supabase
+            .from("air_order_history")
+            .select("*")
+            .eq("air_order_id", rec.row.id)
+            .order("created_at", { ascending: false })
+            .limit(200)
+        : supabase
+            .from("status_history")
+            .select("*")
+            .eq("tk", rec.row.tk)
+            .order("created_at", { ascending: false })
+            .limit(200);
+  const tkHistQ =
+    rec.kind === "cn" && rec.tks.length
+      ? supabase
+          .from("status_history")
+          .select("*")
+          .in(
+            "tk",
+            rec.tks.map((p) => p.tk),
+          )
+          .order("created_at", { ascending: false })
+          .limit(300)
+      : Promise.resolve({ data: [] });
+  const [h, th, w1, w2] = await Promise.all([
+    histQ,
+    tkHistQ,
+    supabase
+      .from("wallet_transactions")
+      .select("*")
+      .in("reference", refs)
+      .order("created_at", { ascending: false })
+      .limit(100),
+    supabase
+      .from("wallet_transactions")
+      .select("*")
+      .in("tk", refs)
+      .order("created_at", { ascending: false })
+      .limit(100),
+  ]);
+  const hist = [
+    ...(h.data || []).map((x) => ({
+      at: x.created_at,
+      what: x.status || x.event || "—",
+      tk: x.tk || "",
+      note: x.note || x.remark || "",
+      by: x.created_by || "—",
+    })),
+    ...(th.data || []).map((x) => ({
+      at: x.created_at,
+      what: x.status,
+      tk: x.tk,
+      note: x.remark || "",
+      by: x.created_by || "—",
+    })),
+  ].sort((a, b) => new Date(b.at) - new Date(a.at));
+  const wmap = new Map();
+  [...(w1.data || []), ...(w2.data || [])].forEach((x) => wmap.set(x.id, x));
+  const wallet = [...wmap.values()].sort(
+    (a, b) => new Date(b.created_at) - new Date(a.created_at),
+  );
+  return { hist, wallet };
+}
+
+function LookupRecordCard({ rec }) {
+  const [det, setDet] = useState(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let alive = true;
+    loadLookupDetails(rec)
+      .then((d) => alive && setDet(d))
+      .catch(
+        (e) => alive && setErr(e.message || "Could not load the history."),
+      );
+    return () => {
+      alive = false;
+    };
+  }, [rec]);
+  const r = rec.row;
+  const issues = [
+    ...supportIssuesOf(rec.kind, r),
+    ...(rec.kind === "cn"
+      ? rec.tks.flatMap((p) =>
+          supportIssuesOf("tk", p)
+            .filter((i) => i.code !== "no_customer")
+            .map((i) => ({
+              ...i,
+              code: `${p.tk}:${i.code}`,
+              title: `${p.tk}: ${i.title}`,
+            })),
+        )
+      : []),
+  ];
+  const status =
+    rec.kind === "cn"
+      ? cnStageLabel(r.status)
+      : rec.kind === "air"
+        ? canonicalAirStatus(r.status)
+        : pkgStageText(r, r.status) || "No status";
+  const facts =
+    rec.kind === "tk"
+      ? [
+          [
+            "Weight",
+            r.weight_kg || r.weight ? `${r.weight_kg || r.weight} kg` : "—",
+          ],
+          ["CBM", r.cbm || "—"],
+          [
+            "Shipping fee",
+            r.freight_fee != null ? supportMoney(r.freight_fee) : "—",
+          ],
+          ["Paid", supportMoney(r.paid_amount)],
+          ["Method", r.shipping_method || "—"],
+          ["Branch", r.dest_branch_code || "—"],
+          ["Shelf", r.shelf_number || "—"],
+          ["Created", formatDbTimestamp(r.created_at)],
+        ]
+      : rec.kind === "cn"
+        ? [
+            ["Order total", supportMoney(r.total_due_usd)],
+            ["Paid", supportMoney(r.amount_paid_usd)],
+            ["Payment", r.payment_status || "—"],
+            [
+              "Refunded",
+              Number(r.refunded_usd) ? supportMoney(r.refunded_usd) : "—",
+            ],
+            ["Method", r.shipping_method || "—"],
+            ["Branch", r.kh_branch_code || "—"],
+            ["Tracking Numbers", rec.tks.length || "—"],
+            ["Created", formatDbTimestamp(r.created_at)],
+          ]
+        : [
+            ["Order total", supportMoney(r.total_due_usd)],
+            ["Paid", supportMoney(r.amount_paid_usd)],
+            [
+              "Shipping fee",
+              Number(r.ship_fee_usd) ? supportMoney(r.ship_fee_usd) : "—",
+            ],
+            ["Shipping paid", supportMoney(r.ship_paid_usd)],
+            ["Weight", r.weight_kg ? `${r.weight_kg} kg` : "—"],
+            ["Tracking", r.tk || "—"],
+            ["Branch", r.kh_branch_code || "—"],
+            ["Created", formatDbTimestamp(r.created_at)],
+          ];
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 p-5">
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+            {rec.typeLabel}
+          </div>
+          <div className="mt-0.5 text-lg font-bold text-slate-900">
+            {rec.title}
+          </div>
+          <div className="text-sm text-slate-500">
+            {r.customer || "No customer"}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+            {status}
+          </span>
+          <Link
+            to={supportOpenHref(rec.kind, r)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Open <Icons.ExternalLink size={13} />
+          </Link>
+        </div>
+      </div>
+      <div className="space-y-5 p-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {facts.map(([k, v]) => (
+            <div key={k} className="rounded-xl bg-slate-50 px-3 py-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                {k}
+              </div>
+              <div className="mt-0.5 truncate text-sm font-semibold text-slate-800">
+                {v}
+              </div>
+            </div>
+          ))}
+        </div>
+        {rec.kind === "cn" && rec.tks.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {rec.tks.map((p) => (
+              <Link
+                key={p.id}
+                to={`/packages/${encodeURIComponent(p.tk)}`}
+                className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs text-slate-700 hover:bg-slate-50"
+              >
+                <b>{p.tk}</b> · {pkgStageText(p, p.status)}
+              </Link>
+            ))}
+          </div>
+        )}
+        <div>
+          <div className="mb-2 text-sm font-semibold text-slate-900">
+            Problems found
+          </div>
+          <SupportIssueList issues={issues} />
+        </div>
+        {err && <SupportMsg>{err}</SupportMsg>}
+        <div className="grid gap-5 lg:grid-cols-2">
+          <div>
+            <div className="mb-2 text-sm font-semibold text-slate-900">
+              History
+            </div>
+            {!det ? (
+              <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+            ) : !det.hist.length ? (
+              <div className="text-sm text-slate-400">No history.</div>
+            ) : (
+              <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+                {det.hist.map((x, i) => (
+                  <div
+                    key={i}
+                    className="rounded-xl border border-slate-100 px-3 py-2 text-sm"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <b className="text-slate-800">
+                        {x.what}
+                        {x.tk && rec.kind === "cn" ? (
+                          <span className="font-normal text-slate-400">
+                            {" "}
+                            · {x.tk}
+                          </span>
+                        ) : null}
+                      </b>
+                      <span className="text-xs text-slate-400">
+                        {formatDbTimestamp(x.at)}
+                      </span>
+                    </div>
+                    {x.note && (
+                      <div className="text-xs text-slate-500">{x.note}</div>
+                    )}
+                    <div className="text-xs text-slate-400">{x.by}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div>
+            <div className="mb-2 text-sm font-semibold text-slate-900">
+              Wallet movements
+            </div>
+            {!det ? (
+              <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+            ) : !det.wallet.length ? (
+              <div className="text-sm text-slate-400">
+                No wallet movement for this one.
+              </div>
+            ) : (
+              <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
+                {det.wallet.map((w) => (
+                  <div
+                    key={w.id}
+                    className="rounded-xl border border-slate-100 px-3 py-2 text-sm"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <b className="text-slate-800">
+                        {String(w.type || "").replace(/_/g, " ")}
+                      </b>
+                      <b
+                        className={
+                          Number(w.amount) < 0
+                            ? "text-red-600"
+                            : "text-emerald-600"
+                        }
+                      >
+                        {Number(w.amount) < 0 ? "-" : "+"}
+                        {supportMoney(Math.abs(Number(w.amount) || 0))}
+                      </b>
+                    </div>
+                    {w.note && (
+                      <div className="text-xs text-slate-500">{w.note}</div>
+                    )}
+                    <div className="text-xs text-slate-400">
+                      {formatDbTimestamp(w.created_at)}
+                      {w.created_by ? ` · ${w.created_by}` : ""}
+                      {w.reversed_at ? " · reversed" : ""}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SupportLookupPage() {
+  const { user } = useAuth();
+  const canRun = hasPermission(user, "support.lookup");
+  const [params] = useSearchParams();
+  const [q, setQ] = useState(params.get("q") || "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [recs, setRecs] = useState(null);
+  const [searched, setSearched] = useState("");
+  async function search(value) {
+    const v = String(value ?? q).trim();
+    if (!v) return;
+    setBusy(true);
+    setError("");
+    try {
+      setRecs(await findChangeCustomerRecords(v));
+      setSearched(v);
+    } catch (e) {
+      setRecs(null);
+      setError(e.message || "Search failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    const first = params.get("q");
+    if (first && canRun) search(first);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <div className="min-h-full bg-slate-50/70">
+      <div className="mx-auto max-w-[1100px] space-y-5 p-5 md:p-7">
+        <SupportPageHead
+          title="Tracking Number Lookup"
+          desc="See everything about one Tracking Number or order on one page: customer, status, fees, history, wallet movements and any problem found. View only, nothing is changed."
+        />
+        {!canRun ? (
+          <SupportNoPerm perm="Tracking Number Lookup" />
+        ) : (
+          <>
+            <SupportSearchBox
+              value={q}
+              onChange={setQ}
+              onSubmit={() => search()}
+              busy={busy}
+              label="Tracking Number or Order ID"
+              placeholder="Enter Tracking Number, Parse Link Order ID or AIR Order ID"
+            />
+            {error && <SupportMsg>{error}</SupportMsg>}
+            {recs && !recs.length && (
+              <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+                Nothing found for "{searched}".
+              </div>
+            )}
+            {(recs || []).map((r) => (
+              <LookupRecordCard key={r.key} rec={r} />
+            ))}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Data Health Check ----------------------------------------------------
+function SupportHealthPage() {
+  const { user } = useAuth();
+  const canRun = hasPermission(user, "support.health");
+  const [days, setDays] = useState(14);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const [nonce, setNonce] = useState(0);
+  const [filter, setFilter] = useState("all");
+  useEffect(() => {
+    if (!canRun || !supabase) return undefined;
+    let alive = true;
+    setData(null);
+    setError("");
+    (async () => {
+      const [p, c, a] = await Promise.all([
+        supabase
+          .from("packages")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(3000),
+        supabase
+          .from("cn_orders")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(2000),
+        AIR_ENABLED
+          ? supabase
+              .from("air_orders")
+              .select("*")
+              .order("created_at", { ascending: false })
+              .limit(2000)
+          : { data: [] },
+      ]);
+      if (!alive) return;
+      const e = p.error || c.error || a.error;
+      if (e) {
+        setError(e.message || "Could not run the check.");
+        setData({ rows: [], counted: 0 });
+        return;
+      }
+      const cnNo = {};
+      (c.data || []).forEach((o) => {
+        cnNo[o.id] = o.order_id;
+        CN_ORDER_NO_BY_ID[o.id] = o.order_id;
+      });
+      const rows = [];
+      const push = (kind, r, ref, typeLabel) =>
+        supportIssuesOf(kind, r, days).forEach((i) =>
+          rows.push({
+            ...i,
+            kind,
+            ref,
+            typeLabel,
+            customer: r.customer || "—",
+            row: r,
+          }),
+        );
+      (p.data || []).forEach((r) =>
+        push(
+          "tk",
+          r,
+          r.tk,
+          r.cn_order_id
+            ? `Parse Link TK · ${cnNo[r.cn_order_id] || ""}`
+            : "Shipment TK",
+        ),
+      );
+      (c.data || []).forEach((r) =>
+        push("cn", r, r.order_id, "Parse Link Order"),
+      );
+      (a.data || []).forEach((r) => push("air", r, r.order_id, "AIR Order"));
+      rows.sort((x, y) =>
+        x.level === y.level ? 0 : x.level === "high" ? -1 : 1,
+      );
+      setData({
+        rows,
+        counted:
+          (p.data || []).length + (c.data || []).length + (a.data || []).length,
+      });
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [canRun, days, nonce]);
+  const rows = data?.rows || [];
+  const groups = [
+    ["all", "All", rows.length],
+    [
+      "high",
+      "Money / owner wrong",
+      rows.filter((r) => r.level === "high").length,
+    ],
+    ["mid", "Needs a look", rows.filter((r) => r.level === "mid").length],
+    ["stuck", "No update", rows.filter((r) => r.code === "stuck").length],
+  ];
+  const shown = rows.filter((r) =>
+    filter === "all"
+      ? true
+      : filter === "stuck"
+        ? r.code === "stuck"
+        : r.level === filter,
+  );
+  return (
+    <div className="min-h-full bg-slate-50/70">
+      <div className="mx-auto max-w-[1200px] space-y-5 p-5 md:p-7">
+        <SupportPageHead
+          title="Data Health Check"
+          desc="Finds data that looks wrong: paid more than the fee, no customer, completed but not paid, no shipping fee yet, or no update for many days. View only, nothing is changed."
+        />
+        {!canRun ? (
+          <SupportNoPerm perm="Data Health Check" />
+        ) : (
+          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-4">
+              {groups.map(([k, label, n]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setFilter(k)}
+                  className={`inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-sm font-medium ${
+                    filter === k
+                      ? "border-blue-500 bg-blue-50 text-blue-700"
+                      : "border-slate-200 text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  {label}
+                  <span
+                    className={`rounded-full px-2 text-xs font-bold ${
+                      k === "high" && n
+                        ? "bg-red-600 text-white"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {data ? n : "…"}
+                  </span>
+                </button>
+              ))}
+              <div className="ml-auto flex items-center gap-2">
+                <span className="text-xs text-slate-500">No update after</span>
+                <select
+                  value={days}
+                  onChange={(e) => setDays(Number(e.target.value))}
+                  className="h-9 rounded-xl border border-slate-200 bg-white px-2 text-sm"
+                >
+                  {[7, 14, 30, 60].map((d) => (
+                    <option key={d} value={d}>
+                      {d} days
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setNonce((n) => n + 1)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50"
+                >
+                  <Icons.RefreshCw size={14} /> Run again
+                </button>
+              </div>
+            </div>
+            {error && (
+              <div className="p-4">
+                <SupportMsg>{error}</SupportMsg>
+              </div>
+            )}
+            {!data ? (
+              <div className="space-y-2 p-4">
+                {[0, 1, 2, 3, 4].map((i) => (
+                  <div
+                    key={i}
+                    className="h-12 animate-pulse rounded-lg bg-slate-100"
+                  />
+                ))}
+              </div>
+            ) : !shown.length ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                <Icons.CheckCircle2
+                  size={28}
+                  className="mx-auto mb-2 text-emerald-500"
+                />
+                No problem found in {data.counted.toLocaleString("en-US")}{" "}
+                records.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-left text-[11px] uppercase tracking-wide text-slate-400">
+                      <th className="px-4 py-3 font-semibold">Problem</th>
+                      <th className="px-4 py-3 font-semibold">
+                        Tracking / Order
+                      </th>
+                      <th className="px-4 py-3 font-semibold">Customer</th>
+                      <th className="px-4 py-3 font-semibold">Detail</th>
+                      <th className="px-4 py-3" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((r, i) => (
+                      <tr
+                        key={`${r.kind}-${r.ref}-${r.code}-${i}`}
+                        className="border-b border-slate-50 align-top hover:bg-slate-50/60"
+                      >
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                              r.level === "high"
+                                ? "bg-red-50 text-red-700"
+                                : "bg-amber-50 text-amber-700"
+                            }`}
+                          >
+                            <i
+                              className={`h-1.5 w-1.5 rounded-full ${r.level === "high" ? "bg-red-500" : "bg-amber-500"}`}
+                            />
+                            {r.title}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <div className="font-semibold text-slate-900">
+                            {r.ref}
+                          </div>
+                          <div className="text-xs text-slate-400">
+                            {r.typeLabel}
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-700">
+                          {r.customer}
+                        </td>
+                        <td className="min-w-[200px] px-4 py-3 text-slate-500">
+                          {r.detail}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-right">
+                          <Link
+                            to={`/support/lookup?q=${encodeURIComponent(r.ref)}`}
+                            className="mr-2 text-xs font-semibold text-blue-600 hover:underline"
+                          >
+                            Lookup
+                          </Link>
+                          <Link
+                            to={supportOpenHref(r.kind, r.row)}
+                            className="text-xs font-semibold text-slate-600 hover:underline"
+                          >
+                            Open
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- AIR rollback (DB: support_rollback_air_status, part54) ---------------
+const AIR_ROLLBACK_TARGETS = [
+  "In Transit",
+  "Received at Indonesia Warehouse",
+  "Departed Indonesia Warehouse",
+  "Received at Cambodia Warehouse",
+];
+async function rollbackAirStatusRpc({ row, target, user, reason }) {
+  const { data, error } = await supabase.rpc("support_rollback_air_status", {
+    p_air_id: row.id,
+    p_target: target,
+    p_reason: String(reason || "").trim(),
+  });
+  if (error) {
+    if (/could not find the function|schema cache/i.test(error.message || ""))
+      throw new Error("The database update (part54) is not installed yet.");
+    throw error;
+  }
+  const from = canonicalAirStatus(row.status);
+  await logSupportAction(user, {
+    tool: "Rollback Status",
+    ref: row.order_id,
+    summary: `AIR: ${from} → ${target}`,
+    reason,
+    meta: { air_order_id: row.id, from, to: target },
+  });
+  return normalizeAirRow(data);
+}
+
+function RollbackAirCard({ row, user, onDone }) {
+  const cur = canonicalAirStatus(row.status);
+  const i = AIR_ORDER_STATUS_FLOW.indexOf(cur);
+  const earlier =
+    i > 1
+      ? AIR_ROLLBACK_TARGETS.filter(
+          (s) => AIR_ORDER_STATUS_FLOW.indexOf(s) < i,
+        ).reverse()
+      : [];
+  const [target, setTarget] = useState(earlier[0] || "");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  async function submit() {
+    if (!reason.trim()) return setErr("Reason is required.");
+    setBusy(true);
+    setErr("");
+    try {
+      await rollbackAirStatusRpc({ row, target, user, reason });
+      emitCBToast("ok", "Rolled back", `${row.order_id} → ${target}`);
+      onDone(`${row.order_id} moved back to ${target}.`);
+    } catch (e) {
+      setErr(e.message || "Rollback failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 p-5">
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+            AIR Indonesia · Order
+          </div>
+          <div className="mt-0.5 text-lg font-bold text-slate-900">
+            {row.order_id}
+          </div>
+          <div className="text-sm text-slate-500">
+            {row.customer || "—"}
+            {row.tk ? ` · ${row.tk}` : ""}
+          </div>
+        </div>
+        <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+          Now: {cur}
+        </span>
+      </div>
+      <div className="space-y-4 p-5">
+        {!earlier.length ? (
+          <SupportMsg tone="warn">
+            {cur === AIR_ORDER_TERMINAL
+              ? "A refunded AIR order cannot be rolled back here."
+              : "This AIR order has no warehouse step to go back to yet."}
+          </SupportMsg>
+        ) : (
+          <>
+            <div>
+              <div className="mb-2 text-sm font-semibold text-slate-900">
+                Move back to
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {earlier.map((s, k) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setTarget(s)}
+                    className={`rounded-xl border px-3.5 py-2 text-sm font-medium transition ${
+                      target === s
+                        ? "border-blue-500 bg-blue-50 text-blue-700 ring-4 ring-blue-500/10"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {s}
+                    {k === 0 && (
+                      <span className="ml-1.5 text-xs font-normal text-slate-400">
+                        (one step)
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <SupportReasonBox
+              value={reason}
+              onChange={setReason}
+              placeholder="e.g. Scanned at Cambodia warehouse by mistake"
+            />
+            <SupportMsg tone="warn">
+              Only the order status changes. Payments and shipping fee stay the
+              same. The customer may get a notification for the new status.
+            </SupportMsg>
+            {err && <SupportMsg>{err}</SupportMsg>}
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={submit}
+                disabled={busy || !target || !reason.trim()}
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-red-600 px-5 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {busy ? (
+                  <Icons.Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <Icons.Undo2 size={15} />
+                )}
+                {busy ? "Rolling back..." : `Move back to ${target}`}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Merge Customer (DB: support_merge_customers, part54) -----------------
+async function loadMergeSummary(c) {
+  if (!c?.id) return null;
+  const head = (t) =>
+    supabase
+      .from(t)
+      .select("id", { count: "exact", head: true })
+      .eq("customer_id", c.id);
+  const [pk, cn, air, cust, pts] = await Promise.all([
+    head("packages"),
+    head("cn_orders"),
+    AIR_ENABLED ? head("air_orders") : { count: 0 },
+    supabase
+      .from("customers")
+      .select("balance,phone,status,created_at")
+      .eq("id", c.id)
+      .maybeSingle(),
+    supabase
+      .from("loyalty_accounts")
+      .select("balance")
+      .eq("customer_id", c.id)
+      .maybeSingle(),
+  ]);
+  return {
+    tks: pk.count ?? 0,
+    cn: cn.count ?? 0,
+    air: air.count ?? 0,
+    balance: Number(cust.data?.balance) || 0,
+    phone: cust.data?.phone || c.phone || "",
+    status: cust.data?.status || "",
+    created: cust.data?.created_at || null,
+    points: Number(pts.data?.balance) || 0,
+  };
+}
+
+function MergeSideCard({ title, tone, cust, onChange, sum }) {
+  return (
+    <div
+      className={`rounded-2xl border bg-white p-5 shadow-sm ${tone === "red" ? "border-red-200" : "border-emerald-200"}`}
+    >
+      <div
+        className={`mb-3 text-xs font-bold uppercase tracking-wide ${tone === "red" ? "text-red-600" : "text-emerald-600"}`}
+      >
+        {title}
+      </div>
+      <CustomerPicker
+        value={cust}
+        onChange={onChange}
+        label="Customer"
+        strict
+      />
+      {cust && (
+        <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
+          {!sum ? (
+            <div className="col-span-2 h-16 animate-pulse rounded-xl bg-slate-100" />
+          ) : (
+            [
+              ["Tracking Numbers", sum.tks],
+              ["Parse Link orders", sum.cn],
+              ["AIR orders", sum.air],
+              ["Wallet", supportMoney(sum.balance)],
+              ["Points", sum.points],
+              ["Joined", sum.created ? formatDbTimestamp(sum.created) : "—"],
+            ].map(([k, v]) => (
+              <div key={k} className="rounded-xl bg-slate-50 px-3 py-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                  {k}
+                </div>
+                <div className="font-semibold text-slate-800">{v}</div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MergeCustomerPage() {
+  const { user } = useAuth();
+  const canRun = hasPermission(user, "support.merge_customer");
+  const [from, setFrom] = useState(null);
+  const [to, setTo] = useState(null);
+  const [fromSum, setFromSum] = useState(null);
+  const [toSum, setToSum] = useState(null);
+  const [reason, setReason] = useState("");
+  const [agree, setAgree] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [done, setDone] = useState(null);
+  useEffect(() => {
+    setFromSum(null);
+    if (from)
+      loadMergeSummary(from)
+        .then(setFromSum)
+        .catch(() => setFromSum(null));
+  }, [from]);
+  useEffect(() => {
+    setToSum(null);
+    if (to)
+      loadMergeSummary(to)
+        .then(setToSum)
+        .catch(() => setToSum(null));
+  }, [to]);
+  const same = from && to && String(from.id) === String(to.id);
+  async function submit() {
+    if (!from || !to) return setErr("Choose both customers.");
+    if (same) return setErr("Choose two different customers.");
+    if (!reason.trim()) return setErr("Reason is required.");
+    if (!agree) return setErr("Tick the box to confirm.");
+    setBusy(true);
+    setErr("");
+    try {
+      const { data, error } = await supabase.rpc("support_merge_customers", {
+        p_from: from.id,
+        p_to: to.id,
+        p_reason: reason.trim(),
+      });
+      if (error) {
+        if (
+          /could not find the function|schema cache/i.test(error.message || "")
+        )
+          throw new Error("The database update (part54) is not installed yet.");
+        throw error;
+      }
+      await logSupportAction(user, {
+        tool: "Merge Customer",
+        ref: `${from.customer_code} → ${to.customer_code}`,
+        summary: `Moved ${data?.packages || 0} TK, ${data?.cn_orders || 0} Parse Link, ${data?.air_orders || 0} AIR, wallet ${supportMoney(data?.wallet_moved)}, ${data?.points_moved || 0} points. Old account archived.`,
+        reason,
+        meta: { from_id: from.id, to_id: to.id, result: data },
+      });
+      emitCBToast(
+        "ok",
+        "Customers merged",
+        `${from.customer_code} → ${to.customer_code}`,
+      );
+      setDone({ data, from, to });
+      setFrom(null);
+      setTo(null);
+      setReason("");
+      setAgree(false);
+    } catch (e) {
+      setErr(e.message || "Merge failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="min-h-full bg-slate-50/70">
+      <div className="mx-auto max-w-[1000px] space-y-5 p-5 md:p-7">
+        <SupportPageHead
+          title="Merge Customer"
+          desc="One person has two accounts? Move all Tracking Numbers, orders, addresses, wallet money and points from the old account into the one to keep. The old account is then archived. Everything happens at once or not at all."
+        />
+        {!canRun ? (
+          <SupportNoPerm perm="Merge Customer Accounts" />
+        ) : (
+          <>
+            {done && (
+              <SupportMsg tone="ok">
+                Merged {fmtCustomerId(done.from.customer_code)} into{" "}
+                {fmtCustomerId(done.to.customer_code)}:{" "}
+                {done.data?.packages || 0} Tracking Numbers,{" "}
+                {done.data?.cn_orders || 0} Parse Link,{" "}
+                {done.data?.air_orders || 0} AIR, {done.data?.addresses || 0}{" "}
+                addresses, wallet {supportMoney(done.data?.wallet_moved)},{" "}
+                {done.data?.points_moved || 0} points. The old account is
+                archived (it can be found in Deleted Accounts).
+              </SupportMsg>
+            )}
+            <div className="grid items-start gap-4 md:grid-cols-[1fr_auto_1fr]">
+              <MergeSideCard
+                title="Old account (will be closed)"
+                tone="red"
+                cust={from}
+                onChange={setFrom}
+                sum={fromSum}
+              />
+              <div className="flex justify-center pt-2 md:pt-16">
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-900 text-white">
+                  <Icons.ArrowRight size={18} />
+                </span>
+              </div>
+              <MergeSideCard
+                title="Account to keep"
+                tone="green"
+                cust={to}
+                onChange={setTo}
+                sum={toSum}
+              />
+            </div>
+            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              {same && <SupportMsg>Choose two different customers.</SupportMsg>}
+              <SupportReasonBox
+                value={reason}
+                onChange={setReason}
+                placeholder="e.g. Customer registered twice with two phone numbers"
+              />
+              <SupportMsg tone="warn">
+                Chat history, devices, Telegram link and the old login stay on
+                the old account, and the old account can no longer be used. This
+                cannot be undone with one click.
+              </SupportMsg>
+              <label className="flex cursor-pointer items-start gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={agree}
+                  onChange={(e) => setAgree(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-red-600"
+                />
+                <span>
+                  I checked that both accounts belong to the same person
+                  {from && to && !same
+                    ? ` (${fmtCustomerId(from.customer_code)} ${from.name} → ${fmtCustomerId(to.customer_code)} ${to.name})`
+                    : ""}
+                  .
+                </span>
+              </label>
+              {err && <SupportMsg>{err}</SupportMsg>}
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={submit}
+                  disabled={
+                    busy || !from || !to || same || !reason.trim() || !agree
+                  }
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-red-600 px-5 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {busy ? (
+                    <Icons.Loader2 size={15} className="animate-spin" />
+                  ) : (
+                    <Icons.Users size={15} />
+                  )}
+                  {busy ? "Merging..." : "Merge accounts"}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // Fix Duplicate Order ID — a Shipment (orders.order_no) and a Parse Link CN
 // order (cn_orders.order_id) ended up with the same JZE… ID. Search the ID,
 // choose which record to renumber; the fix_duplicate_order_id RPC renames it
@@ -86393,6 +88678,12 @@ function FixDuplicateOrderIdPage() {
       if (err) throw err;
       if (rec.source === "parse_link" && data?.new_id)
         CN_ORDER_NO_BY_ID[rec.row.id] = data.new_id;
+      await logSupportAction(user, {
+        tool: "Fix Duplicate Order ID",
+        ref: data?.old_id || result.id,
+        summary: `${rec.source === "shipment" ? "Shipment" : "Parse Link"}: ${data?.old_id} → ${data?.new_id}`,
+        reason: note,
+      });
       emitCBToast(
         "ok",
         "Order ID renumbered",
@@ -86725,6 +89016,15 @@ function RollbackRefundPage() {
           p_max: max,
         });
         if (error) throw error;
+        await logSupportAction(user, {
+          tool: "Rollback Refund",
+          ref: orderId,
+          summary:
+            (Number(data?.wallet_deducted) > 0
+              ? `Deducted $${Number(data.wallet_deducted).toFixed(2)} from wallet · `
+              : "") + "Back to Approve Purchase",
+          reason: note,
+        });
         out.push({
           orderId,
           ok: true,
@@ -90991,6 +93291,8 @@ const BO_TYPE_LABELS = {
   air_shipping_payment_wallet: "AIR Shipping (Wallet)",
   air_shipping_payment_cash: "AIR Shipping (Cash)",
   air_shipping_payment_refund: "AIR Shipping Refund",
+  account_merge_in: "Account Merge (in)",
+  account_merge_out: "Account Merge (out)",
   cn_order_payment_cash: "Parse Link (Cash)",
   cn_order_refund: "Parse Link Refund",
   service_charge: "Service Charge",
@@ -101005,6 +103307,8 @@ function CustomerDetailPage() {
             air_shipping_payment_wallet: "AIR shipping fee (wallet)",
             air_shipping_payment_cash: "AIR shipping fee (cash)",
             air_shipping_payment_refund: "AIR shipping fee refunded",
+            account_merge_in: "Moved from another account (merge)",
+            account_merge_out: "Moved to another account (merge)",
             shop_order_payment_wallet: "Shop order payment (wallet)",
             shop_order_refund_wallet: "Shop order refund (wallet)",
             withdraw: "Withdraw",
@@ -119935,6 +122239,21 @@ function AdminApp() {
               <Route
                 path="/support/fix-duplicate-order-id"
                 element={<FixDuplicateOrderIdPage />}
+              />
+              <Route
+                path="/support/rollback-status"
+                element={<RollbackStatusPage />}
+              />
+              <Route
+                path="/support/change-customer"
+                element={<ChangeCustomerPage />}
+              />
+              <Route path="/support/log" element={<SupportLogPage />} />
+              <Route path="/support/lookup" element={<SupportLookupPage />} />
+              <Route path="/support/health" element={<SupportHealthPage />} />
+              <Route
+                path="/support/merge-customer"
+                element={<MergeCustomerPage />}
               />
               <Route path="/customers/:code" element={<CustomerDetailPage />} />
               <Route path="/users/:id" element={<StaffDetailPage />} />
