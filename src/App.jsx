@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.10";
+const APP_VERSION = "1.0.13";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -23799,6 +23799,7 @@ const ADMIN_KM = {
     "ចូលគណនីដើម្បីប្រើប្រព័ន្ធគ្រប់គ្រងភស្តុភារ។",
   Email: "អ៊ីមែល",
   Password: "លេខសម្ងាត់",
+  "Back to top": "ឡើងទៅលើវិញ",
   "Forgot password?": "ភ្លេចលេខសម្ងាត់?",
   "Remember me": "ចងចាំខ្ញុំ",
   "Signing in...": "កំពុងចូល...",
@@ -25485,6 +25486,7 @@ const ADMIN_ZH = {
     "登录以进入您的物流管理工作台。",
   Email: "邮箱",
   Password: "密码",
+  "Back to top": "回到顶部",
   "Forgot password?": "忘记密码？",
   "Remember me": "记住我",
   "Signing in...": "登录中...",
@@ -28017,7 +28019,63 @@ function useCurrentTitle() {
   return "Dashboard";
 }
 
+// Round button at the bottom-right of every admin page. It appears once the
+// page (<main>) is scrolled down and takes the person back to the top.
+// At rest it is dim and see-through (like iPhone AssistiveTouch); it turns
+// yellow on hover, keyboard focus or press.
+function BackToTop({ scrollRef }) {
+  const { t } = useAdminPrefs();
+  const [show, setShow] = useState(false);
+  const [pressed, setPressed] = useState(false); // stays yellow while going up
+  useEffect(() => {
+    if (!pressed) return undefined;
+    const id = setTimeout(() => setPressed(false), 900);
+    return () => clearTimeout(id);
+  }, [pressed]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const onScroll = () => setShow(el.scrollTop > 300);
+    onScroll();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [scrollRef]);
+  const goTop = () => {
+    setPressed(true);
+    const calm = window.matchMedia?.(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    scrollRef.current?.scrollTo({ top: 0, behavior: calm ? "auto" : "smooth" });
+  };
+  return (
+    <>
+      <style>{`
+        .cb-to-top{background:rgba(30,32,38,.42);color:rgba(255,255,255,.92);box-shadow:0 0 0 1px rgba(255,255,255,.22) inset,0 2px 8px rgba(15,23,42,.12);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);transition:opacity .2s,transform .2s,background-color .2s,color .2s,box-shadow .2s;}
+        html.cb-admin-dark .cb-to-top{background:rgba(120,124,134,.38);}
+        .cb-to-top.is-on,.cb-to-top:active,.cb-to-top:focus-visible,html.cb-admin-dark .cb-to-top:is(.is-on,:active,:focus-visible){background:#FDD803;color:#14213d;box-shadow:0 6px 18px rgba(15,23,42,.25);}
+        @media (hover:hover){.cb-to-top:hover,html.cb-admin-dark .cb-to-top:hover{background:#FDD803;color:#14213d;box-shadow:0 6px 18px rgba(15,23,42,.25);}}
+      `}</style>
+      {/* Room under the page so the button never covers the pagination */}
+      {show && <div aria-hidden="true" className="h-12" />}
+      <button
+        type="button"
+        onClick={goTop}
+        title={t("Back to top")}
+        aria-label={t("Back to top")}
+        tabIndex={show ? 0 : -1}
+        aria-hidden={!show}
+        className={`cb-to-top fixed bottom-5 right-5 z-30 flex h-11 w-11 items-center justify-center rounded-full print:hidden ${pressed ? "is-on " : ""}${
+          show ? "opacity-100" : "pointer-events-none translate-y-3 opacity-0"
+        }`}
+      >
+        <Icons.ArrowUp size={20} strokeWidth={2.4} />
+      </button>
+    </>
+  );
+}
+
 function Layout() {
+  const mainRef = useRef(null);
   const { pathname } = useLocation();
   // Safety net: the shell must never be scrolled sideways (focus/scrollIntoView
   // on an off-screen element can do it even with overflow hidden).
@@ -28065,13 +28123,17 @@ function Layout() {
         <ChatStaffNotifier />
         <CustomerPeekHost />
         <Topbar title={title} onMenuClick={() => setSidebarOpen(true)} />
-        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-x-none p-4 lg:p-6 xl:p-7">
+        <main
+          ref={mainRef}
+          className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-x-none p-4 lg:p-6 xl:p-7"
+        >
           <div
             key={pathname}
             className={`cb-page-enter${pathname === "/settings" || pathname === "/shop/settings" ? " is-settings" : ""}${pathname === "/cn-orders" || pathname === "/order-auditing" || pathname === "/packages" || pathname === "/wh-arrived" || pathname === "/shipping-to-branch" || pathname === "/wh-received" || pathname === "/inbound-origin" || pathname === "/outbound-origin" ? " is-wide" : ""}`}
           >
             <Outlet />
           </div>
+          <BackToTop scrollRef={mainRef} />
         </main>
       </div>
     </div>
@@ -34417,24 +34479,19 @@ function Login() {
     <div className="cb-login-page relative flex min-h-screen items-center justify-center overflow-hidden bg-[#f1f2f4] px-5 py-8">
       <AdminLoginPrefs />
       <style>{`
-        .cb-login-page{--lg-1:#c9d9fb;--lg-2:#93b3f4;--lg-3:#2563eb;--lg-4:#7ea3f0;--lg-5:#b3caf8;}
-        @keyframes cb-wave-a {
-          0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-          50% { transform: translate3d(-26px, 12px, 0) scale(1.025); }
-        }
-        @keyframes cb-wave-b {
-          0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-          50% { transform: translate3d(-42px, -10px, 0) scale(1.04); }
-        }
-        .cb-wave { transform-box: fill-box; transform-origin: 100% 50%; will-change: transform; }
-        .cb-wave-1 { animation: cb-wave-a 13s ease-in-out infinite; }
-        .cb-wave-2 { animation: cb-wave-b 17s ease-in-out infinite; }
-        .cb-wave-3 { animation: cb-wave-a 21s ease-in-out infinite reverse; }
-        .cb-wave-4 { animation: cb-wave-b 15s ease-in-out infinite reverse; }
-        .cb-wave-5 { animation: cb-wave-a 19s ease-in-out infinite; }
-        @media (prefers-reduced-motion: reduce) {
-          .cb-wave { animation: none !important; }
-        }
+        .cb-login-page{--lg-1:#ffee94;--lg-2:#fdd803;--lg-3:#14213d;}
+        html.cb-admin-dark .cb-login-page{--lg-1:#6b5a00;--lg-2:#e3c200;--lg-3:#14213d;}
+        .cb-login-page .cb-login-card{background-color:#fff;}
+        html.cb-admin-dark .cb-login-page .cb-login-card{background-color:#151c2c;}
+        /* Each curve is its own wider-than-screen layer, so it can sway
+           without showing an edge and the browser moves it on the GPU. */
+        .cb-curve{position:absolute;left:-12%;top:0;width:124%;height:106%;max-width:none;pointer-events:none;will-change:transform;}
+        .cb-curve-1{animation:cb-curve-a 9s ease-in-out infinite alternate;}
+        .cb-curve-2{animation:cb-curve-b 7s ease-in-out infinite alternate;}
+        .cb-curve-3{animation:cb-curve-a 11s ease-in-out infinite alternate-reverse;}
+        @keyframes cb-curve-a{from{transform:translate3d(-7%,1.5%,0);}to{transform:translate3d(7%,-2.5%,0);}}
+        @keyframes cb-curve-b{from{transform:translate3d(7%,-1.5%,0);}to{transform:translate3d(-7%,2%,0);}}
+        @media (prefers-reduced-motion: reduce){.cb-curve{animation:none;}}
         .cb-login-input{width:100%;border:1px solid #d1d5db;border-radius:8px;background:#fff;padding:14px 14px;font-size:14.5px;color:#0f172a;outline:none;box-shadow:none;transition:border-color .15s;}
         .cb-login-input:focus{background:#fff;border-color:#9ca3af;box-shadow:none;outline:none;}
         .cb-login-input:-webkit-autofill,.cb-login-input:-webkit-autofill:focus{-webkit-box-shadow:0 0 0 1000px #fff inset;-webkit-text-fill-color:#0f172a;}
@@ -34443,43 +34500,26 @@ function Login() {
         html.cb-admin-dark .cb-login-input:-webkit-autofill{-webkit-box-shadow:0 0 0 1000px #141414 inset;-webkit-text-fill-color:#e5e7eb;}
       `}</style>
 
-      {/* Floating waves behind the card */}
-      <svg
-        className="pointer-events-none absolute inset-0 h-full w-full"
-        viewBox="0 0 1280 700"
-        preserveAspectRatio="xMaxYMid slice"
-        aria-hidden="true"
-      >
-        <path
-          className="cb-wave cb-wave-1"
-          fill="var(--lg-1)"
-          d="M470 -40 C515 70 552 140 548 225 C543 330 610 440 750 530 C820 575 870 640 900 800 L1400 800 L1400 -40 Z"
-        />
-        <path
-          className="cb-wave cb-wave-2"
-          fill="var(--lg-2)"
-          d="M548 -40 C566 80 540 190 575 285 C612 385 700 470 830 540 C900 580 960 650 990 800 L1400 800 L1400 -40 Z"
-        />
-        <path
-          className="cb-wave cb-wave-3"
-          fill="var(--lg-3)"
-          d="M556 -40 C590 90 540 200 585 300 C628 395 735 475 880 545 C960 585 1060 640 1100 800 L1400 800 L1400 -40 Z"
-        />
-        <path
-          className="cb-wave cb-wave-4"
-          fill="var(--lg-4)"
-          d="M730 560 C850 640 1020 690 1400 640 L1400 800 L760 800 Z"
-        />
-        <path
-          className="cb-wave cb-wave-5"
-          fill="var(--lg-5)"
-          d="M900 650 C1020 690 1180 700 1400 690 L1400 800 L940 800 Z"
-        />
-      </svg>
+      {/* Moving yellow / navy curves behind the card */}
+      {[
+        "M0 640C260 520 470 600 720 690S1200 760 1440 470V900H0Z",
+        "M0 730C260 620 500 690 760 760S1230 800 1440 590V900H0Z",
+        "M0 850C300 760 560 800 820 845S1260 860 1440 740V900H0Z",
+      ].map((d, i) => (
+        <svg
+          key={d}
+          className={`cb-curve cb-curve-${i + 1}`}
+          viewBox="0 0 1440 900"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path fill={`var(--lg-${i + 1})`} d={d} />
+        </svg>
+      ))}
 
       {/* Login card */}
       <div className="relative z-10 w-full max-w-[520px]">
-        <div className="rounded-xl border border-white/80 bg-white/95 p-10 shadow-[0_10px_36px_rgba(15,23,42,0.12)]">
+        <div className="cb-login-card rounded-xl border border-white/80 bg-white/95 p-10 shadow-[0_10px_36px_rgba(15,23,42,0.12)]">
           <div className="mb-9 flex items-center gap-4">
             {brandMarkSrc(loginCompany) ? (
               <img
@@ -34580,7 +34620,7 @@ function Login() {
         </div>
 
         <div className="mt-6 flex flex-col items-center gap-2 text-center">
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/80 bg-white/70 px-3.5 py-1.5 text-[11.5px] text-ink-600/60 shadow-sm backdrop-blur">
+          <div className="inline-flex items-center gap-2 rounded-full border border-white/80 bg-white/90 px-3.5 py-1.5 text-[11.5px] text-ink-600 shadow-sm">
             <Icons.Code2 size={13} className="text-signal-blue" />
             <span>
               Developed by{" "}
@@ -34589,7 +34629,7 @@ function Login() {
               </span>
             </span>
           </div>
-          <div className="text-[10.5px] text-ink-600/40">
+          <div className="rounded-full bg-white/90 px-3 py-1 text-[10.5px] text-ink-600">
             © 2026 {loginCompany.name || "Cargo Bridge"}. All rights reserved.
           </div>
         </div>
