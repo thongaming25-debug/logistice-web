@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.17";
+const APP_VERSION = "1.0.19";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -7369,6 +7369,11 @@ const PERMISSION_GROUPS = [
       ["support.lookup", "Tracking Number Lookup"],
       ["support.health", "Data Health Check"],
       ["support.merge_customer", "Merge Customer Accounts"],
+      ["support.wallet_check", "Wallet Balance Check"],
+      ["support.notify", "Notification Check & Resend"],
+      ["support.change_branch", "Change Receiving Branch"],
+      ["support.duplicates", "Duplicate Tracking Number Finder"],
+      ["support.recalc", "Recalculate Order Total"],
     ],
   },
   {
@@ -7470,6 +7475,12 @@ const PATH_VIEW = {
   "/support/lookup": "support.lookup",
   "/support/health": "support.health",
   "/support/merge-customer": "support.merge_customer",
+  "/support/wallet-check": "support.wallet_check",
+  "/support/notify": "support.notify",
+  "/support/change-branch": "support.change_branch",
+  "/support/bulk-rollback": "support.rollback_status",
+  "/support/duplicates": "support.duplicates",
+  "/support/order-total": "support.recalc",
 };
 
 // Generic list pages: which permission creates / edits / deletes a row.
@@ -85825,6 +85836,54 @@ const SUPPORT_TOOLS = [
     perm: "support.merge_customer",
   },
   {
+    key: "wallet-check",
+    code: "WB",
+    color: "bg-emerald-600",
+    title: "Wallet Balance Check",
+    desc: "Finds customers whose wallet balance does not match their wallet history, and where it first went wrong.",
+    perm: "support.wallet_check",
+  },
+  {
+    key: "notify",
+    code: "NC",
+    color: "bg-sky-600",
+    title: "Notification Check",
+    desc: "Customer did not get messages? Check Telegram and app notifications, send a test, or send a status again.",
+    perm: "support.notify",
+  },
+  {
+    key: "change-branch",
+    code: "CB",
+    color: "bg-orange-500",
+    title: "Change Branch",
+    desc: "Wrong receiving branch on Tracking Numbers or orders? Change one or many at once.",
+    perm: "support.change_branch",
+  },
+  {
+    key: "bulk-rollback",
+    code: "BR",
+    color: "bg-red-500",
+    title: "Bulk Rollback",
+    desc: "A whole batch or container scanned to the wrong step? Move many Tracking Numbers back at once.",
+    perm: "support.rollback_status",
+  },
+  {
+    key: "duplicates",
+    code: "DT",
+    color: "bg-amber-600",
+    title: "Duplicate Tracking Number Finder",
+    desc: "Finds Tracking Numbers saved twice, also with different spaces or letters, so no one is charged twice. View only.",
+    perm: "support.duplicates",
+  },
+  {
+    key: "order-total",
+    code: "OT",
+    color: "bg-indigo-500",
+    title: "Order Total Check",
+    desc: "Recalculates Parse Link and AIR totals from items, rate and fees, and fixes unpaid ones that do not match.",
+    perm: "support.recalc",
+  },
+  {
     key: "lookup",
     code: "TL",
     color: "bg-sky-500",
@@ -88546,6 +88605,1676 @@ function MergeCustomerPage() {
               </div>
             </div>
           </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Wallet Balance Check (DB: support_wallet_check, part55) --------------
+function supportRpcErr(error) {
+  if (/could not find the function|schema cache/i.test(error?.message || ""))
+    return new Error("The database update (part55) is not installed yet.");
+  return error;
+}
+
+function WalletFixRow({ r, user, onDone }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  async function fix() {
+    if (!reason.trim()) return setErr("Reason is required.");
+    setBusy(true);
+    setErr("");
+    try {
+      const { data, error } = await supabase.rpc(
+        "support_wallet_record_correction",
+        {
+          p_customer: r.customer_id,
+          p_reason: reason.trim(),
+        },
+      );
+      if (error) throw supportRpcErr(error);
+      await logSupportAction(user, {
+        tool: "Wallet Balance Check",
+        ref: fmtCustomerId(r.customer_code),
+        summary: `History correction ${supportMoney(data?.correction)} (balance ${supportMoney(data?.balance)} not changed)`,
+        reason,
+        meta: { customer_id: r.customer_id, result: data },
+      });
+      emitCBToast(
+        "ok",
+        "Correction recorded",
+        `${fmtCustomerId(r.customer_code)} · ${supportMoney(data?.correction)}`,
+      );
+      onDone();
+    } catch (e) {
+      setErr(e.message || "Could not record the correction.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const mismatch = Math.abs(Number(r.diff) || 0) > 0.009;
+  return (
+    <div className="border-b border-slate-100 p-4 last:border-b-0">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <Link
+            to={`/customers/${encodeURIComponent(r.customer_code)}`}
+            className="font-semibold text-slate-900 hover:text-blue-700"
+          >
+            {fmtCustomerId(r.customer_code)} · {r.name}
+          </Link>
+          {r.status && r.status !== "active" && (
+            <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">
+              {r.status}
+            </span>
+          )}
+          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-600">
+            <span>
+              Balance now{" "}
+              <b className="text-slate-900">{supportMoney(r.balance)}</b>
+            </span>
+            <span>
+              History adds up to{" "}
+              <b className="text-slate-900">{supportMoney(r.tx_sum)}</b>
+            </span>
+            <span>{r.tx_count} movements</span>
+          </div>
+        </div>
+        {mismatch ? (
+          <span className="rounded-full bg-red-50 px-3 py-1 text-xs font-bold text-red-700">
+            Off by {Number(r.diff) > 0 ? "+" : "-"}
+            {supportMoney(Math.abs(r.diff))}
+          </span>
+        ) : (
+          <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">
+            Balance OK, history has a jump
+          </span>
+        )}
+      </div>
+      {r.break_at && (
+        <div className="mt-2 text-xs text-slate-500">
+          First jump: {formatDbTimestamp(r.break_at)} ·{" "}
+          {String(r.break_type || "").replace(/_/g, " ")}{" "}
+          {supportMoney(r.break_amount)}: expected balance{" "}
+          {supportMoney(r.break_expected)}, saved {supportMoney(r.break_after)}.
+        </div>
+      )}
+      {mismatch && (
+        <div className="mt-3">
+          {!open ? (
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="text-xs font-semibold text-blue-600 hover:underline"
+            >
+              Record a correction…
+            </button>
+          ) : (
+            <div className="space-y-3 rounded-xl bg-slate-50 p-3">
+              <SupportMsg tone="warn">
+                This adds one hidden line of {Number(r.diff) > 0 ? "+" : "-"}
+                {supportMoney(Math.abs(r.diff))} to the history so it adds up to
+                the balance the customer sees now ({supportMoney(r.balance)}).
+                The balance itself does not change. Only do this after checking
+                which one is right.
+              </SupportMsg>
+              <SupportReasonBox
+                value={reason}
+                onChange={setReason}
+                placeholder="e.g. Old test transactions from October, balance confirmed with the customer"
+              />
+              {err && <SupportMsg>{err}</SupportMsg>}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="h-9 rounded-xl border border-slate-200 px-4 text-sm text-slate-700 hover:bg-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={fix}
+                  disabled={busy || !reason.trim()}
+                  className="inline-flex h-9 items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {busy && <Icons.Loader2 size={14} className="animate-spin" />}
+                  Record correction
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SupportWalletCheckPage() {
+  const { user } = useAuth();
+  const canRun = hasPermission(user, "support.wallet_check");
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState("");
+  const [nonce, setNonce] = useState(0);
+  const [showJumps, setShowJumps] = useState(false);
+  useEffect(() => {
+    if (!canRun || !supabase) return undefined;
+    let alive = true;
+    setRows(null);
+    supabase.rpc("support_wallet_check").then(({ data, error: e }) => {
+      if (!alive) return;
+      if (e) {
+        setError(supportRpcErr(e).message || "Could not run the check.");
+        setRows([]);
+      } else {
+        setError("");
+        setRows(data || []);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [canRun, nonce]);
+  const all = rows || [];
+  const bad = all.filter((r) => Math.abs(Number(r.diff) || 0) > 0.009);
+  const jumps = all.filter((r) => Math.abs(Number(r.diff) || 0) <= 0.009);
+  const shown = showJumps ? all : bad;
+  return (
+    <div className="min-h-full bg-slate-50/70">
+      <div className="mx-auto max-w-[1000px] space-y-5 p-5 md:p-7">
+        <SupportPageHead
+          title="Wallet Balance Check"
+          desc="Adds up every wallet movement of each customer and compares it with the balance they see. Shows who does not match and where the history first jumps."
+        />
+        {!canRun ? (
+          <SupportNoPerm perm="Wallet Balance Check" />
+        ) : (
+          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-4">
+              <span
+                className={`rounded-xl px-3 py-1.5 text-sm font-semibold ${bad.length ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}
+              >
+                {rows ? `${bad.length} not matching` : "Checking…"}
+              </span>
+              {jumps.length > 0 && (
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={showJumps}
+                    onChange={(e) => setShowJumps(e.target.checked)}
+                    className="h-4 w-4 accent-blue-600"
+                  />
+                  Also show {jumps.length} with a jump but correct balance
+                </label>
+              )}
+              <button
+                type="button"
+                onClick={() => setNonce((n) => n + 1)}
+                className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50"
+              >
+                <Icons.RefreshCw size={14} /> Run again
+              </button>
+            </div>
+            {error && (
+              <div className="p-4">
+                <SupportMsg>{error}</SupportMsg>
+              </div>
+            )}
+            {!rows ? (
+              <div className="space-y-2 p-4">
+                {[0, 1, 2].map((i) => (
+                  <div
+                    key={i}
+                    className="h-16 animate-pulse rounded-lg bg-slate-100"
+                  />
+                ))}
+              </div>
+            ) : !shown.length ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                <Icons.CheckCircle2
+                  size={28}
+                  className="mx-auto mb-2 text-emerald-500"
+                />
+                Every customer's balance matches their wallet history.
+              </div>
+            ) : (
+              shown.map((r) => (
+                <WalletFixRow
+                  key={r.customer_id}
+                  r={r}
+                  user={user}
+                  onDone={() => setNonce((n) => n + 1)}
+                />
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Notification Check & Resend (DB: part55) -------------------------------
+function SupportNotifyPage() {
+  const { user } = useAuth();
+  const canRun = hasPermission(user, "support.notify");
+  const [cust, setCust] = useState(null);
+  const [info, setInfo] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState("");
+  const [orders, setOrders] = useState(null);
+  const [nonce, setNonce] = useState(0);
+  useEffect(() => {
+    setInfo(null);
+    setOrders(null);
+    setError("");
+    if (!cust?.id || !canRun) return undefined;
+    let alive = true;
+    (async () => {
+      const [n, p, a, c] = await Promise.all([
+        supabase.rpc("support_notify_status", { p_customer: cust.id }),
+        supabase
+          .from("packages")
+          .select("id,tk,status,origin_country,updated_at")
+          .eq("customer_id", cust.id)
+          .order("updated_at", { ascending: false })
+          .limit(10),
+        AIR_ENABLED
+          ? supabase
+              .from("air_orders")
+              .select("id,order_id,tk,status,updated_at")
+              .eq("customer_id", cust.id)
+              .order("updated_at", { ascending: false })
+              .limit(10)
+          : { data: [] },
+        supabase
+          .from("cn_orders")
+          .select("id,order_id,status,updated_at")
+          .eq("customer_id", cust.id)
+          .order("updated_at", { ascending: false })
+          .limit(10),
+      ]);
+      if (!alive) return;
+      if (n.error) {
+        setError(supportRpcErr(n.error).message || "Could not load.");
+        return;
+      }
+      setInfo(n.data || {});
+      setOrders(
+        [
+          ...(p.data || []).map((r) => ({
+            kind: "tk",
+            id: r.id,
+            ref: r.tk,
+            status: pkgStageText(r, r.status),
+            at: r.updated_at,
+          })),
+          ...(a.data || []).map((r) => ({
+            kind: "air",
+            id: r.id,
+            ref: r.order_id,
+            status: canonicalAirStatus(r.status),
+            at: r.updated_at,
+          })),
+          ...(c.data || []).map((r) => ({
+            kind: "cn",
+            id: r.id,
+            ref: r.order_id,
+            status: cnStageLabel(r.status),
+            at: r.updated_at,
+          })),
+        ].sort((x, y) => new Date(y.at || 0) - new Date(x.at || 0)),
+      );
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [cust, canRun, nonce]);
+  async function testPush() {
+    setBusy("test");
+    setMsg("");
+    try {
+      const { data, error } = await supabase.rpc("support_send_test_push", {
+        p_customer: cust.id,
+      });
+      if (error) throw supportRpcErr(error);
+      await logSupportAction(user, {
+        tool: "Notification Check",
+        ref: fmtCustomerId(cust.customer_code),
+        summary: `Sent a test notification to ${data?.devices || 0} device(s)`,
+      });
+      setMsg(
+        `Test notification sent to ${data?.devices || 0} device(s). Ask the customer if it arrived.`,
+      );
+      setTimeout(() => setNonce((n) => n + 1), 4000);
+    } catch (e) {
+      setMsg("");
+      setError(e.message || "Could not send.");
+    } finally {
+      setBusy("");
+    }
+  }
+  async function resend(o) {
+    setBusy(o.id);
+    setMsg("");
+    setError("");
+    try {
+      const { data, error } = await supabase.rpc("support_resend_status", {
+        p_kind: o.kind,
+        p_id: o.id,
+      });
+      if (error) throw supportRpcErr(error);
+      if (!data?.telegram && !data?.push)
+        throw new Error(
+          "Nothing was sent: this customer has no Telegram link and no device with notifications on.",
+        );
+      await logSupportAction(user, {
+        tool: "Notification Check",
+        ref: o.ref,
+        summary: `Resent status "${data?.status}" by ${[data?.telegram && "Telegram", data?.push && "push"].filter(Boolean).join(" + ")}`,
+      });
+      setMsg(
+        `Sent "${o.ref}: ${data?.status}" again by ${[data?.telegram && "Telegram", data?.push && "app notification"].filter(Boolean).join(" and ")}.`,
+      );
+      setTimeout(() => setNonce((n) => n + 1), 4000);
+    } catch (e) {
+      setError(e.message || "Could not resend.");
+    } finally {
+      setBusy("");
+    }
+  }
+  const tg = info?.telegram;
+  const push = info?.push || [];
+  const sentList = [
+    ...(info?.push_sent || []).map((x) => ({
+      ch: "App",
+      what: `${x.title || ""}${x.body ? ` · ${x.body}` : ""}`,
+      at: x.created_at,
+      ok: !!x.sent_at,
+      skipped: x.skipped,
+      err: x.last_error,
+    })),
+    ...(info?.tg_sent || []).map((x) => ({
+      ch: "Telegram",
+      what: `${x.tk || x.order_ref || ""} · ${x.status || x.kind}`,
+      at: x.created_at,
+      ok: !!x.sent_at,
+      skipped: x.skipped,
+      err: x.last_error,
+    })),
+  ]
+    .sort((a, b) => new Date(b.at) - new Date(a.at))
+    .slice(0, 20);
+  return (
+    <div className="min-h-full bg-slate-50/70">
+      <div className="mx-auto max-w-[1000px] space-y-5 p-5 md:p-7">
+        <SupportPageHead
+          title="Notification Check"
+          desc={
+            'Customer says "I did not get any message"? See if they linked Telegram and turned on app notifications, what was sent lately, then send a test or send an order status again.'
+          }
+        />
+        {!canRun ? (
+          <SupportNoPerm perm="Notification Check & Resend" />
+        ) : (
+          <>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <CustomerPicker
+                value={cust}
+                onChange={setCust}
+                label="Customer"
+                strict
+              />
+            </div>
+            {error && <SupportMsg>{error}</SupportMsg>}
+            {msg && <SupportMsg tone="ok">{msg}</SupportMsg>}
+            {cust && !info && !error && (
+              <div className="h-40 animate-pulse rounded-2xl bg-slate-100" />
+            )}
+            {cust && info && (
+              <>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                      <Icons.Send size={16} className="text-sky-500" /> Telegram
+                    </div>
+                    {tg ? (
+                      <div className="mt-2 text-sm text-slate-600">
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                          Linked
+                        </span>{" "}
+                        {tg.username ? `@${tg.username}` : tg.first_name || ""}{" "}
+                        · since {formatDbTimestamp(tg.linked_at)}
+                      </div>
+                    ) : (
+                      <div className="mt-2 text-sm text-slate-600">
+                        <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-700">
+                          Not linked
+                        </span>{" "}
+                        Ask the customer to open Profile and tap the Telegram
+                        banner.
+                      </div>
+                    )}
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                        <Icons.Bell size={16} className="text-amber-500" /> App
+                        notifications
+                      </div>
+                      <button
+                        type="button"
+                        onClick={testPush}
+                        disabled={!push.length || busy === "test"}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white disabled:opacity-40"
+                      >
+                        {busy === "test" ? (
+                          <Icons.Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <Icons.Send size={13} />
+                        )}
+                        Send test
+                      </button>
+                    </div>
+                    {push.length ? (
+                      <div className="mt-2 space-y-1 text-sm text-slate-600">
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                          On for {push.length} device
+                          {push.length > 1 ? "s" : ""}
+                        </span>
+                        {push.slice(0, 3).map((d, i) => (
+                          <div
+                            key={i}
+                            className="truncate text-xs text-slate-400"
+                          >
+                            {(d.user_agent || "Device").slice(0, 60)} · last
+                            seen{" "}
+                            {d.last_seen_at
+                              ? formatDbTimestamp(d.last_seen_at)
+                              : "—"}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="mt-2 text-sm text-slate-600">
+                        <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-700">
+                          Off
+                        </span>{" "}
+                        The customer has not allowed notifications on any
+                        device.
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+                    <div className="border-b border-slate-100 px-5 py-3 text-sm font-semibold text-slate-900">
+                      Send a status again
+                    </div>
+                    {!orders?.length ? (
+                      <div className="p-5 text-sm text-slate-400">
+                        No Tracking Number or order.
+                      </div>
+                    ) : (
+                      orders.map((o) => (
+                        <div
+                          key={`${o.kind}-${o.id}`}
+                          className="flex items-center justify-between gap-3 border-b border-slate-50 px-5 py-2.5 last:border-b-0"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold text-slate-800">
+                              {o.ref}
+                            </div>
+                            <div className="text-xs text-slate-400">
+                              {o.status}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => resend(o)}
+                            disabled={!!busy}
+                            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            {busy === o.id ? (
+                              <Icons.Loader2
+                                size={13}
+                                className="animate-spin"
+                              />
+                            ) : (
+                              <Icons.RefreshCw size={13} />
+                            )}
+                            Resend
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+                    <div className="border-b border-slate-100 px-5 py-3 text-sm font-semibold text-slate-900">
+                      Last messages sent
+                    </div>
+                    {!sentList.length ? (
+                      <div className="p-5 text-sm text-slate-400">
+                        Nothing sent yet.
+                      </div>
+                    ) : (
+                      sentList.map((x, i) => (
+                        <div
+                          key={i}
+                          className="border-b border-slate-50 px-5 py-2.5 text-sm last:border-b-0"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-slate-700">
+                              <b className="text-slate-900">{x.ch}</b> ·{" "}
+                              {x.what}
+                            </span>
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                x.ok
+                                  ? "bg-emerald-50 text-emerald-700"
+                                  : x.skipped || x.err
+                                    ? "bg-red-50 text-red-700"
+                                    : "bg-amber-50 text-amber-700"
+                              }`}
+                            >
+                              {x.ok
+                                ? "Sent"
+                                : x.skipped
+                                  ? "Skipped"
+                                  : x.err
+                                    ? "Failed"
+                                    : "Waiting"}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-400">
+                            {formatDbTimestamp(x.at)}
+                            {x.err ? ` · ${String(x.err).slice(0, 80)}` : ""}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Change Branch (one or many TKs / orders) -------------------------------
+function ChangeBranchPage() {
+  const { user } = useAuth();
+  const canRun = hasPermission(user, "support.change_branch");
+  const { rows: whRows } = useWarehouses();
+  const branches = (whRows || []).filter(
+    (w) =>
+      String(w.type || "").toLowerCase() === "cambodia" &&
+      String(w.status || "Active") === "Active",
+  );
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [recs, setRecs] = useState(null);
+  const [missing, setMissing] = useState([]);
+  const [picked, setPicked] = useState(new Set());
+  const [branch, setBranch] = useState("");
+  const [reason, setReason] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [done, setDone] = useState("");
+  const branchOf = (r) =>
+    (r.kind === "tk" ? r.row.dest_branch_code : r.row.kh_branch_code) || "";
+  const closed = (r) =>
+    r.kind === "tk"
+      ? isCompletedStatus(r.row.status)
+      : ["Complete Order", "Refund Order", "Cancelled"].includes(
+          r.kind === "cn"
+            ? cnNormalizeStatus(r.row.status)
+            : canonicalAirStatus(r.row.status),
+        );
+  async function search() {
+    const list = [
+      ...new Set(
+        text
+          .split(/[\s,;]+/)
+          .map((x) => x.trim())
+          .filter(Boolean),
+      ),
+    ].slice(0, 50);
+    if (!list.length) return;
+    setBusy(true);
+    setError("");
+    setDone("");
+    try {
+      const found = new Map();
+      const miss = [];
+      for (const q of list) {
+        const rs = await findChangeCustomerRecords(q);
+        if (!rs.length) miss.push(q);
+        rs.forEach((r) => found.set(r.key, r));
+      }
+      const arr = [...found.values()];
+      setRecs(arr);
+      setMissing(miss);
+      setPicked(new Set(arr.filter((r) => !closed(r)).map((r) => r.key)));
+    } catch (e) {
+      setError(e.message || "Search failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function save() {
+    const targets = (recs || []).filter((r) => picked.has(r.key));
+    if (!branch) return setError("Choose the new branch.");
+    if (!targets.length) return setError("Select at least one.");
+    if (!reason.trim()) return setError("Reason is required.");
+    setSaving(true);
+    setError("");
+    const by = supportBy(user);
+    const now = new Date().toISOString();
+    const ok = [];
+    const bad = [];
+    for (const r of targets) {
+      try {
+        if (r.kind === "tk") {
+          const { error: e } = await supabase
+            .from("packages")
+            .update({
+              dest_branch_code: branch,
+              updated_by: by,
+              updated_at: now,
+            })
+            .eq("id", r.row.id);
+          if (e) throw e;
+        } else {
+          const { error: e } = await supabase
+            .from(r.kind === "cn" ? "cn_orders" : "air_orders")
+            .update({ kh_branch_code: branch, updated_by: by, updated_at: now })
+            .eq("id", r.row.id);
+          if (e) throw e;
+          if (r.kind === "cn" && r.tks.length) {
+            const { error: e2 } = await supabase
+              .from("packages")
+              .update({
+                dest_branch_code: branch,
+                updated_by: by,
+                updated_at: now,
+              })
+              .eq("cn_order_id", r.row.id);
+            if (e2) throw e2;
+          }
+        }
+        ok.push(r);
+        await logSupportAction(user, {
+          tool: "Change Branch",
+          ref: r.title,
+          summary: `${branchOf(r) || "—"} → ${branch}`,
+          reason,
+          meta: {
+            kind: r.kind,
+            id: r.row.id,
+            from: branchOf(r) || null,
+            to: branch,
+          },
+        });
+      } catch (e) {
+        bad.push(`${r.title}: ${e.message || "failed"}`);
+      }
+    }
+    setSaving(false);
+    if (bad.length) setError(`Not changed: ${bad.join("; ")}`);
+    if (ok.length) {
+      emitCBToast("ok", "Branch changed", `${ok.length} → ${branch}`);
+      setDone(
+        `${ok.length} moved to ${branch}: ${ok.map((r) => r.title).join(", ")}`,
+      );
+      setRecs(null);
+      setReason("");
+    }
+  }
+  return (
+    <div className="min-h-full bg-slate-50/70">
+      <div className="mx-auto max-w-[1000px] space-y-5 p-5 md:p-7">
+        <SupportPageHead
+          title="Change Branch"
+          desc="Tracking Numbers or orders set to the wrong receiving branch? Paste one or many (up to 50), pick the right branch and change them all at once. A Parse Link order moves with its Tracking Numbers."
+        />
+        {!canRun ? (
+          <SupportNoPerm perm="Change Receiving Branch" />
+        ) : (
+          <>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <label className="mb-1.5 block text-sm font-semibold text-slate-900">
+                Tracking Numbers or Order IDs{" "}
+                <span className="text-red-500">*</span>
+              </label>
+              <textarea
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                rows={3}
+                placeholder="One per line, or separated by spaces / commas"
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+              />
+              <div className="mt-3 flex justify-end">
+                <button
+                  type="button"
+                  onClick={search}
+                  disabled={busy || !text.trim()}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {busy ? (
+                    <Icons.Loader2 size={15} className="animate-spin" />
+                  ) : (
+                    <Icons.Search size={15} />
+                  )}
+                  Find
+                </button>
+              </div>
+            </div>
+            {error && <SupportMsg>{error}</SupportMsg>}
+            {done && <SupportMsg tone="ok">{done}</SupportMsg>}
+            {missing.length > 0 && recs && (
+              <SupportMsg tone="warn">
+                Not found: {missing.join(", ")}
+              </SupportMsg>
+            )}
+            {recs && recs.length > 0 && (
+              <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+                {recs.map((r) => {
+                  const isClosed = closed(r);
+                  return (
+                    <label
+                      key={r.key}
+                      className={`flex items-center gap-3 border-b border-slate-50 px-5 py-3 last:border-b-0 ${isClosed ? "opacity-60" : "cursor-pointer hover:bg-slate-50"}`}
+                    >
+                      <input
+                        type="checkbox"
+                        disabled={isClosed}
+                        checked={picked.has(r.key)}
+                        onChange={() =>
+                          setPicked((prev) => {
+                            const n = new Set(prev);
+                            n.has(r.key) ? n.delete(r.key) : n.add(r.key);
+                            return n;
+                          })
+                        }
+                        className="h-4 w-4 accent-blue-600"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-semibold text-slate-900">
+                          {r.title}
+                          <span className="ml-2 text-xs font-normal text-slate-400">
+                            {r.typeLabel}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {r.row.customer || "—"}
+                          {r.kind === "cn" && r.tks.length
+                            ? ` · with ${r.tks.length} TK`
+                            : ""}
+                          {isClosed ? " · finished, cannot change" : ""}
+                        </div>
+                      </div>
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+                        {branchOf(r) || "No branch"}
+                      </span>
+                    </label>
+                  );
+                })}
+                <div className="space-y-4 border-t border-slate-100 p-5">
+                  <div>
+                    <label className="mb-1 block text-sm font-semibold text-slate-900">
+                      New branch <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      value={branch}
+                      onChange={(e) => setBranch(e.target.value)}
+                      className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-blue-500"
+                    >
+                      <option value="">Choose branch…</option>
+                      {branches.map((b) => (
+                        <option key={b.code} value={b.code}>
+                          {b.name} ({b.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <SupportReasonBox
+                    value={reason}
+                    onChange={setReason}
+                    placeholder="e.g. Customer will pick up at another branch"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={save}
+                      disabled={
+                        saving || !branch || !picked.size || !reason.trim()
+                      }
+                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      {saving ? (
+                        <Icons.Loader2 size={15} className="animate-spin" />
+                      ) : (
+                        <Icons.MapPin size={15} />
+                      )}
+                      {saving
+                        ? "Changing..."
+                        : `Change ${picked.size} to ${branch || "…"}`}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Bulk Rollback (many TKs, or every TK of a container) -------------------
+function BulkRollbackPage() {
+  const { user } = useAuth();
+  const { refetch } = usePackageTracking();
+  const canRun = hasPermission(user, "support.rollback_status");
+  const [mode, setMode] = useState("list");
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [rows, setRows] = useState(null);
+  const [missing, setMissing] = useState([]);
+  const [target, setTarget] = useState("");
+  const [reason, setReason] = useState("");
+  const [running, setRunning] = useState("");
+  const [result, setResult] = useState(null);
+  const targets = PACKAGE_STAGES.filter((s) => !isCompletedStatus(s));
+  const canGo = (p) => {
+    const st = pkgStagesOf(p);
+    const i = st.indexOf(String(p.status || ""));
+    const j = st.indexOf(target);
+    if (isCompletedStatus(p.status)) return "Completed: use Rollback Completed";
+    if (j < 0) return "This step does not exist for this Tracking Number";
+    if (i < 0) return "Unknown status";
+    if (j >= i) return "Already at or before this step";
+    return "";
+  };
+  async function search() {
+    const v = text.trim();
+    if (!v) return;
+    setBusy(true);
+    setError("");
+    setResult(null);
+    try {
+      if (mode === "container") {
+        const { data, error: e } = await supabase
+          .from("packages")
+          .select("*")
+          .ilike("container_no", escLike(v))
+          .limit(500);
+        if (e) throw e;
+        setRows(data || []);
+        setMissing(data?.length ? [] : [v]);
+      } else {
+        const list = [
+          ...new Set(
+            v
+              .split(/[\s,;]+/)
+              .map((x) => x.trim())
+              .filter(Boolean),
+          ),
+        ].slice(0, 200);
+        const found = new Map();
+        const miss = [];
+        for (let i = 0; i < list.length; i += 50) {
+          const part = list.slice(i, i + 50);
+          const { data, error: e } = await supabase
+            .from("packages")
+            .select("*")
+            .or(
+              part
+                .map((t) => `tk.ilike.${escLike(t).replace(/[,()]/g, "")}`)
+                .join(","),
+            )
+            .limit(500);
+          if (e) throw e;
+          (data || []).forEach((p) => found.set(p.id, p));
+        }
+        const have = new Set(
+          [...found.values()].map((p) => String(p.tk).toLowerCase()),
+        );
+        list.forEach((t) => !have.has(t.toLowerCase()) && miss.push(t));
+        setRows([...found.values()]);
+        setMissing(miss);
+      }
+    } catch (e) {
+      setRows(null);
+      setError(e.message || "Search failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const ready = (rows || []).filter((p) => target && !canGo(p));
+  async function run() {
+    if (!target) return setError("Choose the step to go back to.");
+    if (!reason.trim()) return setError("Reason is required.");
+    if (!ready.length) return setError("Nothing to roll back to this step.");
+    setError("");
+    const ok = [];
+    const bad = [];
+    for (let i = 0; i < ready.length; i++) {
+      const p = ready[i];
+      setRunning(`${i + 1} / ${ready.length}`);
+      try {
+        await rollbackPackageStatus({ pkg: p, target, user, reason });
+        ok.push(p.tk);
+      } catch (e) {
+        bad.push(`${p.tk}: ${e.message || "failed"}`);
+      }
+    }
+    setRunning("");
+    setResult({ ok, bad });
+    if (ok.length)
+      emitCBToast(
+        "ok",
+        "Rolled back",
+        `${ok.length} Tracking Number(s) → ${target}`,
+      );
+    try {
+      await refetch?.();
+    } catch {
+      /* realtime will refresh */
+    }
+    setRows(null);
+  }
+  return (
+    <div className="min-h-full bg-slate-50/70">
+      <div className="mx-auto max-w-[1000px] space-y-5 p-5 md:p-7">
+        <SupportPageHead
+          title="Bulk Rollback"
+          desc="Scanned a whole batch or container to the wrong step? Paste the Tracking Numbers (up to 200) or enter the container number, choose the step to go back to, and move them all at once."
+        />
+        {!canRun ? (
+          <SupportNoPerm perm="Rollback Tracking Number Status" />
+        ) : (
+          <>
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <div className="mb-3 inline-flex rounded-xl bg-slate-100 p-1 text-sm">
+                {[
+                  ["list", "Tracking Numbers"],
+                  ["container", "Container No"],
+                ].map(([k, l]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => {
+                      setMode(k);
+                      setRows(null);
+                    }}
+                    className={`rounded-lg px-3 py-1.5 font-medium ${mode === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}
+                  >
+                    {l}
+                  </button>
+                ))}
+              </div>
+              {mode === "list" ? (
+                <textarea
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  rows={4}
+                  placeholder="One Tracking Number per line, or separated by spaces / commas"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+                />
+              ) : (
+                <input
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  placeholder="Container No"
+                  className="h-10 w-full rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+                />
+              )}
+              <div className="mt-3 flex justify-end">
+                <button
+                  type="button"
+                  onClick={search}
+                  disabled={busy || !text.trim()}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {busy ? (
+                    <Icons.Loader2 size={15} className="animate-spin" />
+                  ) : (
+                    <Icons.Search size={15} />
+                  )}
+                  Find
+                </button>
+              </div>
+            </div>
+            {error && <SupportMsg>{error}</SupportMsg>}
+            {result && (
+              <SupportMsg tone={result.bad.length ? "warn" : "ok"}>
+                {result.ok.length} moved back to {target}
+                {result.ok.length ? `: ${result.ok.join(", ")}` : ""}.
+                {result.bad.length
+                  ? ` Not changed: ${result.bad.join("; ")}`
+                  : ""}
+              </SupportMsg>
+            )}
+            {missing.length > 0 && rows && (
+              <SupportMsg tone="warn">
+                Not found: {missing.join(", ")}
+              </SupportMsg>
+            )}
+            {rows && rows.length > 0 && (
+              <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div className="space-y-4 border-b border-slate-100 p-5">
+                  <div>
+                    <div className="mb-2 text-sm font-semibold text-slate-900">
+                      Move back to
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {targets.map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setTarget(s)}
+                          className={`rounded-xl border px-3.5 py-2 text-sm font-medium ${
+                            target === s
+                              ? "border-blue-500 bg-blue-50 text-blue-700 ring-4 ring-blue-500/10"
+                              : "border-slate-200 text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <SupportReasonBox
+                    value={reason}
+                    onChange={setReason}
+                    placeholder="e.g. Whole container scanned Outbound by mistake"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-sm text-slate-600">
+                      {target ? (
+                        <>
+                          <b className="text-slate-900">{ready.length}</b> of{" "}
+                          {rows.length} can go back to {target}
+                        </>
+                      ) : (
+                        `${rows.length} found. Choose a step.`
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={run}
+                      disabled={
+                        !!running || !target || !reason.trim() || !ready.length
+                      }
+                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-red-600 px-5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                    >
+                      {running ? (
+                        <Icons.Loader2 size={15} className="animate-spin" />
+                      ) : (
+                        <Icons.Undo2 size={15} />
+                      )}
+                      {running
+                        ? `Rolling back ${running}`
+                        : `Roll back ${ready.length}`}
+                    </button>
+                  </div>
+                </div>
+                {rows.map((p) => {
+                  const why = target ? canGo(p) : "";
+                  return (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between gap-3 border-b border-slate-50 px-5 py-2.5 last:border-b-0"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-semibold text-slate-900">
+                          {p.tk}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {p.customer || "—"}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
+                          {pkgStageText(p, p.status) || "No status"}
+                        </span>
+                        {target &&
+                          (why ? (
+                            <span className="text-xs text-slate-400">
+                              {why}
+                            </span>
+                          ) : (
+                            <span className="text-xs font-semibold text-blue-600">
+                              → {pkgStageText(p, target)}
+                            </span>
+                          ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Duplicate TK Finder (view only) -------------------------------------
+const tkDupKey = (s) =>
+  String(s || "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+
+function SupportDuplicatePage() {
+  const { user } = useAuth();
+  const canRun = hasPermission(user, "support.duplicates");
+  const [groups, setGroups] = useState(null);
+  const [error, setError] = useState("");
+  const [nonce, setNonce] = useState(0);
+  useEffect(() => {
+    if (!canRun || !supabase) return undefined;
+    let alive = true;
+    setGroups(null);
+    (async () => {
+      const [p, a] = await Promise.all([
+        supabase
+          .from("packages")
+          .select(
+            "id,tk,status,customer,customer_id,cn_order_id,freight_fee,paid_amount,created_at,origin_country",
+          )
+          .order("created_at", { ascending: false })
+          .limit(5000),
+        AIR_ENABLED
+          ? supabase
+              .from("air_orders")
+              .select("id,order_id,tk,status,customer,customer_id,created_at")
+              .not("tk", "is", null)
+              .limit(3000)
+          : { data: [] },
+      ]);
+      if (!alive) return;
+      if (p.error || a.error) {
+        setError((p.error || a.error).message || "Could not run the check.");
+        setGroups([]);
+        return;
+      }
+      const map = new Map();
+      const add = (key, item) => {
+        if (key.length < 4) return;
+        (map.get(key) || map.set(key, []).get(key)).push(item);
+      };
+      (p.data || []).forEach((r) =>
+        add(tkDupKey(r.tk), {
+          kind: "tk",
+          ref: r.tk,
+          row: r,
+          label: r.cn_order_id
+            ? "Parse Link TK"
+            : isIndoPkg(r)
+              ? "Shipment Indonesia TK"
+              : "Shipment TK",
+          status: pkgStageText(r, r.status),
+        }),
+      );
+      (a.data || []).forEach((r) =>
+        add(tkDupKey(r.tk), {
+          kind: "air",
+          ref: r.tk,
+          row: r,
+          label: `AIR order ${r.order_id}`,
+          status: canonicalAirStatus(r.status),
+        }),
+      );
+      const out = [...map.entries()]
+        .filter(([, items]) => items.length > 1)
+        .map(([key, items]) => ({
+          key,
+          items,
+          exact: new Set(items.map((x) => x.ref)).size === 1,
+          customers: new Set(items.map((x) => x.row.customer_id || "")).size,
+        }))
+        .sort((x, y) => y.items.length - x.items.length);
+      setGroups(out);
+      setError("");
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [canRun, nonce]);
+  return (
+    <div className="min-h-full bg-slate-50/70">
+      <div className="mx-auto max-w-[1000px] space-y-5 p-5 md:p-7">
+        <SupportPageHead
+          title="Duplicate Tracking Number Finder"
+          desc="Finds Tracking Numbers saved more than once, also when they differ only by spaces, dashes or small/capital letters, so a customer is not charged twice. View only."
+        />
+        {!canRun ? (
+          <SupportNoPerm perm="Duplicate Tracking Number Finder" />
+        ) : (
+          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="flex items-center gap-2 border-b border-slate-100 p-4">
+              <span
+                className={`rounded-xl px-3 py-1.5 text-sm font-semibold ${groups?.length ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}
+              >
+                {groups
+                  ? `${groups.length} duplicate group${groups.length === 1 ? "" : "s"}`
+                  : "Checking…"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setNonce((n) => n + 1)}
+                className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50"
+              >
+                <Icons.RefreshCw size={14} /> Run again
+              </button>
+            </div>
+            {error && (
+              <div className="p-4">
+                <SupportMsg>{error}</SupportMsg>
+              </div>
+            )}
+            {!groups ? (
+              <div className="space-y-2 p-4">
+                {[0, 1, 2].map((i) => (
+                  <div
+                    key={i}
+                    className="h-16 animate-pulse rounded-lg bg-slate-100"
+                  />
+                ))}
+              </div>
+            ) : !groups.length ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                <Icons.CheckCircle2
+                  size={28}
+                  className="mx-auto mb-2 text-emerald-500"
+                />
+                No duplicate Tracking Number found.
+              </div>
+            ) : (
+              groups.map((g) => (
+                <div
+                  key={g.key}
+                  className="border-b border-slate-100 p-4 last:border-b-0"
+                >
+                  <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+                    <b className="text-slate-900">{g.items[0].ref}</b>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                      {g.items.length} records
+                    </span>
+                    {!g.exact && (
+                      <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
+                        Written differently
+                      </span>
+                    )}
+                    {g.customers > 1 && (
+                      <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-semibold text-red-700">
+                        Different customers
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-1.5">
+                    {g.items.map((x, i) => (
+                      <div
+                        key={i}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-sm"
+                      >
+                        <span className="min-w-0 truncate">
+                          <b className="text-slate-800">{x.ref}</b>
+                          <span className="text-slate-500">
+                            {" "}
+                            · {x.label} · {x.row.customer || "No customer"} ·{" "}
+                            {x.status}
+                          </span>
+                          <span className="text-xs text-slate-400">
+                            {" "}
+                            · {formatDbTimestamp(x.row.created_at)}
+                          </span>
+                        </span>
+                        <span className="flex gap-3 text-xs font-semibold">
+                          <Link
+                            to={`/support/lookup?q=${encodeURIComponent(x.kind === "air" ? x.row.order_id : x.ref)}`}
+                            className="text-blue-600 hover:underline"
+                          >
+                            Lookup
+                          </Link>
+                          <Link
+                            to={supportOpenHref(x.kind, x.row)}
+                            className="text-slate-600 hover:underline"
+                          >
+                            Open
+                          </Link>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---- Order Total Check / Recalculate --------------------------------------
+// Recomputes Parse Link and AIR totals from what is saved on the order
+// (items, exchange rate, China shipping, service fee, extra services) and
+// shows the ones that do not match. "Apply" only while the order is still
+// unpaid and in Order Processing (same rule as Edit Order).
+const supR2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+function cnRecalcTotal(o) {
+  const mode = o.pricing_mode === "usd" ? "usd" : "cny";
+  const rate = Number(o.cny_per_usd) || 0;
+  const items =
+    Array.isArray(o.cn_order_items) && o.cn_order_items.length
+      ? o.cn_order_items
+      : [
+          {
+            quantity: o.quantity,
+            unit_price_cny: o.unit_price_cny,
+            unit_price_usd: o.unit_price_usd,
+          },
+        ];
+  const cny = items.reduce(
+    (t, x) => t + (Number(x.quantity) || 0) * (Number(x.unit_price_cny) || 0),
+    0,
+  );
+  const goodsUsd =
+    mode === "usd"
+      ? items.reduce(
+          (t, x) =>
+            t + (Number(x.quantity) || 0) * (Number(x.unit_price_usd) || 0),
+          0,
+        )
+      : rate > 0
+        ? cny / rate
+        : 0;
+  const shipUsd =
+    mode === "usd"
+      ? Number(o.domestic_shipping_usd) || 0
+      : rate > 0
+        ? (Number(o.domestic_shipping_cny) || 0) / rate
+        : 0;
+  const fee = o.service_fee_free
+    ? 0
+    : o.service_fee_fixed != null
+      ? Number(o.service_fee_fixed) || 0
+      : goodsUsd * ((Number(o.service_fee_pct) || 0) / 100);
+  const extras = Array.isArray(o.additional_services)
+    ? o.additional_services.reduce(
+        (t, x) =>
+          t + (Number(x.quantity) || 1) * (Number(x.unit_price_usd) || 0),
+        0,
+      )
+    : Number(o.additional_services_total_usd) || 0;
+  return {
+    total: supR2(goodsUsd + shipUsd + fee + extras),
+    fee: supR2(fee),
+    productCny: supR2(mode === "cny" ? cny : 0),
+    parts: {
+      goods: supR2(goodsUsd),
+      ship: supR2(shipUsd),
+      fee: supR2(fee),
+      extras: supR2(extras),
+    },
+  };
+}
+function airRecalcTotal(o) {
+  const unit = Number(o.unit_price) || 0;
+  const fee = o.service_fee_free
+    ? 0
+    : o.service_fee_fixed != null
+      ? supR2(o.service_fee_fixed)
+      : supR2((unit * (Number(o.service_fee_pct) || 0)) / 100);
+  return {
+    total: supR2(unit + fee),
+    fee,
+    parts: { goods: supR2(unit), ship: 0, fee, extras: 0 },
+  };
+}
+
+function SupportOrderTotalPage() {
+  const { user } = useAuth();
+  const canRun = hasPermission(user, "support.recalc");
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState("");
+  const [nonce, setNonce] = useState(0);
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState("");
+  useEffect(() => {
+    if (!canRun || !supabase) return undefined;
+    let alive = true;
+    setRows(null);
+    (async () => {
+      const [c, a] = await Promise.all([
+        supabase
+          .from("cn_orders")
+          .select("*")
+          .neq("status", "Refund Order")
+          .limit(3000),
+        AIR_ENABLED
+          ? supabase
+              .from("air_orders")
+              .select("*")
+              .neq("status", "Refund Order")
+              .limit(3000)
+          : { data: [] },
+      ]);
+      if (!alive) return;
+      if (c.error || a.error) {
+        setError((c.error || a.error).message || "Could not run the check.");
+        setRows([]);
+        return;
+      }
+      const out = [];
+      (c.data || []).forEach((o) => {
+        if (o.order_type === "direct") return;
+        const calc = cnRecalcTotal(o);
+        if (Math.abs(calc.total - (Number(o.total_due_usd) || 0)) > 0.009)
+          out.push({
+            kind: "cn",
+            o,
+            calc,
+            locked:
+              Number(o.amount_paid_usd) > 0 ||
+              cnNormalizeStatus(o.status) !== "Order Processing",
+          });
+      });
+      (a.data || []).forEach((o) => {
+        const calc = airRecalcTotal(o);
+        if (Math.abs(calc.total - (Number(o.total_due_usd) || 0)) > 0.009)
+          out.push({
+            kind: "air",
+            o,
+            calc,
+            locked:
+              Number(o.amount_paid_usd) > 0 ||
+              canonicalAirStatus(o.status) !== "Order Processing",
+          });
+      });
+      setRows(out);
+      setError("");
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [canRun, nonce]);
+  async function apply(x) {
+    setBusy(x.o.id);
+    setMsg("");
+    setError("");
+    try {
+      const by = supportBy(user);
+      const now = new Date().toISOString();
+      let q;
+      if (x.kind === "cn") {
+        q = supabase
+          .from("cn_orders")
+          .update({
+            total_due_usd: x.calc.total,
+            service_fee_usd: x.calc.fee,
+            product_total_cny: x.calc.productCny,
+            updated_by: by,
+            updated_at: now,
+          })
+          .eq("id", x.o.id)
+          .eq("amount_paid_usd", x.o.amount_paid_usd ?? 0);
+      } else {
+        // The DB trigger recalculates the AIR total on every update.
+        q = supabase
+          .from("air_orders")
+          .update({ updated_by: by, updated_at: now })
+          .eq("id", x.o.id);
+      }
+      const { data, error: e } = await q.select("id,total_due_usd");
+      if (e) throw e;
+      if (!data?.length)
+        throw new Error("Nothing was changed. Refresh and try again.");
+      await logSupportAction(user, {
+        tool: "Recalculate Order Total",
+        ref: x.o.order_id,
+        summary: `${supportMoney(x.o.total_due_usd)} → ${supportMoney(data[0].total_due_usd)}`,
+        meta: { kind: x.kind, id: x.o.id, parts: x.calc.parts },
+      });
+      setMsg(
+        `${x.o.order_id}: total is now ${supportMoney(data[0].total_due_usd)}.`,
+      );
+      setNonce((n) => n + 1);
+    } catch (e) {
+      setError(e.message || "Could not update.");
+    } finally {
+      setBusy("");
+    }
+  }
+  return (
+    <div className="min-h-full bg-slate-50/70">
+      <div className="mx-auto max-w-[1000px] space-y-5 p-5 md:p-7">
+        <SupportPageHead
+          title="Order Total Check"
+          desc="Recalculates every Parse Link and AIR order total from its saved items, exchange rate, China shipping, service fee and extra services, and shows the ones that do not match. Unpaid orders in Order Processing can be fixed with one click."
+        />
+        {!canRun ? (
+          <SupportNoPerm perm="Recalculate Order Total" />
+        ) : (
+          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="flex items-center gap-2 border-b border-slate-100 p-4">
+              <span
+                className={`rounded-xl px-3 py-1.5 text-sm font-semibold ${rows?.length ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}
+              >
+                {rows ? `${rows.length} not matching` : "Checking…"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setNonce((n) => n + 1)}
+                className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-sm text-slate-700 hover:bg-slate-50"
+              >
+                <Icons.RefreshCw size={14} /> Run again
+              </button>
+            </div>
+            {(error || msg) && (
+              <div className="p-4">
+                {error ? (
+                  <SupportMsg>{error}</SupportMsg>
+                ) : (
+                  <SupportMsg tone="ok">{msg}</SupportMsg>
+                )}
+              </div>
+            )}
+            {!rows ? (
+              <div className="space-y-2 p-4">
+                {[0, 1, 2].map((i) => (
+                  <div
+                    key={i}
+                    className="h-16 animate-pulse rounded-lg bg-slate-100"
+                  />
+                ))}
+              </div>
+            ) : !rows.length ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                <Icons.CheckCircle2
+                  size={28}
+                  className="mx-auto mb-2 text-emerald-500"
+                />
+                Every order total matches its items and fees.
+              </div>
+            ) : (
+              rows.map((x) => (
+                <div
+                  key={`${x.kind}-${x.o.id}`}
+                  className="border-b border-slate-100 p-4 last:border-b-0"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <Link
+                        to={supportOpenHref(x.kind, x.o)}
+                        className="font-semibold text-slate-900 hover:text-blue-700"
+                      >
+                        {x.o.order_id}
+                      </Link>
+                      <span className="ml-2 text-xs text-slate-400">
+                        {x.kind === "cn" ? "Parse Link" : "AIR"} ·{" "}
+                        {x.o.customer || "—"}
+                      </span>
+                      <div className="mt-1 text-sm text-slate-600">
+                        Saved{" "}
+                        <b className="text-slate-900">
+                          {supportMoney(x.o.total_due_usd)}
+                        </b>{" "}
+                        · should be{" "}
+                        <b className="text-blue-700">
+                          {supportMoney(x.calc.total)}
+                        </b>
+                        <span className="text-xs text-slate-400">
+                          {" "}
+                          (goods {supportMoney(x.calc.parts.goods)}
+                          {x.calc.parts.ship
+                            ? ` + China shipping ${supportMoney(x.calc.parts.ship)}`
+                            : ""}{" "}
+                          + fee {supportMoney(x.calc.parts.fee)}
+                          {x.calc.parts.extras
+                            ? ` + extras ${supportMoney(x.calc.parts.extras)}`
+                            : ""}
+                          )
+                        </span>
+                      </div>
+                    </div>
+                    {x.locked ? (
+                      <span className="max-w-[260px] text-right text-xs text-slate-500">
+                        Already paid or purchased, so it is not changed here.
+                        Check it with the customer, then refund or ask for the
+                        difference.
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => apply(x)}
+                        disabled={!!busy}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        {busy === x.o.id && (
+                          <Icons.Loader2 size={14} className="animate-spin" />
+                        )}
+                        Apply {supportMoney(x.calc.total)}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         )}
       </div>
     </div>
@@ -93293,6 +95022,7 @@ const BO_TYPE_LABELS = {
   air_shipping_payment_refund: "AIR Shipping Refund",
   account_merge_in: "Account Merge (in)",
   account_merge_out: "Account Merge (out)",
+  balance_correction: "History Correction",
   cn_order_payment_cash: "Parse Link (Cash)",
   cn_order_refund: "Parse Link Refund",
   service_charge: "Service Charge",
@@ -103309,6 +105039,7 @@ function CustomerDetailPage() {
             air_shipping_payment_refund: "AIR shipping fee refunded",
             account_merge_in: "Moved from another account (merge)",
             account_merge_out: "Moved to another account (merge)",
+            balance_correction: "History correction (balance not changed)",
             shop_order_payment_wallet: "Shop order payment (wallet)",
             shop_order_refund_wallet: "Shop order refund (wallet)",
             withdraw: "Withdraw",
@@ -122254,6 +123985,27 @@ function AdminApp() {
               <Route
                 path="/support/merge-customer"
                 element={<MergeCustomerPage />}
+              />
+              <Route
+                path="/support/wallet-check"
+                element={<SupportWalletCheckPage />}
+              />
+              <Route path="/support/notify" element={<SupportNotifyPage />} />
+              <Route
+                path="/support/change-branch"
+                element={<ChangeBranchPage />}
+              />
+              <Route
+                path="/support/bulk-rollback"
+                element={<BulkRollbackPage />}
+              />
+              <Route
+                path="/support/duplicates"
+                element={<SupportDuplicatePage />}
+              />
+              <Route
+                path="/support/order-total"
+                element={<SupportOrderTotalPage />}
               />
               <Route path="/customers/:code" element={<CustomerDetailPage />} />
               <Route path="/users/:id" element={<StaffDetailPage />} />
