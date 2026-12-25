@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.19";
+const APP_VERSION = "1.0.21";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -14670,6 +14670,7 @@ function IndoInboundWeight({ f, setF, calc, tr }) {
           </div>
         </div>
       </div>
+      <WeightDrawing kg={f.weight} />
       <div className="rounded-lg border border-mist-200 bg-mist-50 px-4 py-3 text-sm space-y-1.5">
         {row(
           tr("Rate", "តម្លៃ"),
@@ -39807,6 +39808,8 @@ function UpdatePackageDrawer({
             )}
           </div>
 
+          {isIndoPkg(pkg) && <WeightCard kg={f.weight} />}
+
           <div className="rounded-xl border border-blue-100 bg-blue-50/50 px-4 py-3 text-sm text-slate-700">
             <div className="text-[11px] font-bold uppercase tracking-wide text-blue-700">
               Estimated shipping fee
@@ -42712,12 +42715,7 @@ const INDO_PKG_GROUPS = [
   },
 ];
 function indoKgNode(kg) {
-  return (
-    <span className="inline-flex items-center gap-2">
-      <Icons.Scale size={16} className="text-slate-400" />
-      {+Number(kg).toFixed(3)} kg
-    </span>
-  );
+  return <BoxSizeCell dims={`${+Number(kg).toFixed(3)} kg`} kg={Number(kg)} />;
 }
 function indoCostingText(kg, rate) {
   const q = indoShipQuote(kg);
@@ -43243,6 +43241,61 @@ function HistoryMenu({ tks, logTks, onTracking, className }) {
   );
 }
 
+// Isometric box drawn to the parcel's real proportions, fitted to the 260x150
+// "Box size" drawing. Sizes that are not all entered yet give a neutral box.
+function boxSizeGeometry(l, w, h, labels) {
+  const dims = [l, w, h].map(Number);
+  const ready = dims.every((n) => Number.isFinite(n) && n > 0);
+  // Very thin sides keep a minimum thickness so the box stays visible.
+  const min = Math.max(...dims) * 0.06;
+  const [L, W, H] = ready ? dims.map((n) => Math.max(n, min)) : [1, 1, 1];
+  const C = Math.cos(Math.PI / 6);
+  const S = 0.5;
+  const k = Math.min(140 / (C * (L + W)), 108 / (S * (L + W) + H));
+  const lx = C * L * k;
+  const ly = S * L * k;
+  const wx = C * W * k;
+  const wy = S * W * k;
+  const hh = H * k;
+  // (x, y) = front bottom corner; the whole box is centered in the drawing.
+  const x = 130 + (lx - wx) / 2;
+  const y = 69 + (ly + wy + hh) / 2;
+  const pts = (...list) =>
+    list.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join(" ");
+  // Labels sit under their edge; when the edge is shorter than its text they
+  // start at the front corner and run outward, so L and W never overlap.
+  const textLen = (t) => t.length * 6.7;
+  const edgeLabel = (dir, ex, ey, text) => {
+    const fits = Math.hypot(ex, ey) >= textLen(text);
+    return {
+      x: x + dir * (6.5 + (fits ? ex / 2 : 0)),
+      y: y + 11.5 - (fits ? ey / 2 : 0),
+      anchor: fits ? "middle" : dir < 0 ? "end" : "start",
+    };
+  };
+  const lLabel = edgeLabel(-1, lx, ly, labels[0]);
+  const wLabel = edgeLabel(1, wx, wy, labels[1]);
+  const hLabel = { x: x + wx + 8, y: y - wy - hh / 2 + 4 };
+  // On thin flat boxes the W text can reach the H text: lift H above it.
+  const wLen = textLen(labels[1]) * (wLabel.anchor === "middle" ? 0.5 : 1);
+  if (wLabel.x + C * wLen > hLabel.x - 4)
+    hLabel.y = Math.min(hLabel.y, wLabel.y - S * wLen - 13);
+  return {
+    ready,
+    left: pts([x, y], [x - lx, y - ly], [x - lx, y - ly - hh], [x, y - hh]),
+    right: pts([x, y], [x + wx, y - wy], [x + wx, y - wy - hh], [x, y - hh]),
+    top: pts(
+      [x, y - hh],
+      [x - lx, y - ly - hh],
+      [x - lx + wx, y - ly - wy - hh],
+      [x + wx, y - wy - hh],
+    ),
+    lLabel,
+    wLabel,
+    hLabel,
+  };
+}
+
 // Isometric "Box size" card: L / W / H on a 3D box + volume and weight.
 function BoxSizeCard({ l, w, h, weight, cbm }) {
   const fmt = (v) => {
@@ -43252,6 +43305,13 @@ function BoxSizeCard({ l, w, h, weight, cbm }) {
   const vol =
     Number(cbm) > 0 ? Number(cbm) : computeCbm(Number(l), Number(w), Number(h));
   const wt = Number(weight);
+  const labels = [`L ${fmt(l)}`, `W ${fmt(w)}`, `H ${fmt(h)}`];
+  const g = boxSizeGeometry(l, w, h, labels);
+  const edge = {
+    stroke: g.ready ? "#2563eb" : "#94a3b8",
+    strokeWidth: "1.6",
+    strokeLinejoin: "round",
+  };
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
       <div className="mb-1 flex items-center gap-2 text-sm font-bold text-slate-900">
@@ -43261,28 +43321,22 @@ function BoxSizeCard({ l, w, h, weight, cbm }) {
         viewBox="0 0 260 150"
         className="mx-auto h-40 w-full max-w-[300px]"
         role="img"
-        aria-label="Box size"
+        aria-label={`Box size, cm: ${labels.join(", ")}`}
       >
         <polygon
-          points="120,120 70,95 70,35 120,60"
-          fill="#dbeafe"
-          stroke="#2563eb"
-          strokeWidth="1.6"
-          strokeLinejoin="round"
+          points={g.left}
+          fill={g.ready ? "#dbeafe" : "#f8fafc"}
+          {...edge}
         />
         <polygon
-          points="120,120 170,95 170,35 120,60"
-          fill="#eff6ff"
-          stroke="#2563eb"
-          strokeWidth="1.6"
-          strokeLinejoin="round"
+          points={g.right}
+          fill={g.ready ? "#eff6ff" : "#f8fafc"}
+          {...edge}
         />
         <polygon
-          points="120,60 70,35 120,10 170,35"
-          fill="#bfdbfe"
-          stroke="#2563eb"
-          strokeWidth="1.6"
-          strokeLinejoin="round"
+          points={g.top}
+          fill={g.ready ? "#bfdbfe" : "#f1f5f9"}
+          {...edge}
         />
         <g
           fontFamily="ui-monospace,monospace"
@@ -43290,10 +43344,20 @@ function BoxSizeCard({ l, w, h, weight, cbm }) {
           fill="#475569"
           fontWeight="600"
         >
-          <text transform="translate(80 120) rotate(26.5)">L {fmt(l)}</text>
-          <text transform="translate(139 118) rotate(-26.5)">W {fmt(w)}</text>
-          <text x="178" y="68">
-            H {fmt(h)}
+          <text
+            transform={`translate(${g.lLabel.x} ${g.lLabel.y}) rotate(30)`}
+            textAnchor={g.lLabel.anchor}
+          >
+            {labels[0]}
+          </text>
+          <text
+            transform={`translate(${g.wLabel.x} ${g.wLabel.y}) rotate(-30)`}
+            textAnchor={g.wLabel.anchor}
+          >
+            {labels[1]}
+          </text>
+          <text x={g.hLabel.x} y={g.hLabel.y}>
+            {labels[2]}
           </text>
         </g>
       </svg>
@@ -43317,6 +43381,104 @@ function BoxSizeCard({ l, w, h, weight, cbm }) {
             {wt > 0 ? `${Math.round(wt * 100) / 100} kg` : "—"}
           </div>
         </div>
+      </div>
+    </section>
+  );
+}
+
+// KG version of the "Box size" drawing (Indonesia goods are priced by weight,
+// not measured): a parcel on a platform scale that grows with the KG.
+function WeightDrawing({
+  kg,
+  className = "mx-auto h-40 w-full max-w-[300px]",
+}) {
+  const n = Number(kg);
+  const ready = Number.isFinite(n) && n > 0;
+  // Volume follows the weight; full size at 50 KG, never smaller than 14.
+  const s = ready ? Math.min(54, Math.max(14, 54 * Math.cbrt(n / 50))) : 34;
+  const C = Math.cos(Math.PI / 6);
+  // Isometric block standing on the point (130, base): side a, height h.
+  const block = (base, a, h) => {
+    const d = C * a;
+    const front = base + a / 2;
+    const pts = (...list) =>
+      list.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+    return [
+      pts([130, front], [130 - d, base], [130 - d, base - h], [130, front - h]),
+      pts([130, front], [130 + d, base], [130 + d, base - h], [130, front - h]),
+      pts(
+        [130, front - h],
+        [130 - d, base - h],
+        [130, base - a / 2 - h],
+        [130 + d, base - h],
+      ),
+    ];
+  };
+  const label = ready ? `${Math.round(n * 1000) / 1000} KG` : "— KG";
+  const draw = (faces, fills, stroke) =>
+    faces.map((points, i) => (
+      <polygon
+        key={i}
+        points={points}
+        fill={fills[i]}
+        stroke={stroke}
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+    ));
+  return (
+    <svg
+      viewBox="0 0 260 150"
+      className={className}
+      role="img"
+      aria-label={`Weight: ${label}`}
+    >
+      {draw(block(99, 80, 9), ["#e2e8f0", "#f1f5f9", "#f8fafc"], "#94a3b8")}
+      {draw(
+        block(90, s, s),
+        ready
+          ? ["#dbeafe", "#eff6ff", "#bfdbfe"]
+          : ["#f8fafc", "#f8fafc", "#f1f5f9"],
+        ready ? "#2563eb" : "#94a3b8",
+      )}
+      <text
+        transform="translate(171.5 131.5) rotate(-30)"
+        textAnchor="middle"
+        fontFamily="ui-monospace,monospace"
+        fontSize="12"
+        fontWeight="700"
+        fill="#475569"
+      >
+        {label}
+      </text>
+    </svg>
+  );
+}
+
+function WeightCard({ kg }) {
+  const n = Number(kg);
+  const charged = n > 0 ? Math.max(n, indoShipQuote(n).minKg || 0) : 0;
+  const show = (v) => (v > 0 ? `${Math.round(v * 1000) / 1000} kg` : "—");
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-4">
+      <div className="mb-1 flex items-center gap-2 text-sm font-bold text-slate-900">
+        <Icons.Scale size={16} className="text-blue-600" /> Weight
+      </div>
+      <WeightDrawing kg={kg} />
+      <div className="mt-3 grid grid-cols-2 gap-4 border-t border-slate-100 pt-3">
+        {[
+          ["Weight", show(n)],
+          ["Charged weight", show(charged)],
+        ].map(([l, v]) => (
+          <div key={l}>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              {l}
+            </div>
+            <div className="mt-0.5 text-lg font-bold tabular-nums text-slate-900">
+              {v}
+            </div>
+          </div>
+        ))}
       </div>
     </section>
   );
@@ -43401,7 +43563,8 @@ function detailExtraRows(
 }
 
 // Size cell: mini 3D box icon + L x W x H; click opens the full Box size card.
-function BoxSizeCell({ dims, box }) {
+// With `kg` instead of `box` it shows the weight and opens the Weight card.
+function BoxSizeCell({ dims, box, kg }) {
   const [pos, setPos] = useState(null);
   const ref = useRef(null);
   useEffect(() => {
@@ -43463,14 +43626,14 @@ function BoxSizeCell({ dims, box }) {
       />
     </svg>
   );
-  if (!box) return <span className="text-slate-300">—</span>;
+  if (!box && !(kg > 0)) return <span className="text-slate-300">—</span>;
   return (
     <>
       <button
         ref={ref}
         type="button"
         onClick={toggle}
-        title="View box size"
+        title={box ? "View box size" : "View weight"}
         aria-haspopup="dialog"
         aria-expanded={!!pos}
         className="-mx-1.5 inline-flex items-center gap-2 rounded-lg px-1.5 py-1 text-left hover:bg-blue-50"
@@ -43490,13 +43653,17 @@ function BoxSizeCell({ dims, box }) {
               style={pos}
               className="jz-menu-in fixed z-[91] rounded-xl bg-white shadow-2xl"
             >
-              <BoxSizeCard
-                l={box.l}
-                w={box.w}
-                h={box.h}
-                weight={box.weight}
-                cbm={box.cbm}
-              />
+              {box ? (
+                <BoxSizeCard
+                  l={box.l}
+                  w={box.w}
+                  h={box.h}
+                  weight={box.weight}
+                  cbm={box.cbm}
+                />
+              ) : (
+                <WeightCard kg={kg} />
+              )}
             </div>
           </>,
           document.body,
@@ -69469,13 +69636,7 @@ function airPackageRow(r, { actions } = {}) {
     hasSize: kg != null && r.ship_fee_usd != null,
     needLabel: kg == null ? "Needs check" : "Rate not set",
     qty: r.quantity ?? null,
-    sizeNode:
-      kg != null ? (
-        <span className="inline-flex items-center gap-2">
-          <Icons.Scale size={16} className="text-slate-400" />
-          {+kg.toFixed(3)} kg
-        </span>
-      ) : null,
+    sizeNode: kg != null ? indoKgNode(kg) : null,
     costing:
       kg != null && rate != null
         ? `${+charged.toFixed(3)} KG × ${money(rate)}`
@@ -69514,12 +69675,7 @@ function airExtraPackageRows(r, { onUpdate, onDelete, onPrint } = {}) {
       hasSize: fee != null,
       needLabel: "Rate not set",
       qty: 1,
-      sizeNode: (
-        <span className="inline-flex items-center gap-2">
-          <Icons.Scale size={16} className="text-slate-400" />
-          {+kg.toFixed(3)} kg
-        </span>
-      ),
+      sizeNode: indoKgNode(kg),
       costing:
         rate != null
           ? `${+Math.max(kg, minKg).toFixed(3)} KG × ${money(rate)}`
@@ -72012,6 +72168,10 @@ function AirWeighFields({ kg, setKg, autoFocus, optional }) {
           KG
         </span>
       </div>
+      <WeightDrawing
+        kg={kg}
+        className="mx-auto mt-3 h-36 w-full max-w-[280px]"
+      />
       <div className="mt-3 grid grid-cols-3 gap-2 text-center">
         {[
           [
@@ -73074,6 +73234,8 @@ function AirUpdatePackageDrawer({
               />
             </div>
           </div>
+
+          <WeightCard kg={kg} />
 
           <div className="rounded-xl border border-blue-100 bg-blue-50/50 px-4 py-3 text-sm text-slate-700">
             <div className="text-[11px] font-bold uppercase tracking-wide text-blue-700">
