@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.27";
+const APP_VERSION = "1.0.28";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -24081,11 +24081,14 @@ html.cb-admin-dark .cb-login-page .border-white\/80{border-color:rgba(148,163,18
 // Customer Portal module; this only switches the family).
 const ADMIN_ZH_CSS = String.raw`
 html.cb-admin-zh body,html.cb-admin-zh #root,html.cb-admin-zh .font-display,
-html.cb-admin-zh .cb-app *:not(.font-mono),html.cb-admin-zh .cb-login-page *:not(.font-mono){font-family:'PingFang SC','Microsoft YaHei','Noto Sans SC','Noto Sans CJK SC','Hiragino Sans GB',Inter,system-ui,sans-serif!important}
+html.cb-admin-zh .cb-app *:not(.font-mono),html.cb-admin-zh .cb-login-page *:not(.font-mono){font-family:Inter,'PingFang SC','Microsoft YaHei','Noto Sans SC','Noto Sans CJK SC','Hiragino Sans GB',system-ui,sans-serif!important}
 `;
 const ADMIN_KM_CSS = String.raw`
 html.cb-admin-km body,html.cb-admin-km #root,html.cb-admin-km .font-display,
-html.cb-admin-km .cb-app *:not(.font-mono),html.cb-admin-km .cb-login-page *:not(.font-mono){font-family:'Kantumruy Pro','Noto Sans Khmer',Inter,system-ui,sans-serif!important}
+html.cb-admin-km .cb-app *:not(.font-mono),html.cb-admin-km .cb-login-page *:not(.font-mono){font-family:Inter,'Kantumruy Pro','Noto Sans Khmer',system-ui,sans-serif!important}
+/* letter-spacing pulls Khmer clusters apart */
+html.cb-admin-km .cb-app.cb-app main table th,html.cb-admin-km .cn-detail-page :is(th,[role="columnheader"]){letter-spacing:0}
+html.cb-admin-km .cb-app.cb-app main table th{font-size:14px}
 html.cb-admin-km .leading-tight,html.cb-admin-km .leading-snug,html.cb-admin-km .leading-none{line-height:1.5}
 `;
 
@@ -83652,14 +83655,14 @@ function CnCardHead({ icon: Ic, title, pill, right }) {
   );
 }
 
-// Fonts for the Parse Link Order detail page (Poppins + Khmer fallbacks). Loaded with
+// Admin fonts: Inter for Latin text and numbers, Khmer fonts for Khmer. Loaded with
 // a <link> because an @import in the middle of CB_DESIGN_CSS is ignored.
 if (typeof document !== "undefined" && !document.getElementById("cb-cn-font")) {
   const l = document.createElement("link");
   l.id = "cb-cn-font";
   l.rel = "stylesheet";
   l.href =
-    "https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&family=Kantumruy+Pro:wght@400;500;600;700&family=Noto+Sans+Khmer:wght@400;500;600;700&display=swap";
+    "https://fonts.googleapis.com/css2?family=Inter:wght@400..800&family=Kantumruy+Pro:wght@400;500;600;700&family=Noto+Sans+Khmer:wght@400;500;600;700&display=swap";
   document.head.appendChild(l);
 }
 
@@ -83721,8 +83724,8 @@ html.cb-admin-dark .cn-detail-page{--cn-surface:#1b1b1b;--cn-soft:#141414;--cn-b
 .cn-detail-costs dt{color:var(--cn-muted);font-size:12px;margin-bottom:8px}
 .cn-detail-costs dd{font-size:14px;font-weight:650;overflow-wrap:anywhere}
 .cn-detail-empty{padding:32px;text-align:center;color:var(--cn-muted);font-size:14px}
-/* Typography (classic-style): Poppins, only weights 400/500/600, comfortable sizes */
-.cn-detail-page{--cn-font:Poppins,"Kantumruy Pro","Noto Sans Khmer",system-ui,sans-serif;font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+/* Typography (classic-style): Inter, only weights 400/500/600, comfortable sizes */
+.cn-detail-page{--cn-font:Inter,"Kantumruy Pro","Noto Sans Khmer",system-ui,sans-serif;font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
 .cn-detail-page :is(h1,h2,h3,h4){font-family:inherit;letter-spacing:0;font-weight:600}
 .cn-detail-page .cb-surface h2{font-size:16px;font-weight:600}
 .cn-detail-page .font-bold{font-weight:600}
@@ -126018,7 +126021,6 @@ const CB_DESIGN_CSS = `
 [class~="placeholder:text-ink-600/35"]::placeholder{color:rgba(71,85,105,.35)!important}
 [class~="placeholder:text-ink-600/40"]::placeholder{color:rgba(71,85,105,.40)!important}
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 :root{--cb-primary:#2563eb;--cb-primary-dark:#1d4ed8;--cb-navy:#0f1f3d;--cb-bg:#ffffff;--cb-border:#e5eaf2;--cb-text:#10213f;--cb-muted:#6b7b96;}
 html,body,#root{font-family:Inter,"Noto Sans Khmer","Khmer OS Battambang",ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;}
 body{background:var(--cb-bg);color:var(--cb-text);}
@@ -126110,7 +126112,7 @@ html:not(.cb-admin-dark) :is(input:not([type=checkbox]):not([type=radio]),textar
   --jz-space-5:20px; --jz-space-6:24px;
   --jz-focus-ring:0 0 0 3px rgba(37,99,235,.14);
 }
-html,body,#root{font-family:var(--jz-font-sans);text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;font-feature-settings:"cv11","ss01";}
+html,body,#root{font-family:var(--jz-font-sans);text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;}
 .cb-app{font-family:var(--jz-font-sans);font-size:var(--jz-font-body);line-height:var(--jz-leading-normal);letter-spacing:0;}
 .cb-app :is(h1,h2,h3,h4,h5,h6){color:var(--cbx-text,var(--cb-text,#172033));line-height:var(--jz-leading-tight);letter-spacing:-.025em;font-weight:650;}
 .cb-app :is(h1,.cb-page-title,.cbx-page-title){font-size:var(--jz-font-page);font-weight:700;letter-spacing:-.035em;}
@@ -127113,6 +127115,16 @@ html.cb-admin-dark body .cb-app .jz-pro-stat.is-grand *{color:rgba(0,0,0,.65)!im
 html.cb-admin-dark body .cb-app .jz-pro-stat.is-grand .tabular-nums{color:#111!important;}
 html.cb-admin-dark body .cb-app .jz-pro-stat.is-grand .cbx-kpi-ico{background:#111!important;}
 html.cb-admin-dark body .cb-app .jz-pro-stat.is-grand .cbx-kpi-ico,html.cb-admin-dark body .cb-app .jz-pro-stat.is-grand .cbx-kpi-ico *{color:#FFD43B!important;}
+/* ===== Admin tables: clear Inter type (dark medium values, bold spaced headers) =====
+   :where keeps these defaults weak, so coloured or bold cells keep their own look. */
+.cb-app.cb-app.cb-app main table th{background:#f8fafc;color:#334155!important;font-size:13px;font-weight:600;letter-spacing:.04em;}
+:where(.cb-app main) table{color:#0f172a;font-weight:500;}
+/* Inter's fixed-width digits also widen "-" (2026 - 12 - 24), so only right-aligned money keeps them. */
+.cb-app.cb-app main :is(table,table .tabular-nums,.cn-detail-page :is(dl,dd,.tabular-nums)){font-variant-numeric:normal;}
+.cb-app.cb-app main table .text-right,.cb-app.cb-app main table .text-right .tabular-nums{font-variant-numeric:tabular-nums;}
+html.cb-admin-dark .cb-app.cb-app main table th{background:#141414;color:#cbd5e1!important;}
+:where(html.cb-admin-dark .cb-app main) table{color:#f1f5f9;}
+:is(.cb-modal-backdrop,.cb-premium-dialog,.cbx-modal,.cb-drawer-panel) .font-mono{font-family:inherit;}
 
 `;
 
