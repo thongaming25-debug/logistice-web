@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.28";
+const APP_VERSION = "1.0.29";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -24067,6 +24067,7 @@ html.cb-admin-dark .bg-amber-50\/70{background-color:rgba(245,158,11,.14)!import
 html.cb-admin-dark .bg-rose-50{background-color:rgba(244,63,94,.14)!important}
 html.cb-admin-dark .text-violet-600{color:#a78bfa!important}
 html.cb-admin-dark .text-slate-300{color:#525252!important}
+html.cb-admin-dark .border-slate-300{border-color:#3a3a3a!important}
 html.cb-admin-dark .ring-slate-200{--tw-ring-color:#2c2c2c!important}
 html.cb-admin-dark :is(.ring-blue-100,.ring-blue-200){--tw-ring-color:rgba(96,165,250,.32)!important}
 html.cb-admin-dark :is(.ring-emerald-100,.ring-amber-100,.ring-rose-100,.ring-violet-100){--tw-ring-color:rgba(148,163,184,.22)!important}
@@ -25293,6 +25294,52 @@ const ADMIN_KM_EXTRA = {
   "Manage images": "គ្រប់គ្រងរូបភាព",
   "Unit price": "តម្លៃឯកតា",
   "Goods subtotal": "សរុបរងទំនិញ",
+  "Rollback Status": "ត្រឡប់ស្ថានភាព",
+  "Move one Tracking Number or AIR order back to an earlier step":
+    "ត្រឡប់ Tracking ឬ AIR មួយ ទៅជំហានមុន",
+  "Bulk Rollback": "ត្រឡប់ស្ថានភាពច្រើន",
+  "Move many Tracking Numbers back at once":
+    "ត្រឡប់លេខ Tracking ច្រើនក្នុងពេលតែមួយ",
+  "Rollback Completed": "ត្រឡប់ពីបានបញ្ចប់",
+  "Reopen an order that was marked Completed by mistake":
+    "បើកឡើងវិញនូវការបញ្ជាទិញដែលបញ្ចប់ដោយច្រឡំ",
+  "Undo a Parse Link refund and take the money back":
+    "លុបការសងប្រាក់ Parse Link ហើយយកប្រាក់មកវិញ",
+  "Change Customer": "ប្តូរអតិថិជន",
+  "Move a Tracking Number or order to the right customer":
+    "ផ្លាស់ Tracking ឬការបញ្ជាទិញ ទៅអតិថិជនត្រឹមត្រូវ",
+  "Merge Customer": "បញ្ចូលគណនីអតិថិជន",
+  "Join two accounts of the same person into one":
+    "បញ្ចូលគណនីពីររបស់មនុស្សតែម្នាក់ ជាគណនីតែមួយ",
+  "Change Branch": "ប្តូរសាខា",
+  "Correct the receiving branch on one or many":
+    "កែសាខាទទួលទំនិញ មួយ ឬច្រើនក្នុងពេលតែមួយ",
+  "Renumber one of two orders sharing the same ID":
+    "ប្តូរលេខ ពេលការបញ្ជាទិញពីរមានលេខដូចគ្នា",
+  "Data Health Check": "ពិនិត្យសុខភាពទិន្នន័យ",
+  "Overpaid, unpaid, no customer, no fee or stuck orders":
+    "បង់លើស មិនទាន់បង់ គ្មានអតិថិជន គ្មានថ្លៃ ឬជាប់គាំង",
+  "Wallet Balance Check": "ពិនិត្យសមតុល្យ Wallet",
+  "Wallet balances that do not match their history":
+    "សមតុល្យ Wallet ដែលមិនត្រូវនឹងប្រវត្តិ",
+  "Order Total Check": "ពិនិត្យតម្លៃសរុប",
+  "Parse Link and AIR totals that do not add up":
+    "តម្លៃសរុប Parse Link និង AIR ដែលគណនាមិនត្រូវ",
+  "Duplicate Tracking Number Finder": "ស្វែងរក Tracking ស្ទួន",
+  "Tracking Numbers that were saved twice": "លេខ Tracking ដែលបានរក្សាទុកពីរដង",
+  "Tracking Number Lookup": "ស្វែងរកលេខ Tracking",
+  "Status, fees and history of one order on one page":
+    "ស្ថានភាព ថ្លៃ និងប្រវត្តិ នៅលើទំព័រតែមួយ",
+  "Notification Check": "ពិនិត្យការជូនដំណឹង",
+  "See why a customer got no message and send it again":
+    "មើលមូលហេតុដែលមិនបានទទួលសារ ហើយផ្ញើម្តងទៀត",
+  "Support Log": "កំណត់ហេតុ Support",
+  "Who used which tool, when and why": "អ្នកណាប្រើឧបករណ៍ណា ពេលណា និងហេតុអ្វី",
+  "Roll back": "ត្រឡប់ថយក្រោយ",
+  "Correct details": "កែព័ត៌មាន",
+  "Find problems": "រកបញ្ហា",
+  "Look up": "ស្វែងរក និងប្រវត្តិ",
+  "Search support tools…": "ស្វែងរកឧបករណ៍…",
   "Admin tools to fix mistakes and handle special cases.":
     "ឧបករណ៍អ្នកគ្រប់គ្រងសម្រាប់កែកំហុស និងដោះស្រាយករណីពិសេស។",
   "Select packages": "ជ្រើសរើសកញ្ចប់",
@@ -86166,124 +86213,146 @@ function CnOrderDetailPage() {
 // A home for admin "fix it" tools. Add a new tool = add one entry to
 // SUPPORT_TOOLS, one PATH_VIEW permission and one <Route>.
 // ============================================================
+const SUPPORT_GROUPS = [
+  { title: "Roll back", tone: "#dc2626" },
+  { title: "Correct details", tone: "#2563eb" },
+  { title: "Find problems", tone: "#d97706" },
+  { title: "Look up", tone: "#0f766e" },
+];
+// short = the line on the card; desc = the full explanation (tooltip, search).
 const SUPPORT_TOOLS = [
   {
+    key: "rollback-status",
+    group: "Roll back",
+    icon: "Undo2",
+    title: "Rollback Status",
+    short: "Move one Tracking Number or AIR order back to an earlier step",
+    desc: "Scanned or moved a Tracking Number to the wrong step? Move it back one or more steps, with a reason.",
+    perm: "support.rollback_status",
+  },
+  {
+    key: "bulk-rollback",
+    group: "Roll back",
+    icon: "Layers",
+    title: "Bulk Rollback",
+    short: "Move many Tracking Numbers back at once",
+    desc: "A whole batch or container scanned to the wrong step? Move many Tracking Numbers back at once.",
+    perm: "support.rollback_status",
+  },
+  {
     key: "rollback-completed",
-    code: "RC",
-    color: "bg-emerald-500",
+    group: "Roll back",
+    icon: "RotateCcw",
     title: "Rollback Completed",
+    short: "Reopen an order that was marked Completed by mistake",
     desc: "Wrongly marked Completed? Enter the tracking number and move it back to Inbound Warehouse.",
     perm: "support.rollback",
   },
   {
     key: "rollback-refund",
-    code: "RR",
-    color: "bg-rose-500",
+    group: "Roll back",
+    icon: "CircleDollarSign",
     title: "Rollback Refund",
+    short: "Undo a Parse Link refund and take the money back",
     desc: "Undo a Parse Link order refund by Order ID: takes the money back from the wallet and returns the order to Approve Purchase.",
     perm: "support.rollback_refund",
   },
   {
-    key: "fix-duplicate-order-id",
-    code: "FD",
-    color: "bg-amber-500",
-    title: "Fix Duplicate Order ID",
-    desc: "Shipment and Parse Link share the same Order ID? Search it and renumber one of them.",
-    perm: "support.fix_order_id",
-  },
-  {
-    key: "rollback-status",
-    code: "RS",
-    color: "bg-blue-500",
-    title: "Rollback Status",
-    desc: "Scanned or moved a Tracking Number to the wrong step? Move it back one or more steps, with a reason.",
-    perm: "support.rollback_status",
-  },
-  {
     key: "change-customer",
-    code: "CC",
-    color: "bg-violet-500",
+    group: "Correct details",
+    icon: "UserCheck",
     title: "Change Customer",
+    short: "Move a Tracking Number or order to the right customer",
     desc: "Tracking Number or order saved under the wrong customer? Move it (with its Tracking Numbers) to the right one.",
     perm: "support.change_customer",
   },
   {
     key: "merge-customer",
-    code: "MC",
-    color: "bg-fuchsia-600",
+    group: "Correct details",
+    icon: "Users",
     title: "Merge Customer",
+    short: "Join two accounts of the same person into one",
     desc: "One person with two accounts? Move Tracking Numbers, orders, wallet and points into one account and close the other.",
     perm: "support.merge_customer",
   },
   {
-    key: "wallet-check",
-    code: "WB",
-    color: "bg-emerald-600",
-    title: "Wallet Balance Check",
-    desc: "Finds customers whose wallet balance does not match their wallet history, and where it first went wrong.",
-    perm: "support.wallet_check",
-  },
-  {
-    key: "notify",
-    code: "NC",
-    color: "bg-sky-600",
-    title: "Notification Check",
-    desc: "Customer did not get messages? Check Telegram and app notifications, send a test, or send a status again.",
-    perm: "support.notify",
-  },
-  {
     key: "change-branch",
-    code: "CB",
-    color: "bg-orange-500",
+    group: "Correct details",
+    icon: "MapPin",
     title: "Change Branch",
+    short: "Correct the receiving branch on one or many",
     desc: "Wrong receiving branch on Tracking Numbers or orders? Change one or many at once.",
     perm: "support.change_branch",
   },
   {
-    key: "bulk-rollback",
-    code: "BR",
-    color: "bg-red-500",
-    title: "Bulk Rollback",
-    desc: "A whole batch or container scanned to the wrong step? Move many Tracking Numbers back at once.",
-    perm: "support.rollback_status",
-  },
-  {
-    key: "duplicates",
-    code: "DT",
-    color: "bg-amber-600",
-    title: "Duplicate Tracking Number Finder",
-    desc: "Finds Tracking Numbers saved twice, also with different spaces or letters, so no one is charged twice. View only.",
-    perm: "support.duplicates",
-  },
-  {
-    key: "order-total",
-    code: "OT",
-    color: "bg-indigo-500",
-    title: "Order Total Check",
-    desc: "Recalculates Parse Link and AIR totals from items, rate and fees, and fixes unpaid ones that do not match.",
-    perm: "support.recalc",
-  },
-  {
-    key: "lookup",
-    code: "TL",
-    color: "bg-sky-500",
-    title: "Tracking Number Lookup",
-    desc: "Everything about one Tracking Number or order on one page: status, fees, history, wallet, problems. View only.",
-    perm: "support.lookup",
+    key: "fix-duplicate-order-id",
+    group: "Correct details",
+    icon: "Hash",
+    title: "Fix Duplicate Order ID",
+    short: "Renumber one of two orders sharing the same ID",
+    desc: "Shipment and Parse Link share the same Order ID? Search it and renumber one of them.",
+    perm: "support.fix_order_id",
   },
   {
     key: "health",
-    code: "HC",
-    color: "bg-teal-500",
+    group: "Find problems",
+    icon: "ShieldCheck",
     title: "Data Health Check",
+    short: "Overpaid, unpaid, no customer, no fee or stuck orders",
     desc: "Finds wrong-looking data: overpaid, no customer, completed but unpaid, no fee, no update for days. View only.",
     perm: "support.health",
   },
   {
+    key: "wallet-check",
+    group: "Find problems",
+    icon: "Wallet",
+    title: "Wallet Balance Check",
+    short: "Wallet balances that do not match their history",
+    desc: "Finds customers whose wallet balance does not match their wallet history, and where it first went wrong.",
+    perm: "support.wallet_check",
+  },
+  {
+    key: "order-total",
+    group: "Find problems",
+    icon: "Calculator",
+    title: "Order Total Check",
+    short: "Parse Link and AIR totals that do not add up",
+    desc: "Recalculates Parse Link and AIR totals from items, rate and fees, and fixes unpaid ones that do not match.",
+    perm: "support.recalc",
+  },
+  {
+    key: "duplicates",
+    group: "Find problems",
+    icon: "Copy",
+    title: "Duplicate Tracking Number Finder",
+    short: "Tracking Numbers that were saved twice",
+    desc: "Finds Tracking Numbers saved twice, also with different spaces or letters, so no one is charged twice. View only.",
+    perm: "support.duplicates",
+  },
+  {
+    key: "lookup",
+    group: "Look up",
+    icon: "PackageSearch",
+    title: "Tracking Number Lookup",
+    short: "Status, fees and history of one order on one page",
+    desc: "Everything about one Tracking Number or order on one page: status, fees, history, wallet, problems. View only.",
+    perm: "support.lookup",
+  },
+  {
+    key: "notify",
+    group: "Look up",
+    icon: "BellRing",
+    title: "Notification Check",
+    short: "See why a customer got no message and send it again",
+    desc: "Customer did not get messages? Check Telegram and app notifications, send a test, or send a status again.",
+    perm: "support.notify",
+  },
+  {
     key: "log",
-    code: "SL",
-    color: "bg-slate-700",
+    group: "Look up",
+    icon: "History",
     title: "Support Log",
+    short: "Who used which tool, when and why",
     desc: "Who used which support tool, on which Tracking Number or order, when and why.",
     perm: "support.log",
   },
@@ -86291,70 +86360,95 @@ const SUPPORT_TOOLS = [
 
 function SupportHubPage() {
   const { user } = useAuth();
+  const { t } = useAdminPrefs();
   const [q, setQ] = useState("");
   const query = q.trim().toLowerCase();
-  const tools = SUPPORT_TOOLS.filter((t) => hasPermission(user, t.perm)).filter(
-    (t) => !query || `${t.title} ${t.desc}`.toLowerCase().includes(query),
+  const allowed = SUPPORT_TOOLS.filter((x) => hasPermission(user, x.perm));
+  const tools = allowed.filter(
+    (x) =>
+      !query ||
+      [x.title, x.short, x.desc, x.group, t(x.title), t(x.short)]
+        .join(" ")
+        .toLowerCase()
+        .includes(query),
   );
   return (
-    <div className="min-h-full bg-slate-50/70">
-      <div className="mx-auto max-w-[1400px] space-y-5 p-5 md:p-7">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
-              Support
-            </h1>
-            <p className="text-sm text-slate-500">
-              Admin tools to fix mistakes and handle special cases.
-            </p>
-          </div>
-          <div className="relative w-full sm:w-80">
-            <Icons.Search
-              size={16}
-              className="absolute left-3.5 top-3 text-slate-400"
-            />
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search support tools…"
-              className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-3 text-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
-            />
-          </div>
+    <div>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="cb-page-title text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
+            Support
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Admin tools to fix mistakes and handle special cases.
+          </p>
         </div>
-        {!tools.length ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-400">
-            {query
-              ? `No tool matches "${q}".`
-              : "No support tool is available for your role."}
-          </div>
-        ) : (
-          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:p-6">
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {tools.map((t) => (
-                <Link
-                  key={t.key}
-                  to={`/support/${t.key}`}
-                  title={t.desc}
-                  className="group flex min-h-[56px] overflow-hidden rounded-md border border-slate-200 bg-white shadow-sm transition hover:border-blue-300 hover:shadow focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/20"
-                >
-                  <span
-                    className={`flex w-11 shrink-0 items-center justify-center text-xs font-semibold text-white ${t.color}`}
-                  >
-                    {t.code}
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col justify-center px-3.5 py-2">
-                    <span className="block truncate text-sm font-semibold leading-tight text-slate-900 transition group-hover:text-blue-700">
-                      {t.title}
-                    </span>
-                    <span className="mt-0.5 block truncate text-xs text-slate-500">
-                      {t.desc}
-                    </span>
-                  </span>
-                </Link>
-              ))}
-            </div>
-          </div>
-        )}
+        <div className="flex h-11 w-full items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 focus-within:border-blue-500 sm:w-80">
+          <Search size={16} className="shrink-0 text-slate-400" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder={t("Search support tools…")}
+            aria-label="Search support tools"
+            style={{ outline: "none", boxShadow: "none", border: 0 }}
+            className="h-full min-w-0 flex-1 bg-transparent text-sm placeholder:text-slate-400"
+          />
+        </div>
+      </div>
+      {!tools.length && (
+        <div className="rounded-xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-500">
+          {allowed.length
+            ? `No tool matches “${q}”.`
+            : "No support tool is available for your role."}
+        </div>
+      )}
+      <div className="space-y-7">
+        {SUPPORT_GROUPS.map((g) => {
+          const items = tools.filter((x) => x.group === g.title);
+          if (!items.length) return null;
+          return (
+            <section key={g.title}>
+              <h2 className="mb-3 text-base font-bold text-slate-900">
+                {g.title}
+              </h2>
+              <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-4">
+                {items.map((x) => {
+                  const I = Icons[x.icon] || Icons.Circle;
+                  return (
+                    <Link
+                      key={x.key}
+                      to={`/support/${x.key}`}
+                      title={x.desc}
+                      className="group flex items-center gap-3.5 rounded-xl border border-slate-300 bg-white p-4 shadow-sm transition hover:border-slate-400 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
+                    >
+                      <span
+                        className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-white"
+                        style={{ background: g.tone }}
+                      >
+                        <I size={22} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-base font-bold text-slate-900">
+                          {x.title}
+                        </span>
+                        <span
+                          className="mt-0.5 block text-slate-600"
+                          style={{ fontSize: 14, lineHeight: "20px" }}
+                        >
+                          {x.short}
+                        </span>
+                      </span>
+                      <Icons.ChevronRight
+                        size={18}
+                        className="shrink-0 text-slate-500 transition-colors group-hover:text-slate-900"
+                      />
+                    </Link>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
       </div>
     </div>
   );
