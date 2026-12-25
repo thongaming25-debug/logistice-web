@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.21";
+const APP_VERSION = "1.0.26";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -7277,10 +7277,14 @@ const PERMISSION_GROUPS = [
       ["audit.view", "View Audit Logs"],
       ["report.view", "View Reports"],
       ["report.finance", "Business Overview: Finance report"],
+      ["report.sales", "Business Overview: Order Sale Report"],
+      ["report.profit", "Business Overview: Profit report (shows costs)"],
+      ["report.profit_cost", "Business Overview: Enter costs in Profit report"],
       ["report.unpaid", "Business Overview: Unpaid Shipping Fees report"],
       ["report.wallet", "Business Overview: Wallet Transactions report"],
       ["report.operations", "Business Overview: Operations report"],
       ["report.stock", "Business Overview: Warehouse Stock report"],
+      ["report.transit", "Business Overview: Transit Time report"],
       ["report.customers", "Business Overview: Customers report"],
       ["report.top", "Business Overview: Top Customers report"],
       ["report.staff", "Business Overview: Staff Activity report"],
@@ -64039,6 +64043,189 @@ function CustomerBotCard({ canManage }) {
   );
 }
 
+// Daily numbers to the staff group. The server sends them (tg_summary_tick),
+// and only while the switch is on. It starts off.
+const TG_SUMMARY_TIMES = Array.from({ length: 48 }, (_, i) => {
+  const v = `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`;
+  return { value: v, label: v };
+});
+function TelegramSummaryCard({ canManage, botChatId }) {
+  const [s, setS] = useState(null);
+  const [sendAt, setSendAt] = useState("20:00");
+  const [chat, setChat] = useState("");
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState(null); // { ok, text }
+
+  const load = async () => {
+    if (!supabase || !canManage) return;
+    const { data, error } = await supabase.rpc("tg_summary_get");
+    if (error) return setMsg({ ok: false, text: error.message });
+    setS(data);
+    setSendAt(data?.send_at || "20:00");
+    setChat(data?.chat_id || "");
+  };
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canManage]);
+
+  const save = async (enabled) => {
+    setBusy("save");
+    setMsg(null);
+    const { error } = await supabase.rpc("tg_summary_save", {
+      p_enabled: enabled,
+      p_send_at: sendAt,
+      p_chat_id: chat,
+    });
+    setBusy("");
+    if (error) return setMsg({ ok: false, text: error.message });
+    setMsg({
+      ok: true,
+      text: enabled
+        ? `Saved. The summary is sent every day at ${sendAt}.`
+        : "Saved. The daily summary is off.",
+    });
+    load();
+  };
+
+  const sendNow = async () => {
+    setBusy("test");
+    setMsg(null);
+    const { data: rid, error } = await supabase.rpc("tg_summary_test");
+    if (error) {
+      setBusy("");
+      return setMsg({ ok: false, text: error.message });
+    }
+    for (let i = 0; i < 8; i += 1) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const { data: res } = await supabase.rpc("telegram_bot_test_result", {
+        p_id: rid,
+      });
+      if (res?.done) {
+        setBusy("");
+        return setMsg(
+          res.status === 200
+            ? { ok: true, text: "Sent. Check your Telegram group." }
+            : {
+                ok: false,
+                text: `Telegram says: ${res.description || res.error || `HTTP ${res.status}`}`,
+              },
+        );
+      }
+    }
+    setBusy("");
+    setMsg({ ok: false, text: "No answer from Telegram yet. Try again." });
+  };
+
+  if (!canManage) return null;
+  const on = !!s?.enabled;
+  const ready = !!s?.bot_ready;
+  const changed =
+    !!s && (sendAt !== s.send_at || chat.trim() !== (s.chat_id || ""));
+  return (
+    <div className="my-5 max-w-2xl rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="flex items-center justify-between gap-4 border-b border-slate-100 pb-4">
+        <div>
+          <div className="font-extrabold text-slate-900">Daily summary</div>
+          <div className="text-xs text-slate-600">
+            {!s
+              ? "Loading…"
+              : !ready
+                ? "Save the bot above first"
+                : on
+                  ? `On, sent every day at ${s.send_at}`
+                  : "Off, nothing is sent"}
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label="Daily summary"
+          disabled={!s || !ready || !!busy}
+          onClick={() => save(!on)}
+          className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-40 ${on ? "bg-emerald-500" : "bg-slate-300"}`}
+        >
+          <span
+            className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${on ? "left-[22px]" : "left-0.5"}`}
+          />
+        </button>
+      </div>
+
+      <div className="grid gap-4 pt-4 sm:grid-cols-2">
+        <div>
+          <span className="mb-1 block text-sm font-bold text-slate-700">
+            Send at (Cambodia time)
+          </span>
+          <CbSelect
+            value={sendAt}
+            onChange={(v) => setSendAt(v || "20:00")}
+            options={TG_SUMMARY_TIMES}
+          />
+        </div>
+        <label className="block">
+          <span className="mb-1 block text-sm font-bold text-slate-700">
+            Chat ID (optional)
+          </span>
+          <input
+            value={chat}
+            onChange={(e) => setChat(e.target.value)}
+            placeholder={botChatId || "-1001234567890"}
+            className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 font-mono text-sm outline-none focus:border-blue-500"
+          />
+        </label>
+      </div>
+      <p className="mt-2 text-xs text-slate-600">
+        Leave Chat ID blank to use the group above. Everyone in that group will
+        see the money amounts.
+      </p>
+
+      {s?.preview && (
+        <div className="mt-4">
+          <span className="mb-1 block text-sm font-bold text-slate-700">
+            Today's message
+          </span>
+          <div className="whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm leading-6 text-slate-800">
+            {String(s.preview)
+              .split(/(<b>.*?<\/b>)/g)
+              .map((t, i) =>
+                t.startsWith("<b>") ? <b key={i}>{t.slice(3, -4)}</b> : t,
+              )}
+          </div>
+        </div>
+      )}
+
+      {msg && (
+        <p
+          className={`mt-4 rounded-xl px-3 py-2.5 text-sm font-semibold ${msg.ok ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}
+        >
+          {msg.text}
+        </p>
+      )}
+
+      <div className="mt-5 flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={!changed || !!busy}
+          onClick={() => save(on)}
+          className="h-11 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white hover:bg-blue-700 disabled:opacity-40"
+        >
+          {busy === "save" ? "Saving…" : "Save"}
+        </button>
+        <button
+          type="button"
+          disabled={!ready || !!busy || changed}
+          title={changed ? "Save first" : undefined}
+          onClick={sendNow}
+          className="h-11 rounded-xl border border-slate-300 bg-white px-5 text-sm font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-40"
+        >
+          {busy === "test" ? "Sending…" : "Send it to the group now"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function TelegramBotsPage() {
   const { user } = useAuth();
   const canManage = hasPermission(user, "role.manage");
@@ -64271,6 +64458,7 @@ function TelegramBotsPage() {
           </button>
         </div>
       </div>
+      <TelegramSummaryCard canManage={canManage} botChatId={chatId} />
       <CustomerBotCard canManage={canManage} />
     </div>
   );
@@ -95468,6 +95656,7 @@ const BO_CACHE = new Map();
 const BO_TABLES = [
   "packages",
   "cn_orders",
+  "air_orders",
   "deliveries",
   "wallet_transactions",
   "customers",
@@ -96088,8 +96277,596 @@ const BO_AGE_OPTIONS = [
 ];
 const boN = (v) => Number(v) || 0;
 
-const BO_LIST_KINDS = ["unpaid", "wallet", "stock", "top"];
+const BO_LIST_KINDS = [
+  "unpaid",
+  "wallet",
+  "stock",
+  "top",
+  "profit",
+  "transit",
+  "sales",
+];
+
+// Profit report: the 4 services, in the order they are always listed.
+const BO_SERVICES = [
+  ["cn", "Parse Link"],
+  ["air", PKG_TYPE.AIR],
+  ["ship_cn", "Shipment China"],
+  ["ship_id", PKG_TYPE.INDO],
+];
+const boServiceLabel = (k) => (BO_SERVICES.find(([v]) => v === k) || [k, k])[1];
+const boIsGoodsCost = (r) => r.cost_kind === "cn" || r.cost_kind === "air";
+const boProfitCls = (v) =>
+  Number(v) < 0 ? "text-red-600" : "text-emerald-700";
+
+function BoProfitByService({ state }) {
+  const by = new Map((state?.by_service || []).map((r) => [r.service, r]));
+  const rows = BO_SERVICES.map(([k]) => ({
+    ...(by.get(k) || {}),
+    service: k,
+  }));
+  return (
+    <BoCard title="Profit by service">
+      <BoTable
+        cols={[
+          {
+            key: "service",
+            label: "Service",
+            render: (r) => (
+              <b className="text-slate-900">{boServiceLabel(r.service)}</b>
+            ),
+          },
+          {
+            key: "orders",
+            label: "Paid",
+            right: true,
+            render: (r) => boN(r.orders),
+          },
+          {
+            key: "revenue",
+            label: "Income",
+            right: true,
+            render: (r) => boMoney(r.revenue),
+          },
+          {
+            key: "cost",
+            label: "Cost",
+            right: true,
+            render: (r) => (boN(r.with_cost) ? boMoney(r.cost) : "—"),
+          },
+          {
+            key: "profit",
+            label: "Profit",
+            right: true,
+            render: (r) =>
+              boN(r.with_cost) ? (
+                <b className={boProfitCls(r.profit)}>{boMoney(r.profit)}</b>
+              ) : (
+                "—"
+              ),
+          },
+          {
+            key: "margin",
+            label: "Margin",
+            right: true,
+            render: (r) =>
+              boN(r.known_revenue) > 0
+                ? `${Math.round((boN(r.profit) / boN(r.known_revenue)) * 100)}%`
+                : "—",
+          },
+          {
+            key: "with_cost",
+            label: "Cost entered",
+            right: true,
+            render: (r) =>
+              boN(r.orders) ? (
+                <span
+                  className={
+                    boN(r.with_cost) < boN(r.orders)
+                      ? "font-semibold text-amber-700"
+                      : "font-semibold text-emerald-700"
+                  }
+                >
+                  {boN(r.with_cost)} of {boN(r.orders)}
+                </span>
+              ) : (
+                "—"
+              ),
+          },
+        ]}
+        rows={rows}
+      />
+      <p className="mt-3 text-xs text-slate-600">
+        Profit counts only the orders with a cost entered. Refunded orders,
+        delivery fees and other expenses are not included.
+      </p>
+    </BoCard>
+  );
+}
+
+// Staff-only cost of one order or shipment (bo_save_cost checks the permission).
+function BoCostModal({ row, onClose, onSaved }) {
+  const had = row.cost != null;
+  const [cost, setCost] = useState(had ? String(row.cost) : "");
+  const [note, setNote] = useState(row.note || "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const n = Number(cost);
+  const filled = cost.trim() !== "";
+  const valid = filled && Number.isFinite(n) && n >= 0;
+  const profit = valid ? boN(row.revenue) - n : null;
+
+  async function submit(e) {
+    e.preventDefault();
+    if (busy || !(valid || (had && !filled))) return;
+    setBusy(true);
+    setErr("");
+    const { error } = await supabase.rpc("bo_save_cost", {
+      p_kind: row.cost_kind,
+      p_ref: row.ref_id,
+      p_cost: filled ? n : null,
+      p_note: note.trim() || null,
+    });
+    setBusy(false);
+    if (error) {
+      setErr(error.message || "Could not save the cost.");
+      return;
+    }
+    emitCBToast(
+      "ok",
+      filled ? "Cost saved" : "Cost removed",
+      row.order_no || row.tracking,
+    );
+    onSaved();
+  }
+
+  return (
+    <AppModal
+      title={had ? "Edit Cost" : "Add Cost"}
+      subtitle={`${boServiceLabel(row.service)} · ${row.order_no || row.tracking}`}
+      maxW="max-w-lg"
+      className="cbx-modal-fin"
+      onClose={onClose}
+      onSubmit={submit}
+      busy={busy}
+      error={err}
+      submitLabel={had && !filled ? "Remove Cost" : "Save Cost"}
+      submitDisabled={!(valid || (had && !filled))}
+    >
+      <div className="space-y-6">
+        <div className="flex items-center justify-between rounded-lg bg-slate-50 px-4 py-3.5 text-sm text-slate-700">
+          <span>Customer paid</span>
+          <b className="text-base tabular-nums text-slate-900">
+            {boMoney(row.revenue)}
+          </b>
+        </div>
+        <div>
+          <label className={`${FIN_LABEL} mb-2`} htmlFor="bo-cost">
+            {boIsGoodsCost(row)
+              ? "What you paid the shop"
+              : "What you paid to ship it"}
+          </label>
+          <div className="relative">
+            <input
+              id="bo-cost"
+              inputMode="decimal"
+              autoComplete="off"
+              className={FIN_FIELD}
+              style={WTU_NO_RING}
+              value={cost}
+              onChange={(e) => setCost(e.target.value.replace(/[^0-9.]/g, ""))}
+              placeholder="0.00"
+              autoFocus
+            />
+            <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-900">
+              USD
+            </span>
+          </div>
+          <div className="mt-2 text-sm text-slate-600">
+            {profit != null ? (
+              <b className={boProfitCls(profit)}>
+                {profit < 0 ? "Loss" : "Profit"} {boMoney(Math.abs(profit))}
+              </b>
+            ) : filled ? (
+              "Enter a valid amount."
+            ) : boIsGoodsCost(row) ? (
+              "Include shipping inside the country if you paid it."
+            ) : (
+              "Carrier cost for this shipment only."
+            )}
+          </div>
+        </div>
+        <div>
+          <label className={`${FIN_LABEL} mb-2`} htmlFor="bo-cost-note">
+            Note (optional)
+          </label>
+          <textarea
+            id="bo-cost-note"
+            rows={2}
+            className={FIN_AREA}
+            style={WTU_NO_RING}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+        </div>
+        {row.cost_by && (
+          <p className="text-xs text-slate-600">Last saved by {row.cost_by}</p>
+        )}
+      </div>
+    </AppModal>
+  );
+}
+
+// 0.02 days reads better as "< 1 hour"; whole days only when there are days.
+const boDuration = (d) => {
+  if (d == null || d === "") return "—";
+  const v = Number(d);
+  if (v * 24 < 1) return "< 1 hour";
+  if (v < 1) {
+    const h = Math.round(v * 24);
+    return `${h} ${h === 1 ? "hour" : "hours"}`;
+  }
+  const t = Math.round(v * 10) / 10;
+  return `${t} ${t === 1 ? "day" : "days"}`;
+};
+
+function BoTransitLegs({ state }) {
+  const legs = state?.legs || [];
+  return (
+    <>
+      <div className="grid gap-4 lg:grid-cols-2">
+        {["China", "Indonesia"].map((o) => (
+          <BoCard
+            key={o}
+            title={
+              <span className="inline-flex items-center gap-2">
+                <OriginFlag indo={o === "Indonesia"} size={16} />
+                {o} to Cambodia
+              </span>
+            }
+          >
+            <BoTable
+              cols={[
+                {
+                  key: "name",
+                  label: "Stage",
+                  render: (r) => (
+                    <span
+                      className={
+                        r.n === 9
+                          ? "font-bold text-slate-900"
+                          : "text-slate-800"
+                      }
+                    >
+                      {r.name}
+                    </span>
+                  ),
+                },
+                { key: "goods", label: "Goods", right: true },
+                {
+                  key: "avg",
+                  label: "Average",
+                  right: true,
+                  render: (r) => (
+                    <b className="whitespace-nowrap text-slate-900">
+                      {boDuration(r.avg_days)}
+                    </b>
+                  ),
+                },
+                {
+                  key: "max",
+                  label: "Slowest",
+                  right: true,
+                  render: (r) => (
+                    <span className="whitespace-nowrap text-slate-700">
+                      {boDuration(r.max_days)}
+                    </span>
+                  ),
+                },
+              ]}
+              rows={legs.filter((l) => l.origin === o)}
+            />
+          </BoCard>
+        ))}
+      </div>
+      <div className="pt-1">
+        <h2 className="text-base font-bold text-slate-900">
+          Goods still moving
+        </h2>
+        <p className="text-sm text-slate-600">
+          Everything not completed right now, slowest first. The period above
+          only changes the stage averages.
+        </p>
+      </div>
+    </>
+  );
+}
 const BO_LIST_CFG = {
+  profit: {
+    rpc: "bo_profit_page",
+    file: "profit",
+    usesPeriod: true,
+    Extra: BoProfitByService,
+    fields: [
+      { value: "uid", label: "Customer ID" },
+      { value: "order", label: "Order ID" },
+      { value: "tk", label: "Tracking Number" },
+      { value: "customer", label: "Customer Name" },
+    ],
+    filters: [
+      {
+        key: "service",
+        param: "p_service",
+        placeholder: "Service",
+        clearLabel: "All services",
+        options: BO_SERVICES.map(([value, label]) => ({ value, label })),
+      },
+      {
+        key: "cost",
+        param: "p_cost",
+        placeholder: "Cost",
+        clearLabel: "Any cost",
+        options: [
+          { value: "missing", label: "Cost missing" },
+          { value: "done", label: "Cost entered" },
+          { value: "loss", label: "Sold at a loss" },
+        ],
+      },
+    ],
+    stats: (st) => [
+      {
+        icon: "DollarSign",
+        label: "Income",
+        value: boMoney(st.revenue),
+        tone: "blue",
+      },
+      {
+        icon: "Coins",
+        label: "Cost entered",
+        value: boN(st.with_cost) ? boMoney(st.cost) : "—",
+        tone: "amber",
+      },
+      {
+        icon: "TrendingUp",
+        label: "Profit",
+        value: boN(st.with_cost) ? boMoney(st.profit) : "—",
+        tone: boN(st.profit) < 0 ? "red" : "teal",
+        delta: `from ${boN(st.with_cost)} of ${boN(st.with_cost) + boN(st.missing)}`,
+      },
+      {
+        icon: "TriangleAlert",
+        label: "Cost missing",
+        value: boN(st.missing).toLocaleString(),
+        tone: boN(st.missing) ? "red" : "teal",
+        delta: boN(st.missing)
+          ? `${boMoney(st.missing_revenue)} income`
+          : undefined,
+      },
+    ],
+    columns: ({ canCost, onCost }) => [
+      { key: "order", label: "Order ID", render: boOrderCell },
+      { key: "customer", label: "Customer", render: boCustCell },
+      {
+        key: "service",
+        label: "Service",
+        render: (r) => (
+          <div>
+            <div className="font-medium text-ink-900">
+              {boServiceLabel(r.service)}
+            </div>
+            <div className="text-xs text-ink-600/80">
+              {boIsGoodsCost(r) ? "Goods and service fee" : "Shipping fee"}
+            </div>
+          </div>
+        ),
+      },
+      {
+        key: "paid",
+        label: "Paid",
+        render: (r) => (
+          <span className="whitespace-nowrap text-ink-900">
+            {fmtIsoDayTime(r.paid_at) || "—"}
+          </span>
+        ),
+      },
+      {
+        key: "revenue",
+        label: "Income",
+        render: (r) => (
+          <span className="tabular-nums text-ink-900">
+            {boMoney(r.revenue)}
+          </span>
+        ),
+      },
+      {
+        key: "cost",
+        label: "Cost",
+        render: (r) =>
+          canCost ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCost(r);
+              }}
+              className={`inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-semibold ${
+                r.cost == null
+                  ? "border-blue-600 bg-blue-600 text-white hover:bg-blue-700"
+                  : "border-slate-300 bg-white tabular-nums text-slate-900 hover:border-blue-500"
+              }`}
+            >
+              {r.cost == null ? "Add cost" : boMoney(r.cost)}
+              {r.cost != null && <Icons.Pencil size={13} />}
+            </button>
+          ) : r.cost == null ? (
+            <span className="font-semibold text-amber-700">Missing</span>
+          ) : (
+            <span className="tabular-nums text-ink-900">{boMoney(r.cost)}</span>
+          ),
+      },
+      {
+        key: "profit",
+        label: "Profit",
+        render: (r) =>
+          r.profit == null ? (
+            <span className="text-ink-600/70">—</span>
+          ) : (
+            <span
+              className={`font-semibold tabular-nums ${boProfitCls(r.profit)}`}
+            >
+              {boMoney(r.profit)}
+            </span>
+          ),
+      },
+    ],
+    href: boOrderHref,
+    empty: ["No paid orders", "Nothing was paid in this period."],
+    csvHead: [
+      "Service",
+      "Order ID",
+      "Tracking Number",
+      "Customer ID",
+      "Customer",
+      "Paid",
+      "Income",
+      "Cost",
+      "Profit",
+      "Cost by",
+      "Note",
+    ],
+    csvRow: (r) => {
+      const c = tkCustomerParts(r);
+      return [
+        `${boServiceLabel(r.service)}${boIsGoodsCost(r) ? "" : " (shipping fee)"}`,
+        r.order_no,
+        r.tracking,
+        fmtCustomerId(c.id),
+        c.name,
+        fmtIsoDayTime(r.paid_at),
+        boN(r.revenue),
+        r.cost == null ? "" : boN(r.cost),
+        r.profit == null ? "" : boN(r.profit),
+        r.cost_by || "",
+        r.note || "",
+      ];
+    },
+  },
+  transit: {
+    rpc: "bo_transit_page",
+    file: "transit-time",
+    usesPeriod: true,
+    Extra: BoTransitLegs,
+    fields: [
+      { value: "uid", label: "Customer ID" },
+      { value: "order", label: "Order ID" },
+      { value: "tk", label: "Tracking Number" },
+      { value: "customer", label: "Customer Name" },
+    ],
+    filters: [
+      {
+        key: "origin",
+        param: "p_origin",
+        placeholder: "Ship From",
+        clearLabel: "China & Indonesia",
+        options: [
+          { value: "China", label: "China" },
+          { value: "Indonesia", label: "Indonesia" },
+        ],
+      },
+      {
+        key: "status",
+        param: "p_status",
+        placeholder: "Stage",
+        clearLabel: "All stages",
+        from: "statuses",
+      },
+      {
+        key: "age",
+        param: "p_age",
+        num: true,
+        placeholder: "In this stage",
+        clearLabel: "Any time",
+        options: BO_AGE_OPTIONS,
+      },
+    ],
+    stats: (st) => [
+      {
+        icon: "Truck",
+        label: "China to branch, average",
+        value: boDuration(st.china?.avg_days),
+        tone: "blue",
+        delta: `from ${boN(st.china?.goods)}`,
+      },
+      {
+        icon: "Plane",
+        label: "Indonesia to branch, average",
+        value: boDuration(st.indonesia?.avg_days),
+        tone: "violet",
+        delta: `from ${boN(st.indonesia?.goods)}`,
+      },
+      {
+        icon: "Clock",
+        label: "7+ days in one stage",
+        value: boN(st.slow).toLocaleString(),
+        tone: boN(st.slow) ? "red" : "teal",
+        delta: `of ${boN(st.moving)} moving`,
+      },
+    ],
+    columns: [
+      { key: "order", label: "Order ID", render: boOrderCell },
+      { key: "customer", label: "Customer", render: boCustCell },
+      { key: "method", label: "Shipping Method", render: boMethodCell },
+      {
+        key: "status",
+        label: "Stage",
+        render: (r) =>
+          r.kind === "air" ? (
+            <AirStatusBadge status={canonicalAirStatus(r.status)} />
+          ) : (
+            <StatusBadge label={r.status} indo={r.kind === "indo"} />
+          ),
+      },
+      { key: "days", label: "In this stage", render: boDaysCell },
+      {
+        key: "total",
+        label: "Since order",
+        render: (r) => (
+          <span className="whitespace-nowrap tabular-nums text-ink-900">
+            {boN(r.total_days)} {boN(r.total_days) === 1 ? "day" : "days"}
+          </span>
+        ),
+      },
+    ],
+    href: boOrderHref,
+    empty: ["Nothing is moving", "No goods match these filters."],
+    csvHead: [
+      "Ship From",
+      "Order ID",
+      "Tracking Number",
+      "Customer ID",
+      "Customer",
+      "Shipping Method",
+      "Stage",
+      "Days in stage",
+      "Since",
+      "Days since order",
+    ],
+    csvRow: (r) => {
+      const c = tkCustomerParts(r);
+      return [
+        r.origin,
+        r.order_no,
+        r.tracking,
+        fmtCustomerId(c.id),
+        c.name,
+        r.shipping_method,
+        r.kind === "indo" ? INDO_STAGE_LABEL[r.status] || r.status : r.status,
+        r.days,
+        fmtIsoDayTime(r.since),
+        r.total_days,
+      ];
+    },
+  },
   unpaid: {
     rpc: "bo_unpaid_fees_page",
     file: "unpaid-shipping-fees",
@@ -96472,7 +97249,13 @@ const BO_LIST_CFG = {
     csvRow: (r) => {
       const c = tkCustomerParts(r);
       return [
-        r.is_parse_link ? "Parse Link" : "Shipment",
+        r.kind === "air"
+          ? PKG_TYPE.AIR
+          : r.kind === "indo"
+            ? PKG_TYPE.INDO
+            : r.is_parse_link
+              ? "Parse Link"
+              : "Shipment",
         r.order_no,
         r.tracking,
         fmtCustomerId(c.id),
@@ -96480,7 +97263,7 @@ const BO_LIST_CFG = {
         r.shipping_method,
         r.warehouse,
         r.shelf_number,
-        r.status,
+        r.kind === "indo" ? INDO_STAGE_LABEL[r.status] || r.status : r.status,
         r.days,
         fmtIsoDayTime(r.since),
         boN(r.weight_kg),
@@ -96551,10 +97334,11 @@ const BO_LIST_CFG = {
         render: (r) => (
           <div>
             <div className="font-semibold tabular-nums text-ink-900">
-              {boN(r.shipments) + boN(r.parse_links)}
+              {boN(r.shipments) + boN(r.parse_links) + boN(r.air_orders)}
             </div>
             <div className="text-xs text-ink-600/70">
-              {boN(r.shipments)} shipments · {boN(r.parse_links)} parse link
+              {boN(r.shipments)} shipments · {boN(r.parse_links)} parse link ·{" "}
+              {boN(r.air_orders)} parse link Indonesia
             </div>
           </div>
         ),
@@ -96611,6 +97395,7 @@ const BO_LIST_CFG = {
       "Customer",
       "Shipments",
       "Parse Link",
+      PKG_TYPE.AIR,
       "Top Up",
       "Spent",
       "Balance",
@@ -96624,6 +97409,7 @@ const BO_LIST_CFG = {
         c.name,
         r.shipments,
         r.parse_links,
+        boN(r.air_orders),
         boN(r.top_up),
         boN(r.spent),
         boN(r.balance),
@@ -96633,9 +97419,18 @@ const BO_LIST_CFG = {
   },
 };
 
-function BoListReport({ kind, from, to, nonce }) {
-  const cfg = BO_LIST_CFG[kind];
+function BoListReport({ kind, cfg: ownCfg, from, to, nonce }) {
+  const cfg = ownCfg || BO_LIST_CFG[kind];
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const [costRow, setCostRow] = useState(null);
+  const columns =
+    typeof cfg.columns === "function"
+      ? cfg.columns({
+          canCost: hasPermission(user, "report.profit_cost"),
+          onCost: setCostRow,
+        })
+      : cfg.columns;
   const [field, setField] = useState(cfg.fields[0].value);
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
@@ -96658,6 +97453,7 @@ function BoListReport({ kind, from, to, nonce }) {
 
   const argsFor = (pg, size) => {
     const a = {
+      ...cfg.args,
       p_field: field,
       p_q: query || null,
       p_limit: size,
@@ -96742,6 +97538,15 @@ function BoListReport({ kind, from, to, nonce }) {
     resetPage();
   };
 
+  // After a cost is saved: drop the remembered pages and read this one again.
+  async function costSaved() {
+    setCostRow(null);
+    for (const k of [...BOL_CACHE.keys()])
+      if (k.startsWith(`${kind}|`)) BOL_CACHE.delete(k);
+    const d = await fetchPage(key, page, pageSize, true);
+    if (d && keyRef.current === key) setState(d);
+  }
+
   async function exportCsv() {
     let data = [];
     for (let off = 0; off < 5000; off += 100) {
@@ -96769,8 +97574,18 @@ function BoListReport({ kind, from, to, nonce }) {
             </div>
           ))}
         </div>
+      ) : cfg.Cards ? (
+        <cfg.Cards items={cfg.stats(state?.stats || {}, total)} />
       ) : (
         <StatStrip items={cfg.stats(state?.stats || {}, total)} />
+      )}
+      {cfg.Extra && state && <cfg.Extra state={state} />}
+      {costRow && (
+        <BoCostModal
+          row={costRow}
+          onClose={() => setCostRow(null)}
+          onSaved={costSaved}
+        />
       )}
       {err && (
         <div className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -96875,7 +97690,7 @@ function BoListReport({ kind, from, to, nonce }) {
           </div>
         </div>
         <DataTable
-          columns={cfg.columns}
+          columns={columns}
           rows={rows}
           loading={loading}
           skeletonRows={Math.min(pageSize, 8)}
@@ -96899,6 +97714,550 @@ function BoListReport({ kind, from, to, nonce }) {
           }}
         />
       </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------
+// Order Sale Report: one tab per service, each with the order list and the
+// totals per customer and per staff member who created the orders.
+// ------------------------------------------------------------
+const BO_SALES_TABS = [
+  ["ship_cn", "Shipment China", false],
+  ["ship_id", "Shipment Indonesia", true],
+  ["cn", "Parse Link China", false],
+  ["air", "Parse Link Indonesia", true],
+];
+const BO_SALES_VIEWS = [
+  ["orders", "Order Sale"],
+  ["customer", "Summary by Customer"],
+  ["staff", "Summary by Staff"],
+];
+const BO_PAY_CLS = {
+  Paid: "bg-emerald-100 text-emerald-800",
+  Partial: "bg-amber-100 text-amber-800",
+  Unpaid: "bg-red-100 text-red-700",
+  "No fee": "bg-slate-200 text-slate-700",
+};
+const boCbm = (v) =>
+  `${boN(v).toLocaleString("en-US", { maximumFractionDigits: 4 })} m³`;
+const boKg = (v) =>
+  `${boN(v).toLocaleString("en-US", { maximumFractionDigits: 2 })} kg`;
+
+function BoSalesCards({ items }) {
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+      {items.map((s) => {
+        const Icon = Icons[s.icon] || Icons.Circle;
+        return (
+          <div
+            key={s.label}
+            className="flex items-start gap-3 rounded-xl border border-slate-300 bg-white p-3 shadow-sm sm:p-4"
+          >
+            <span
+              className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg text-white sm:flex"
+              style={{ background: s.color }}
+            >
+              <Icon size={20} />
+            </span>
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-slate-700">
+                {s.label}
+              </div>
+              <div
+                className={`mt-0.5 text-xl font-extrabold tabular-nums sm:text-2xl ${s.cls || "text-slate-900"}`}
+              >
+                {s.value}
+              </div>
+              {s.hint && (
+                <div className="mt-0.5 text-xs text-slate-600">{s.hint}</div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+const boSalesDateCell = (v) => (
+  <div className="whitespace-nowrap">
+    <div className="text-ink-900">{fmtIsoDayTime(v) || "—"}</div>
+    {v && <div className="text-xs text-signal-blue">{timeAgoLabel(v)}</div>}
+  </div>
+);
+const boSalesCustCell = (r) => (
+  <div>
+    {boCustCell(r)}
+    {r.phone && <div className="text-xs text-ink-600/80">{r.phone}</div>}
+  </div>
+);
+// No service badge here: the tab already says which service it is.
+const boSalesOrderCell = (r) => (
+  <div className="min-w-0">
+    <HoverCopy value={r.order_no || r.tracking} label="Copy">
+      <span className="font-semibold text-ink-900">
+        {r.order_no || r.tracking}
+      </span>
+    </HoverCopy>
+    {r.order_no && r.tracking && (
+      <div className="max-w-[200px] break-words font-mono text-xs text-ink-600/80">
+        {r.tracking}
+      </div>
+    )}
+  </div>
+);
+const boSalesStatus = (r) =>
+  r.kind === "air"
+    ? canonicalAirStatus(r.status)
+    : r.kind === "indo"
+      ? INDO_STAGE_LABEL[r.status] || r.status
+      : r.kind === "parse_link"
+        ? cnStageLabel(r.status)
+        : r.status;
+
+function boSalesCfg(service, view) {
+  const parse = service === "cn" || service === "air";
+  // China shipments are measured in CBM, Indonesia in KG.
+  const byKg = service === "ship_id" || service === "air";
+  const amountLabel = parse ? "Order total" : "Shipping fee";
+  const sizeCol = {
+    key: "size",
+    label: byKg ? "Weight" : "CBM",
+    render: (r) => (
+      <span className="whitespace-nowrap tabular-nums text-ink-900">
+        {byKg
+          ? boN(r.weight_kg)
+            ? boKg(r.weight_kg)
+            : "—"
+          : boN(r.cbm)
+            ? boCbm(r.cbm)
+            : "—"}
+      </span>
+    ),
+  };
+  const moneyCol = (key, label, cls = () => "text-ink-900") => ({
+    key,
+    label,
+    render: (r) => (
+      <span className={`whitespace-nowrap tabular-nums ${cls(r)}`}>
+        {boMoney(r[key])}
+      </span>
+    ),
+  });
+  const amountCol = moneyCol(
+    "amount",
+    amountLabel,
+    () => "font-semibold text-ink-900",
+  );
+  const shipCol = moneyCol("ship_fee", "Shipping fee");
+  const byCol =
+    view === "staff"
+      ? {
+          key: "by",
+          label: "Created by",
+          render: (r) => (
+            <b className="font-semibold text-ink-900">{r.created_by || "—"}</b>
+          ),
+        }
+      : { key: "customer", label: "Customer", render: boSalesCustCell };
+
+  const columns =
+    view === "orders"
+      ? [
+          { key: "order", label: "Order ID", render: boSalesOrderCell },
+          { key: "customer", label: "Customer", render: boSalesCustCell },
+          {
+            key: "created",
+            label: "Created",
+            render: (r) => (
+              <div>
+                <div className="whitespace-nowrap text-ink-900">
+                  {fmtIsoDayTime(r.created_at) || "—"}
+                </div>
+                <div className="text-xs text-ink-600/80">
+                  by {r.created_by || "—"}
+                </div>
+              </div>
+            ),
+          },
+          {
+            key: "method",
+            label: service === "air" ? "Shipping" : "Shipping / Branch",
+            render: (r) => (
+              <div>
+                {boMethodCell(r)}
+                {r.branch_name && (
+                  <div className="text-xs text-ink-600/80">{r.branch_name}</div>
+                )}
+              </div>
+            ),
+          },
+          {
+            key: "status",
+            label: "Status",
+            render: (r) =>
+              r.kind === "air" ? (
+                <AirStatusBadge status={canonicalAirStatus(r.status)} />
+              ) : r.kind === "parse_link" ? (
+                <CnStatusBadge status={r.status} />
+              ) : (
+                <StatusBadge label={r.status} indo={r.kind === "indo"} />
+              ),
+          },
+          {
+            key: "pay",
+            label: "Payment",
+            render: (r) => (
+              <div className="whitespace-nowrap">
+                <span
+                  className={`inline-flex rounded-md px-2 py-0.5 text-xs font-bold ${BO_PAY_CLS[r.pay] || BO_PAY_CLS["No fee"]}`}
+                >
+                  {r.pay}
+                </span>
+                {r.paid_at && (
+                  <div className="mt-1 text-xs text-ink-600/80">
+                    {fmtIsoDayTime(r.paid_at)}
+                  </div>
+                )}
+              </div>
+            ),
+          },
+          sizeCol,
+          {
+            key: "amount",
+            label: amountLabel,
+            render: (r) => (
+              <div className="whitespace-nowrap tabular-nums">
+                <div className="font-semibold text-ink-900">
+                  {boMoney(r.amount)}
+                </div>
+                {parse && boN(r.ship_fee) > 0 && (
+                  <div className="text-xs text-ink-600/80">
+                    + {boMoney(r.ship_fee)} shipping
+                  </div>
+                )}
+              </div>
+            ),
+          },
+        ]
+      : [
+          byCol,
+          {
+            key: "orders",
+            label: parse ? "Orders" : "Shipments",
+            render: (r) => (
+              <span className="tabular-nums text-ink-900">
+                {boN(r.orders).toLocaleString()}
+              </span>
+            ),
+          },
+          ...(view === "staff"
+            ? [
+                {
+                  key: "customers",
+                  label: "Customers",
+                  render: (r) => (
+                    <span className="tabular-nums text-ink-900">
+                      {boN(r.customers).toLocaleString()}
+                    </span>
+                  ),
+                },
+              ]
+            : []),
+          sizeCol,
+          ...(parse ? [shipCol] : []),
+          amountCol,
+          moneyCol("paid", "Paid", () => "text-emerald-700"),
+          moneyCol("due", "Unpaid", (r) =>
+            boN(r.due) > 0 ? "font-semibold text-red-600" : "text-ink-900",
+          ),
+          {
+            key: "last",
+            label: "Last order",
+            render: (r) => boSalesDateCell(r.last_at),
+          },
+        ];
+
+  const size = (r) => boN(byKg ? r.weight_kg : r.cbm);
+  const sizeHead = byKg ? "Weight (kg)" : "CBM";
+  return {
+    rpc: "bo_sales_page",
+    file: `order-sale-${service}-${view}`,
+    usesPeriod: true,
+    args: { p_service: service, p_mode: view },
+    Cards: BoSalesCards,
+    fields: [
+      { value: "uid", label: "Customer ID" },
+      { value: "customer", label: "Customer Name" },
+      { value: "phone", label: "Phone" },
+      { value: "order", label: "Order ID" },
+      { value: "tk", label: "Tracking Number" },
+      { value: "staff", label: "Created by" },
+    ],
+    filters: [
+      {
+        key: "date",
+        param: "p_date",
+        placeholder: "Period by",
+        def: "created",
+        noClear: true,
+        options: [
+          { value: "created", label: "Period by created date" },
+          { value: "paid", label: "Period by paid date" },
+          { value: "updated", label: "Period by updated date" },
+        ],
+      },
+      {
+        key: "status",
+        param: "p_status",
+        placeholder: "Status",
+        clearLabel: "All statuses",
+        from: "statuses",
+        label: (v) =>
+          boSalesStatus({
+            status: v,
+            kind:
+              service === "ship_id"
+                ? "indo"
+                : service === "cn"
+                  ? "parse_link"
+                  : service,
+          }),
+      },
+      {
+        key: "pay",
+        param: "p_pay",
+        placeholder: "Payment",
+        clearLabel: "Any payment",
+        options: ["Paid", "Partial", "Unpaid"].map((v) => ({
+          value: v,
+          label: v,
+        })),
+      },
+      ...(service === "air"
+        ? []
+        : [
+            {
+              key: "branch",
+              param: "p_branch",
+              placeholder: "Branch",
+              clearLabel: "All branches",
+              from: "branches",
+              icon: "Warehouse",
+            },
+          ]),
+    ],
+    stats: (st) => [
+      {
+        icon: "DollarSign",
+        color: "#4f46e5",
+        label: parse ? "Total order amount" : "Total shipping fee",
+        value: boMoney(st.amount),
+      },
+      {
+        icon: "CreditCard",
+        color: "#059669",
+        label: "Total paid",
+        value: boMoney(st.paid),
+      },
+      {
+        icon: "TriangleAlert",
+        color: "#dc2626",
+        label: "Not paid yet",
+        value: boMoney(st.due),
+        cls: boN(st.due) > 0 ? "text-red-600" : "",
+        hint: `${boN(st.due_orders)} ${parse ? "order" : "shipment"}${boN(st.due_orders) === 1 ? "" : "s"}`,
+      },
+      {
+        icon: "ShoppingCart",
+        color: "#d97706",
+        label: parse ? "Total orders" : "Total shipments",
+        value: boN(st.orders).toLocaleString(),
+      },
+      {
+        icon: "Users",
+        color: "#7c3aed",
+        label: "Total customers",
+        value: boN(st.customers).toLocaleString(),
+      },
+      parse
+        ? {
+            icon: "Truck",
+            color: "#0891b2",
+            label: "Shipping fee",
+            value: boMoney(st.ship_fee),
+            hint: "Not included in the order amount",
+          }
+        : {
+            icon: "Package",
+            color: "#0891b2",
+            label: byKg ? "Total weight" : "Total CBM",
+            value: byKg ? boKg(st.weight_kg) : boCbm(st.cbm),
+          },
+    ],
+    columns,
+    href: (r) =>
+      view === "orders"
+        ? boOrderHref(r)
+        : view === "customer" && r.customer
+          ? `/customers/${encodeURIComponent(tkCustomerParts(r).id)}`
+          : null,
+    empty: [
+      parse ? "No orders" : "No shipments",
+      "Nothing matches this period and these filters.",
+    ],
+    csvHead:
+      view === "orders"
+        ? [
+            "Order ID",
+            "Tracking Number",
+            "Customer ID",
+            "Customer",
+            "Phone",
+            "Created",
+            "Updated",
+            "Paid at",
+            "Shipping Method",
+            "Branch",
+            "Created by",
+            "Status",
+            "Payment",
+            sizeHead,
+            ...(parse ? ["Shipping fee"] : []),
+            amountLabel,
+            "Paid",
+            "Unpaid",
+          ]
+        : [
+            ...(view === "staff"
+              ? ["Created by"]
+              : ["Customer ID", "Customer", "Phone"]),
+            parse ? "Orders" : "Shipments",
+            ...(view === "staff" ? ["Customers"] : []),
+            sizeHead,
+            ...(parse ? ["Shipping fee"] : []),
+            amountLabel,
+            "Paid",
+            "Unpaid",
+            "Last order",
+          ],
+    csvRow: (r) => {
+      const c = tkCustomerParts(r);
+      const cust = [fmtCustomerId(c.id), c.name, r.phone || ""];
+      const totals = [
+        size(r),
+        ...(parse ? [boN(r.ship_fee)] : []),
+        boN(r.amount),
+        boN(r.paid),
+        boN(r.due),
+      ];
+      return view === "orders"
+        ? [
+            r.order_no,
+            r.tracking,
+            ...cust,
+            fmtIsoDayTime(r.created_at),
+            fmtIsoDayTime(r.updated_at),
+            r.paid_at ? fmtIsoDayTime(r.paid_at) : "",
+            r.shipping_method,
+            r.branch_name || "",
+            r.created_by,
+            boSalesStatus(r),
+            r.pay,
+            ...totals,
+          ]
+        : [
+            ...(view === "staff" ? [r.created_by || "—"] : cust),
+            boN(r.orders),
+            ...(view === "staff" ? [boN(r.customers)] : []),
+            ...totals,
+            fmtIsoDayTime(r.last_at),
+          ];
+    },
+  };
+}
+const BO_SALES_CFG = Object.fromEntries(
+  BO_SALES_TABS.flatMap(([s]) =>
+    BO_SALES_VIEWS.map(([v]) => [`${s}:${v}`, boSalesCfg(s, v)]),
+  ),
+);
+
+function BoSalesReport({ from, to, nonce }) {
+  const [sp, setSp] = useSearchParams();
+  const pick = (list, v) => (list.some(([k]) => k === v) ? v : list[0][0]);
+  const service = pick(BO_SALES_TABS, sp.get("service"));
+  const view = pick(BO_SALES_VIEWS, sp.get("view"));
+  // Data changed or Refresh was pressed: forget the pages of every tab.
+  const seen = useRef(nonce);
+  if (seen.current !== nonce) {
+    seen.current = nonce;
+    for (const k of [...BOL_CACHE.keys()])
+      if (k.startsWith("sales:")) BOL_CACHE.delete(k);
+  }
+  const go = (s, v) =>
+    setSp({ report: "sales", service: s, view: v }, { replace: true });
+  const tabCls = (on) =>
+    `-mb-px inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-1 pb-2.5 pt-1 text-sm font-semibold ${
+      on
+        ? "border-blue-600 text-blue-700"
+        : "border-transparent text-slate-700 hover:text-slate-900"
+    }`;
+  const id = `${service}:${view}`;
+  return (
+    <div className="space-y-4">
+      <div
+        role="tablist"
+        aria-label="Service"
+        className="flex gap-6 overflow-x-auto overflow-y-hidden border-b border-slate-300"
+      >
+        {BO_SALES_TABS.map(([k, label, indo]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={service === k}
+            onClick={() => go(k, view)}
+            className={tabCls(service === k)}
+          >
+            <OriginFlag indo={indo} size={16} />
+            {label}
+          </button>
+        ))}
+      </div>
+      <div
+        role="tablist"
+        aria-label="View"
+        className="flex gap-2 overflow-x-auto"
+      >
+        {BO_SALES_VIEWS.map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={view === k}
+            onClick={() => go(service, k)}
+            className={`h-9 shrink-0 whitespace-nowrap rounded-lg border px-3.5 text-sm font-semibold ${
+              view === k
+                ? "border-blue-600 bg-blue-600 text-white"
+                : "border-slate-300 bg-white text-slate-800 hover:border-slate-400"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <BoListReport
+        key={id}
+        kind={`sales:${id}`}
+        cfg={BO_SALES_CFG[id]}
+        from={from}
+        to={to}
+        nonce={nonce}
+      />
+      <p className="text-xs text-slate-600">
+        Refunded orders are not included.
+      </p>
     </div>
   );
 }
@@ -98562,7 +99921,23 @@ const BO_REPORTS = [
     title: "Finance",
     icon: "DollarSign",
     tone: "#059669",
-    desc: "Top ups, Parse Link and shipping income, refunds, wallet balance and daily top up vs spending.",
+    desc: "Income, refunds, wallet balance and daily top up vs spending.",
+  },
+  {
+    key: "sales",
+    group: "Financial",
+    title: "Order Sale Report",
+    icon: "ShoppingCart",
+    tone: "#4f46e5",
+    desc: "Shipment and Parse Link sales from China and Indonesia.",
+  },
+  {
+    key: "profit",
+    group: "Financial",
+    title: "Profit",
+    icon: "TrendingUp",
+    tone: "#15803d",
+    desc: "Income minus cost, for each of the 4 services.",
   },
   {
     key: "orders",
@@ -98570,7 +99945,7 @@ const BO_REPORTS = [
     title: "Order Completed",
     icon: "CircleCheck",
     tone: "#7c3aed",
-    desc: "Every completed Shipment, Parse Link and AIR Indonesia order, with search, filters and export.",
+    desc: "All completed Shipment, Parse Link and AIR Indonesia orders.",
   },
   {
     key: "unpaid",
@@ -98578,7 +99953,7 @@ const BO_REPORTS = [
     title: "Unpaid Shipping Fees",
     icon: "TriangleAlert",
     tone: "#dc2626",
-    desc: "Shipments still waiting for the shipping fee, with amount due, customer and how long they have waited.",
+    desc: "Shipping fees not paid yet, with amount and days waited.",
   },
   {
     key: "wallet",
@@ -98586,7 +99961,7 @@ const BO_REPORTS = [
     title: "Wallet Transactions",
     icon: "Wallet",
     tone: "#0891b2",
-    desc: "Every top up, payment and refund by type, with search, filters and export.",
+    desc: "Every top up, payment and refund, by type.",
   },
   {
     key: "operations",
@@ -98594,7 +99969,7 @@ const BO_REPORTS = [
     title: "Operations",
     icon: "Truck",
     tone: "#2563eb",
-    desc: "New shipments and Parse Link orders per day, status breakdown, pending deliveries and exceptions.",
+    desc: "New orders per day, status, deliveries and exceptions.",
   },
   {
     key: "stock",
@@ -98602,7 +99977,15 @@ const BO_REPORTS = [
     title: "Warehouse Stock",
     icon: "Warehouse",
     tone: "#ea580c",
-    desc: "Shipments currently held in a warehouse, by stage, shelf and how many days they have waited.",
+    desc: "Shipments in a warehouse, by stage, shelf and days.",
+  },
+  {
+    key: "transit",
+    group: "Operations",
+    title: "Transit Time",
+    icon: "Timer",
+    tone: "#0f766e",
+    desc: "Days in each stage from China and Indonesia, and slow goods.",
   },
   {
     key: "customers",
@@ -98610,15 +99993,15 @@ const BO_REPORTS = [
     title: "Customers",
     icon: "Users",
     tone: "#d97706",
-    desc: "New and active customers, dormant balances, top spenders and highest wallet balances.",
+    desc: "New and active customers, dormant and highest balances.",
   },
   {
     key: "top",
     group: "People",
     title: "Top Customers",
     icon: "Trophy",
-    tone: "#ca8a04",
-    desc: "Full ranking of customers by spending, top up, orders or balance for the chosen period.",
+    tone: "#a16207",
+    desc: "Ranking by spending, top up, orders or balance.",
   },
   {
     key: "staff",
@@ -98626,7 +100009,7 @@ const BO_REPORTS = [
     title: "Staff Activity",
     icon: "History",
     tone: "#475569",
-    desc: "Recorded actions per staff member and the most common actions.",
+    desc: "Actions per staff member and the most common actions.",
   },
 ];
 function BoHub({ reports, onOpen }) {
@@ -98640,7 +100023,7 @@ function BoHub({ reports, onOpen }) {
   const groups = [...new Set(list.map((r) => r.group))];
   return (
     <div className="space-y-5">
-      <div className="flex h-11 max-w-md items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 focus-within:border-blue-500">
+      <div className="flex h-11 max-w-md items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 focus-within:border-blue-500">
         <Search size={16} className="text-slate-400" />
         <input
           value={q}
@@ -98658,15 +100041,9 @@ function BoHub({ reports, onOpen }) {
         </div>
       )}
       {groups.map((g) => (
-        <section
-          key={g}
-          className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
-        >
-          <h2 className="mb-4 flex items-center gap-2.5 text-lg font-bold text-slate-900">
-            <span className="h-5 w-1 rounded-full bg-blue-600" />
-            {g}
-          </h2>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <section key={g} className="pt-1">
+          <h2 className="mb-3 text-base font-bold text-slate-900">{g}</h2>
+          <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
             {list
               .filter((r) => r.group === g)
               .map((r) => {
@@ -98676,24 +100053,26 @@ function BoHub({ reports, onOpen }) {
                     key={r.key}
                     type="button"
                     onClick={() => onOpen(r.key)}
-                    className="group flex min-h-[170px] flex-col rounded-2xl border border-slate-200 bg-white p-5 text-left transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
-                    style={{ "--kc": r.tone }}
+                    className="group flex items-center gap-3.5 rounded-xl border border-slate-300 bg-white p-4 text-left shadow-sm transition hover:border-slate-400 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
                   >
                     <span
-                      className="grid h-12 w-12 place-items-center rounded-xl"
-                      style={{
-                        background: `color-mix(in srgb, ${r.tone} 12%, white)`,
-                        color: r.tone,
-                      }}
+                      className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-white"
+                      style={{ background: r.tone }}
                     >
                       <I size={22} />
                     </span>
-                    <span className="mt-4 text-base font-bold text-slate-900">
-                      {r.title}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-base font-bold text-slate-900">
+                        {r.title}
+                      </span>
+                      <span className="mt-0.5 block text-[13px] font-medium leading-5 text-slate-600">
+                        {r.desc}
+                      </span>
                     </span>
-                    <span className="mt-1 text-sm leading-snug text-slate-500">
-                      {r.desc}
-                    </span>
+                    <Icons.ChevronRight
+                      size={18}
+                      className="shrink-0 text-slate-500 transition-colors group-hover:text-slate-900"
+                    />
                   </button>
                 );
               })}
@@ -98704,14 +100083,157 @@ function BoHub({ reports, onOpen }) {
   );
 }
 
+// Headline numbers above the report cards (RPC bo_headline returns only the
+// blocks this user may see). A card opens the report behind the number.
+function boDelta(value, prev, days) {
+  const span = days === 1 ? "previous day" : `previous ${days} days`;
+  const v = boN(value);
+  const p = boN(prev);
+  if (v === p) return { text: `Same as ${span}`, cls: "text-slate-600" };
+  if (!(p > 0)) return { text: `Nothing in ${span}`, cls: "text-slate-600" };
+  const pct = Math.round((Math.abs(v - p) / p) * 100);
+  return v > p
+    ? { text: `▲ ${pct}% vs ${span}`, cls: "text-emerald-700" }
+    : { text: `▼ ${pct}% vs ${span}`, cls: "text-red-600" };
+}
+function BoHeadlineCards({ d, days, onOpen }) {
+  const cards = [
+    d.collected && {
+      key: "finance",
+      label: "Money collected",
+      value: boMoney(d.collected.value),
+      delta: boDelta(d.collected.value, d.collected.prev, days),
+      hint: "Orders, shipping and delivery fees",
+    },
+    d.orders && {
+      key: "operations",
+      label: "New orders",
+      value: boN(d.orders.value).toLocaleString(),
+      delta: boDelta(d.orders.value, d.orders.prev, days),
+      hint: `${boN(d.orders.shipments)} Shipment · Parse Link: ${boN(d.orders.parse_links)} China, ${boN(d.orders.air_orders)} Indonesia`,
+    },
+    d.unpaid && {
+      key: "unpaid",
+      label: "Unpaid shipping fees",
+      now: true,
+      value: boMoney(d.unpaid.unpaid),
+      valueCls: boN(d.unpaid.unpaid) > 0 ? "text-red-600" : "",
+      delta: {
+        text: `${boN(d.unpaid.shipments)} shipments · ${boN(d.unpaid.customers)} customers`,
+        cls: "text-slate-700",
+      },
+      hint: `Orders waiting payment: ${boMoney(d.unpaid.goods)}`,
+    },
+    d.stock && {
+      key: "stock",
+      label: "In warehouse",
+      now: true,
+      value: boN(d.stock.packages).toLocaleString(),
+      delta: boN(d.stock.waiting_7)
+        ? {
+            text: `${boN(d.stock.waiting_7)} waiting 7+ days`,
+            cls: "text-amber-700",
+          }
+        : { text: "None waiting 7+ days", cls: "text-slate-700" },
+      hint: `Longest wait: ${boN(d.stock.oldest_days)} days`,
+    },
+  ].filter(Boolean);
+  if (!cards.length) return null;
+  return (
+    <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {cards.map((c) => (
+        <button
+          key={c.key}
+          type="button"
+          onClick={() => onOpen(c.key)}
+          className="rounded-xl border border-slate-300 bg-white p-4 text-left shadow-sm transition hover:border-slate-400 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600"
+        >
+          <span className="flex items-center justify-between gap-2 text-sm font-semibold text-slate-700">
+            {c.label}
+            {c.now && (
+              <span className="text-xs font-medium text-slate-500">
+                Right now
+              </span>
+            )}
+          </span>
+          <span
+            className={`mt-1 block text-[28px] font-extrabold leading-9 tabular-nums ${c.valueCls || "text-slate-900"}`}
+          >
+            {c.value}
+          </span>
+          <span
+            className={`mt-1 block text-[13px] font-semibold ${c.delta.cls}`}
+          >
+            {c.delta.text}
+          </span>
+          <span className="mt-0.5 block text-[13px] text-slate-600">
+            {c.hint}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+function BoHeadline({ from, to, onOpen }) {
+  const key = `headline:${from}|${to}`;
+  const [state, setState] = useState({ key: "", data: null, error: "" });
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  const load = async () => {
+    if (!supabase) return;
+    const { data, error } = await supabase.rpc("bo_headline", {
+      p_from: from,
+      p_to: to,
+    });
+    if (keyRef.current !== key) return; // the period changed meanwhile
+    if (!error) BO_CACHE.set(key, data);
+    setState({
+      key,
+      data: error ? null : data,
+      error: error ? error.message || "Could not load the numbers." : "",
+    });
+  };
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  useRealtimeRefresh(BO_TABLES, load, 1500);
+  const d = state.key === key ? state.data : BO_CACHE.get(key);
+  if (state.key === key && state.error)
+    return (
+      <div className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-700">
+        {state.error}
+      </div>
+    );
+  if (!d)
+    return supabase ? (
+      <div
+        className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+        aria-busy="true"
+      >
+        {[0, 1, 2, 3].map((i) => (
+          <div
+            key={i}
+            className="h-[134px] animate-pulse rounded-xl border border-slate-200 bg-slate-100"
+          />
+        ))}
+      </div>
+    ) : null;
+  const days = Math.round((new Date(to) - new Date(from)) / 86400000) + 1;
+  return <BoHeadlineCards d={d} days={days} onOpen={onOpen} />;
+}
+
 // Each report card has its own permission ("report.view" only opens the page).
 const BO_REPORT_PERM = {
   finance: "report.finance",
   orders: "order_completed.view",
+  sales: "report.sales",
+  profit: "report.profit",
   unpaid: "report.unpaid",
   wallet: "report.wallet",
   operations: "report.operations",
   stock: "report.stock",
+  transit: "report.transit",
   customers: "report.customers",
   top: "report.top",
   staff: "report.staff",
@@ -98811,6 +100333,14 @@ function BusinessOverviewPage() {
 
   const f = data?.finance || {};
   const o = data?.operations || {};
+  const opsDaily = useMemo(
+    () =>
+      (data?.operations?.daily || []).map((r) => ({
+        ...r,
+        parse_links: boN(r.cn_orders) + boN(r.air_orders),
+      })),
+    [data],
+  );
   const c = data?.customers || {};
   const st = data?.staff || {};
   const busy = loading || skel;
@@ -98870,24 +100400,32 @@ function BusinessOverviewPage() {
           </div>
         </div>
       ) : (
-        <div className="mb-5">
-          <h1 className="cb-page-title text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
-            Business Overview
-          </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Money in and out, daily operations, customers and staff activity.
-            Choose a report to open it.
-          </p>
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 className="cb-page-title text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
+              Business Overview
+            </h1>
+            <p className="mt-1 text-sm text-slate-500">
+              Money in and out, daily operations, customers and staff activity.
+              Choose a report to open it.
+            </p>
+          </div>
+          <DateRangeFilter label="Period" value={range} onChange={setRange} />
         </div>
       )}
 
       {!tab ? (
-        <BoHub
-          reports={BO_REPORTS.filter((r) => canReport(r.key))}
-          onOpen={setTab}
-        />
+        <>
+          <BoHeadline from={from} to={to} onOpen={setTab} />
+          <BoHub
+            reports={BO_REPORTS.filter((r) => canReport(r.key))}
+            onOpen={setTab}
+          />
+        </>
       ) : tab === "orders" ? (
         <OrderCompletedTab from={from} to={to} nonce={ocNonce} />
+      ) : tab === "sales" ? (
+        <BoSalesReport from={from} to={to} nonce={ocNonce} />
       ) : BO_LIST_KINDS.includes(tab) ? (
         <BoListReport
           key={tab}
@@ -98906,7 +100444,7 @@ function BusinessOverviewPage() {
         <div key={tab} className="bo-fade space-y-4">
           {tab === "finance" && (
             <>
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
                 <BoKpi
                   label="Top Up (net)"
                   tone="green"
@@ -98917,18 +100455,28 @@ function BusinessOverviewPage() {
                   label="Parse Link Paid"
                   tone="blue"
                   value={boMoney(f.cn_paid)}
-                  hint={`${f.cn_paid_count || 0} Parse Link orders`}
+                  hint={`${f.cn_paid_count || 0} orders from China`}
                 />
                 <BoKpi
-                  label="Parse Link Service Fee"
+                  label="Parse Link Indonesia Paid"
+                  tone="blue"
+                  value={boMoney(f.air_paid)}
+                  hint={`${f.air_paid_count || 0} orders from Indonesia`}
+                />
+                <BoKpi
+                  label="Service Fee"
                   tone="green"
-                  value={boMoney(f.cn_service_fee)}
-                  hint="Earned from paid Parse Link orders"
+                  value={boMoney(
+                    boN(f.cn_service_fee) + boN(f.air_service_fee),
+                  )}
+                  hint={`China ${boMoney(f.cn_service_fee)} · Indonesia ${boMoney(f.air_service_fee)}`}
                 />
                 <BoKpi
                   label="Shipping Fee Collected"
-                  value={boMoney(f.shipping_collected)}
-                  hint="Shipments paid in period"
+                  value={boMoney(
+                    boN(f.shipping_collected) + boN(f.air_shipping_collected),
+                  )}
+                  hint={`Shipments ${boMoney(f.shipping_collected)} · ${PKG_TYPE.AIR} ${boMoney(f.air_shipping_collected)}`}
                 />
                 <BoKpi
                   label="Delivery Fees"
@@ -98938,8 +100486,8 @@ function BusinessOverviewPage() {
                 <BoKpi
                   label="Refunded"
                   tone="red"
-                  value={boMoney(f.cn_refunded)}
-                  hint="Parse Link order refunds"
+                  value={boMoney(boN(f.cn_refunded) + boN(f.air_refunded))}
+                  hint={`China ${boMoney(f.cn_refunded)} · Indonesia ${boMoney(f.air_refunded)}`}
                 />
                 <BoKpi
                   label="Customer Wallet Balance"
@@ -98950,8 +100498,10 @@ function BusinessOverviewPage() {
                 <BoKpi
                   label="Shipping Unpaid"
                   tone="red"
-                  value={boMoney(f.shipping_unpaid)}
-                  hint={`${f.shipping_unpaid_count || 0} shipments (now)`}
+                  value={boMoney(
+                    boN(f.shipping_unpaid) + boN(f.air_shipping_unpaid),
+                  )}
+                  hint={`${boN(f.shipping_unpaid_count) + boN(f.air_shipping_unpaid_count)} shipments (now)`}
                 />
               </div>
               <div className="grid gap-4 lg:grid-cols-3">
@@ -99002,7 +100552,7 @@ function BusinessOverviewPage() {
 
           {tab === "operations" && (
             <>
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <BoKpi
                   label="New Shipments"
                   tone="blue"
@@ -99012,6 +100562,11 @@ function BusinessOverviewPage() {
                   label="New Parse Link Orders"
                   tone="blue"
                   value={o.new_cn_orders ?? 0}
+                />
+                <BoKpi
+                  label="New Parse Link Indonesia"
+                  tone="blue"
+                  value={o.new_air_orders ?? 0}
                 />
                 <BoKpi
                   label="Delivered"
@@ -99033,20 +100588,20 @@ function BusinessOverviewPage() {
                 <BoKpi
                   label="Waiting > 7 days"
                   tone="red"
-                  value={o.aging_wh ?? 0}
+                  value={boN(o.aging_wh) + boN(o.aging_air)}
                   hint="Shipments at warehouse, no update"
                 />
               </div>
               <BoCard title="New Shipments vs Parse Link Orders per Day">
                 <BoDaily
-                  rows={o.daily || []}
+                  rows={opsDaily}
                   a="packages"
-                  b="cn_orders"
+                  b="parse_links"
                   aLabel="Shipments"
-                  bLabel="Parse Link orders"
+                  bLabel="Parse Link orders (China + Indonesia)"
                 />
               </BoCard>
-              <div className="grid gap-4 lg:grid-cols-3">
+              <div className="grid gap-4 lg:grid-cols-2">
                 <BoCard title="Shipments by Status (now)">
                   <BoBars
                     rows={(o.packages_by_status || []).map((r) => ({
@@ -99066,6 +100621,15 @@ function BusinessOverviewPage() {
                       return [...m].map(([label, count]) => ({ label, count }));
                     })()}
                     color="bg-violet-500"
+                  />
+                </BoCard>
+                <BoCard title="Parse Link Indonesia by Status (now)">
+                  <BoBars
+                    rows={(o.air_by_status || []).map((r) => ({
+                      ...r,
+                      label: canonicalAirStatus(r.status),
+                    }))}
+                    color="bg-amber-500"
                   />
                 </BoCard>
                 <BoCard title="Deliveries by Status (now)">
