@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.26";
+const APP_VERSION = "1.0.27";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -47493,7 +47493,7 @@ const CUSTOMER_FEATURES = [
     key: "wallet_online_topup",
     label: "Online top up (ABA PayWay)",
     kh: "បញ្ចូលទឹកប្រាក់តាមអនឡាញ (ABA PayWay)",
-    desc: "Top Up button in My Wallet: customers add money with ABA Pay / KHQR. Keep OFF until ABA PayWay is configured and approved.",
+    desc: "Top Up button in My Wallet: customers add money with ABA Pay / KHQR. Keep OFF while ABA PayWay is in sandbox: test accounts see the button anyway.",
   },
   {
     group: "Wallet & Payment",
@@ -47662,6 +47662,9 @@ function isCustomerFeatureOn(key) {
   // Fail closed while remote permissions are loading or if RLS/table access
   // fails. Core Home/Profile remain available so the customer is not locked out.
   if (supabase && customerFeatureStore.serverStatus !== "ready") return false;
+  // ABA PayWay sandbox: test accounts see Top Up while it is OFF for everyone.
+  if (key === "wallet_online_topup" && customerFeatureStore.sandboxTopup)
+    return true;
   if (customerFeatureStore.disabled[key]) return false;
   const role = findCustomerRole(customerFeatureStore.role);
   return !(role && role.denied.includes(key));
@@ -47686,12 +47689,36 @@ function useCustomerRoles() {
 }
 // true = customer_features table reachable; roles table status is kept in
 // customerFeatureStore.rolesServer.
+// Is the signed-in customer an ABA PayWay sandbox test account? Asked once per
+// login; the payment-gateway Edge Function checks the same list again itself.
+let sandboxTopupFor = null;
+async function syncSandboxTopup() {
+  try {
+    const { data: s } = await supabase.auth.getSession();
+    const uid = s.session?.user?.id || null;
+    if (uid === sandboxTopupFor) return;
+    let on = false;
+    if (uid) {
+      const { data, error } = await supabase.rpc("payment_sandbox_tester");
+      if (error) return; // try again on the next sync
+      on = data === true;
+    }
+    sandboxTopupFor = uid;
+    if (!!customerFeatureStore.sandboxTopup !== on) {
+      customerFeatureStore.sandboxTopup = on;
+      notifyCustomerFeatures();
+    }
+  } catch {
+    /* offline: the next sync tries again */
+  }
+}
 async function syncCustomerFeaturesFromServer() {
   if (!supabase) {
     customerFeatureStore.serverStatus = "local";
     customerFeatureStore.serverError = "";
     return false;
   }
+  void syncSandboxTopup();
   let featureOk = false;
   let rolesOk = false;
   let featureError = null;
