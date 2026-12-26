@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.29";
+const APP_VERSION = "1.0.35";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -6937,6 +6937,7 @@ const NAV_SECTIONS = [
     label: "Customers",
     items: [
       { label: "Customers", icon: "Users", path: "/customers" },
+      { label: "Customer Value", icon: "Crown", path: "/customer-value" },
       { label: "Devices", icon: "Smartphone", path: "/devices" },
       {
         label: "Customer ID Transfer",
@@ -7194,6 +7195,8 @@ const PERMISSION_GROUPS = [
       ...crudPerms("customer_account", "Customer Account"),
       ...crudPerms("customer_address", "Customer Address"),
       ["customer_transfer.view", "View Customer ID Transfer"],
+      ["customer_value.view", "Customer Value: view levels & rates"],
+      ["customer_value.manage", "Customer Value: change levels & rates"],
     ],
   },
   {
@@ -7431,6 +7434,7 @@ const PATH_VIEW = {
   "/customer-addresses": "customer_address.view",
   "/customer-transfer": "customer_transfer.view",
   "/deleted-accounts": "customer.view",
+  "/customer-value": "customer_value.view",
   "/customer-recovery": "customer.recovery.view",
   "/orders": "order.view",
   "/cn-orders": "cn_order.view",
@@ -9182,14 +9186,129 @@ const gatedStageOf = (p, status) =>
   (isIndoPkg(p) ? INDO_VERIFY_GATED_STAGES : VERIFY_GATED_STAGES)[status];
 // Indonesia freight = max(KG, minimum KG) × AIR Indonesia rate (the same
 // setting as the AIR Indonesia buying service).
-function indoShipQuote(weight) {
+// ---- Customer Value prices (sql/part60, 61) -------------------------------
+// Price order: customer special rate > level rate > Settings. The map only
+// holds customers whose price differs from Settings. Loaded by the staff
+// forms that price a parcel (useCustomerRates); never in the customer app.
+const CUSTOMER_RATES = { map: null, error: false, at: 0, pending: null };
+function loadCustomerRates(force = false) {
+  if (!supabase) return Promise.resolve();
+  if (CUSTOMER_RATES.pending) return CUSTOMER_RATES.pending;
+  if (!force && CUSTOMER_RATES.map && Date.now() - CUSTOMER_RATES.at < 15000)
+    return Promise.resolve();
+  CUSTOMER_RATES.pending = (async () => {
+    try {
+      const { data, error } = await supabase.rpc("customer_rates_map");
+      if (error) throw error;
+      CUSTOMER_RATES.map = data || {};
+      CUSTOMER_RATES.at = Date.now();
+      CUSTOMER_RATES.error = false;
+    } catch (err) {
+      CUSTOMER_RATES.error = true;
+      console.error("[Customer Value] rates load failed", err);
+    } finally {
+      CUSTOMER_RATES.pending = null;
+      window.dispatchEvent(new Event("cb-customer-rates"));
+    }
+  })();
+  return CUSTOMER_RATES.pending;
+}
+// Re-renders the form when the prices arrive or change.
+function useCustomerRates(active = true) {
+  const [, bump] = useState(0);
+  useEffect(() => {
+    if (!active) return undefined;
+    const on = () => bump((n) => n + 1);
+    window.addEventListener("cb-customer-rates", on);
+    loadCustomerRates();
+    return () => window.removeEventListener("cb-customer-rates", on);
+  }, [active]);
+  useRealtimeRefresh(
+    active
+      ? [
+          "customer_levels",
+          "customer_value_overrides",
+          "packages",
+          "cn_orders",
+          "air_orders",
+        ]
+      : [],
+    () => loadCustomerRates(true),
+  );
+}
+// { value } = the customer's own price, {} = use Settings, { wait } = not
+// loaded yet: the caller must not price with a guess.
+function customerRate(customerId, key) {
+  if (!customerId || !supabase) return {};
+  if (!CUSTOMER_RATES.map)
+    return {
+      wait: CUSTOMER_RATES.error
+        ? "Could not load this customer's prices. Check the connection, then close and open this form again."
+        : "Loading this customer's prices…",
+    };
+  const raw = CUSTOMER_RATES.map[customerId]?.[key];
+  const v = Number(raw);
+  // KG per CBM and the AIR minimum may be 0 (= off for this customer).
+  if (raw != null && v === 0 && /^kg_cbm_|^air_indo_min$/.test(key))
+    return { value: 0 };
+  return v > 0 ? { value: v } : {};
+}
+// The customer's own service fee ("cn_fee" | "air_fee"): { rule } or {} / { wait }.
+function customerFee(customerId, key) {
+  const { wait } = customerRate(customerId, key);
+  if (wait) return { wait };
+  const f = customerId ? CUSTOMER_RATES.map?.[customerId]?.[key] : null;
+  if (!f) return {};
+  return {
+    rule: {
+      mode: f.mode === "fixed" ? "fixed" : "pct",
+      value: Number(f.value) || 0,
+    },
+  };
+}
+const kgCbmKey = (method) =>
+  normShipMethod(method) === "Sea" ? "kg_cbm_sea" : "kg_cbm_land";
+// S / M / L price: the rate already paid > customer price > Settings.
+function sizePrice(size, customerId, lock) {
+  if (lock?.method === "Fixed Size" && lock.sizeClass === size)
+    return { value: lock.rate };
+  const own = customerRate(customerId, `size_${String(size).toLowerCase()}`);
+  const s = getSystemSettings().shipping || DEFAULT_SYSTEM_SETTINGS.shipping;
+  return own.value
+    ? own
+    : { value: Number(s.sizeRates?.[size] || 0), wait: own.wait };
+}
+const cargoRateKey = (type, method) =>
+  `${type === "Sensitive" ? "sensitive" : "normal"}_${normShipMethod(method) === "Sea" ? "sea" : "land"}`;
+// Who the parcel belongs to. Once money was collected the rate it was charged
+// at is kept, so a later level change never re-prices a paid parcel.
+function pkgRateArgs(pkg) {
+  const lock =
+    Number(pkg?.paid_amount) > 0 && Number(pkg?.rate) > 0
+      ? {
+          method: pkg.pricing_method,
+          rate: Number(pkg.rate),
+          cargoType: pkg.cargo_type,
+          sizeClass: pkg.size_class,
+        }
+      : null;
+  return { customerId: pkg?.customer_id || null, lock };
+}
+function indoShipQuote(weight, customerId = null, lock = null) {
   const s = getSystemSettings().shipping || {};
-  const rate = Number(s.airIndoRatePerKg) || 0;
-  const minKg = Number(s.airIndoMinKg) || 0;
+  const own =
+    lock?.method === "Air Weight"
+      ? { value: lock.rate }
+      : customerRate(customerId, "air_indo_kg");
+  const rate = own.value || Number(s.airIndoRatePerKg) || 0;
+  const minKg =
+    customerRate(customerId, "air_indo_min").value ??
+    (Number(s.airIndoMinKg) || 0);
   const kg = Number(weight);
   const base = { rate, minKg, cbm: null, cargoType: null, packageType: null };
   if (!(kg > 0))
     return { ...base, ok: false, message: "Air freight needs a Weight (KG)" };
+  if (own.wait) return { ...base, ok: false, wait: true, message: own.wait };
   if (!(rate > 0))
     return {
       ...base,
@@ -9489,8 +9608,10 @@ function calcFreight({
   weight,
   shippingMethod,
   indo = false,
+  customerId = null,
+  lock = null,
 }) {
-  if (indo) return indoShipQuote(weight);
+  if (indo) return indoShipQuote(weight, customerId, lock);
   const cbm = computeCbm(length, width, height);
   const policy =
     getSystemSettings().shipping || DEFAULT_SYSTEM_SETTINGS.shipping;
@@ -9501,7 +9622,12 @@ function calcFreight({
     const kg = Number(weight);
     if (!(kg > 0))
       return { ok: false, message: "Air freight needs a Weight (KG)", cbm };
-    const airRate = Number(policy.airRatePerKg || 0);
+    const own =
+      lock?.method === "Air Weight"
+        ? { value: lock.rate }
+        : customerRate(customerId, "air_cn_kg");
+    if (own.wait) return { ok: false, wait: true, message: own.wait, cbm };
+    const airRate = own.value || Number(policy.airRatePerKg || 0);
     if (!(airRate > 0))
       return {
         ok: false,
@@ -9528,7 +9654,8 @@ function calcFreight({
   if (effectivePackageType === "small_package") {
     if (!["S", "M", "L"].includes(sizeClass))
       return { ok: false, message: "Please select Size S, M or L", cbm };
-    const rate = Number(policy.sizeRates?.[sizeClass] || 0);
+    const { value: rate, wait } = sizePrice(sizeClass, customerId, lock);
+    if (wait) return { ok: false, wait: true, message: wait, cbm };
     if (!(rate >= 0))
       return {
         ok: false,
@@ -9562,7 +9689,13 @@ function calcFreight({
   const cargoPolicy =
     (policy.cargoPolicies || DEFAULT_CARGO_POLICIES)[type] ||
     DEFAULT_CARGO_POLICIES[type];
-  const rate = Number(cargoPolicy.cbmRate || 0);
+  const own =
+    lock?.method === "CBM" &&
+    (lock.cargoType === "Sensitive") === (type === "Sensitive")
+      ? { value: lock.rate }
+      : customerRate(customerId, cargoRateKey(type, shippingMethod));
+  if (own.wait) return { ok: false, wait: true, message: own.wait, cbm };
+  const rate = own.value || Number(cargoPolicy.cbmRate || 0);
   if (!(rate > 0))
     return { ok: false, message: `${type} CBM rate is not configured`, cbm };
 
@@ -9572,7 +9705,9 @@ function calcFreight({
   // weight is heavier than the volume, chargeable CBM = actual KG ÷ KG per
   // CBM. Otherwise chargeable CBM = actual volume (L × W × H).
   // Minimum Freight is a SPECIAL RULE and is OFF by default.
-  const kgPerCbm = Number(cargoPolicy.kgPerCbm || 0);
+  const ownKg = customerRate(customerId, kgCbmKey(shippingMethod));
+  if (ownKg.wait) return { ok: false, wait: true, message: ownKg.wait, cbm };
+  const kgPerCbm = ownKg.value ?? Number(cargoPolicy.kgPerCbm || 0);
   const kg = Number(weight);
   const weightCbm = kgPerCbm > 0 && kg > 0 ? kg / kgPerCbm : null;
   const byWeight = weightCbm != null && weightCbm > cbm;
@@ -9614,12 +9749,20 @@ const blankExtraParcel = () => ({
 });
 function calcExtraParcels(
   list,
-  { cargoType, shippingMethod, indo = false } = {},
+  {
+    cargoType,
+    shippingMethod,
+    indo = false,
+    customerId = null,
+    lock = null,
+  } = {},
 ) {
   const rows = (list || []).map((x) => {
     const c = calcFreight({
       shippingMethod,
       indo,
+      customerId,
+      lock,
       cargoType: cargoType || "Normal",
       packageType: x.package_type,
       sizeClass: x.size_class,
@@ -9671,8 +9814,20 @@ function extraPartsOf(pkg) {
   return Array.isArray(pkg?.extra_parcels) ? pkg.extra_parcels : [];
 }
 
-function ExtraParcelsEditor({ value, onChange, cargoType, shippingMethod }) {
-  const res = calcExtraParcels(value, { cargoType, shippingMethod });
+function ExtraParcelsEditor({
+  value,
+  onChange,
+  cargoType,
+  shippingMethod,
+  customerId,
+  lock,
+}) {
+  const res = calcExtraParcels(value, {
+    cargoType,
+    shippingMethod,
+    customerId,
+    lock,
+  });
   const set = (i, patch) =>
     onChange(value.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const F =
@@ -9787,10 +9942,7 @@ function ExtraParcelsEditor({ value, onChange, cargoType, shippingMethod }) {
                   <label className={L}>Size</label>
                   <div className="grid grid-cols-3 gap-2">
                     {["S", "M", "L"].map((z) => {
-                      const rate = (
-                        getSystemSettings().shipping ||
-                        DEFAULT_SYSTEM_SETTINGS.shipping
-                      ).sizeRates?.[z];
+                      const rate = sizePrice(z, customerId, lock).value;
                       return (
                         <button
                           key={z}
@@ -14133,7 +14285,14 @@ function PhotoUploader({
 // calculation card. Everything recomputes on each change; only roles in
 // FREIGHT_OVERRIDE_ROLES can override the final fee.
 // Cargo-type picker (Normal / Sensitive) as selectable cards with CBM rate.
-function CargoPicker({ value, onChange, labelOf }) {
+function CargoPicker({
+  value,
+  onChange,
+  labelOf,
+  shippingMethod,
+  customerId,
+  lock,
+}) {
   const shipping =
     getSystemSettings().shipping || DEFAULT_SYSTEM_SETTINGS.shipping;
   const cur = shipping.currency || "USD";
@@ -14169,7 +14328,13 @@ function CargoPicker({ value, onChange, labelOf }) {
                 {labelOf ? labelOf(t) : `${t} Cargo`}
               </span>
               <span className="block text-lg font-bold text-[#2563EB]">
-                {fmtR(cargoPolicyFor(t, shipping).cbmRate)}
+                {fmtR(
+                  (lock?.method === "CBM" &&
+                  (lock.cargoType === "Sensitive") === (t === "Sensitive")
+                    ? lock.rate
+                    : customerRate(customerId, cargoRateKey(t, shippingMethod))
+                        .value) || cargoPolicyFor(t, shipping).cbmRate,
+                )}
                 <span className="ml-1 text-xs font-medium text-ink-600/60">
                   / CBM
                 </span>
@@ -14247,10 +14412,9 @@ function TypePicker({ value, onChange, small, dim }) {
 // Package-size picker (Small / Medium / Large) shown as selectable cards with
 // the configured fixed price, used by every Small Package form.
 const SIZE_PICK_NAMES = { S: "Small", M: "Medium", L: "Large" };
-function SizePicker({ value, onChange, rates, currency }) {
+function SizePicker({ value, onChange, customerId, lock, currency }) {
   const shipping =
     getSystemSettings().shipping || DEFAULT_SYSTEM_SETTINGS.shipping;
-  const r = rates || shipping.sizeRates || {};
   const cur = currency || shipping.currency || "USD";
   const fmtP = (n) => {
     const v = Number(n);
@@ -14284,7 +14448,7 @@ function SizePicker({ value, onChange, rates, currency }) {
                 {SIZE_PICK_NAMES[z]}
               </span>
               <span className="block text-xl font-bold text-[#2563EB]">
-                {fmtP(r[z])}
+                {fmtP(sizePrice(z, customerId, lock).value)}
               </span>
             </span>
             {on && (
@@ -14411,6 +14575,8 @@ function CargoCalculator({
               </label>
               <CargoPicker
                 value={form.cargoType}
+                customerId={form.customer?.id}
+                shippingMethod={form.shippingMethod}
                 onChange={selectCargoType}
                 labelOf={(t) => tr(`${t} Cargo`, `ទំនិញ${tr.v(t)}`)}
               />
@@ -14425,7 +14591,7 @@ function CargoCalculator({
               <SizePicker
                 value={form.sizeClass}
                 onChange={(z) => setForm((f) => ({ ...f, sizeClass: z }))}
-                rates={cargoPolicy.sizeRates}
+                customerId={form.customer?.id}
               />
             </div>
           ) : (
@@ -14743,6 +14909,7 @@ function CreatePackageModal({
   const navigate = useNavigate();
   const canOverride = hasPermission(user, "tk.freight_override");
   const tr = useAdminTr();
+  useCustomerRates(open);
 
   const [f, setF] = useState(() => blankInboundForm(user));
   const [photos, setPhotos] = useState([]);
@@ -14964,11 +15131,14 @@ function CreatePackageModal({
       String(w.type || "").toLowerCase() === "indonesia" &&
       String(w.status || "").toLowerCase() === "active",
   );
-  const calc = isIndo ? indoShipQuote(f.weight) : calcFreight(f);
+  const calc = isIndo
+    ? indoShipQuote(f.weight, f.customer?.id)
+    : calcFreight({ ...f, customerId: f.customer?.id });
   const isAirNow = isIndo || normShipMethod(f.shippingMethod) === "Air";
   const extraRes = calcExtraParcels(isAirNow ? [] : extras, {
     cargoType: f.cargoType,
     shippingMethod: f.shippingMethod,
+    customerId: f.customer?.id,
   });
   const overrideNum = Number(override.value);
   const finalFee = !calc.ok
@@ -15895,6 +16065,7 @@ function CreatePackageModal({
                   onChange={setExtras}
                   cargoType={f.cargoType}
                   shippingMethod={f.shippingMethod}
+                  customerId={f.customer?.id}
                 />
               )}
             </section>
@@ -16184,6 +16355,7 @@ function VerifyScanModal({
     [allPkgs],
   );
   const { user } = useAuth();
+  useCustomerRates(!!open);
   const canRemeasure = allowRemeasure && hasPermission(user, "tk.remeasure");
   const [edit, setEdit] = useState(false);
   const [dims, setDims] = useState({
@@ -16298,6 +16470,7 @@ function VerifyScanModal({
     ? calcFreight({
         shippingMethod: shipMethod,
         indo: isIndoPkg(pkg),
+        ...pkgRateArgs(pkg),
         cargoType: dims.cargoType,
         packageType: dims.packageType,
         sizeClass: dims.sizeClass,
@@ -16310,6 +16483,7 @@ function VerifyScanModal({
   const arrExtra = calcExtraParcels(isAir ? [] : dims.extras || [], {
     cargoType: dims.cargoType,
     shippingMethod: shipMethod,
+    ...pkgRateArgs(pkg),
   });
 
   const failMsg = (m) => {
@@ -16708,6 +16882,8 @@ function VerifyScanModal({
                       <label className={LABEL_CLS}>Cargo Type</label>
                       <CargoPicker
                         value={dims.cargoType}
+                        shippingMethod={shipMethod}
+                        {...pkgRateArgs(pkg)}
                         onChange={(t) =>
                           setDims((d) => ({ ...d, cargoType: t }))
                         }
@@ -16759,6 +16935,7 @@ function VerifyScanModal({
                   <div>
                     <label className={LABEL_CLS}>Package Size</label>
                     <SizePicker
+                      {...pkgRateArgs(pkg)}
                       value={dims.sizeClass}
                       onChange={(z) => setDims((d) => ({ ...d, sizeClass: z }))}
                     />
@@ -16791,6 +16968,7 @@ function VerifyScanModal({
                     onChange={(v) => setDims((d) => ({ ...d, extras: v }))}
                     cargoType={dims.cargoType}
                     shippingMethod={shipMethod}
+                    {...pkgRateArgs(pkg)}
                   />
                 )}
                 <div>
@@ -22466,6 +22644,8 @@ const JZ_RT_TABLES = [
   "customers",
   "customer_addresses",
   "customer_devices",
+  "customer_levels",
+  "customer_value_overrides",
   "users",
   "audit_logs",
   "air_orders",
@@ -24097,6 +24277,66 @@ html.cb-admin-km .leading-tight,html.cb-admin-km .leading-snug,html.cb-admin-km 
 // Extra English → Khmer strings (kept apart from ADMIN_KM so it can grow
 // freely). Used by the page-wide Khmer translator below.
 const ADMIN_KM_EXTRA = {
+  "Not set": "មិនទាន់កំណត់",
+  "Create Level": "បង្កើតកម្រិត",
+  "Update Level": "ធ្វើបច្ចុប្បន្នភាពកម្រិត",
+  "Create Customer Configuration": "បង្កើតការកំណត់អតិថិជន",
+  "Update Customer Configuration": "ធ្វើបច្ចុប្បន្នភាពការកំណត់អតិថិជន",
+  "Price per CBM (China)": "តម្លៃក្នុង 1 CBM (ចិន)",
+  "KG per CBM (China, 0 = off)": "KG ក្នុង 1 CBM (ចិន, 0 = បិទ)",
+  "KG/CBM (Land)": "KG/CBM (គោក)",
+  "KG/CBM (Sea)": "KG/CBM (សមុទ្រ)",
+  "AIR price": "តម្លៃ AIR",
+  "AIR Indonesia minimum KG": "AIR ឥណ្ឌូនេស៊ី KG អប្បបរមា",
+  "AIR China / KG": "AIR ចិន / KG",
+  "Yuan per 1 USD": "យន់ ក្នុង 1 USD",
+  "Rupiah per 1 USD": "រូពី ក្នុង 1 USD",
+  "Service Fee: Parse Link": "Service Fee៖ Parse Link",
+  "Service Fee: AIR Indonesia": "Service Fee៖ AIR ឥណ្ឌូនេស៊ី",
+  "Level created": "បានបង្កើតកម្រិត",
+  "Customer added": "បានបន្ថែមអតិថិជន",
+  "Level deleted": "បានលុបកម្រិត",
+  "Custom settings removed": "បានដកការកំណត់ Custom",
+  "Delete level": "លុបកម្រិត",
+  "Remove custom settings": "ដកការកំណត់ Custom",
+  "Delete this level?": "លុបកម្រិតនេះ?",
+  "Remove this customer's custom settings?":
+    "ដកការកំណត់ Custom របស់អតិថិជននេះ?",
+  "Customers in this level move to the level below it.":
+    "អតិថិជនក្នុងកម្រិតនេះ នឹងទៅកម្រិតខាងក្រោម។",
+  "The customer goes back to the automatic level and prices. A customer who has not paid anything leaves the list.":
+    "អតិថិជននឹងត្រឡប់ទៅកម្រិត និងតម្លៃស្វ័យប្រវត្តិ។ អតិថិជនដែលមិនទាន់បង់ប្រាក់ នឹងចេញពីបញ្ជី។",
+  "This customer is already in the list. Saving updates their settings.":
+    "អតិថិជននេះមានក្នុងបញ្ជីរួចហើយ។ ការរក្សាទុកនឹងកែការកំណត់របស់គាត់។",
+  "The list shows customers who have paid us, plus customers added with Create.":
+    "បញ្ជីបង្ហាញអតិថិជនដែលបានបង់ប្រាក់ និងអតិថិជនដែលបានបន្ថែមតាម Create។",
+  "Blue prices are custom, the others come from Settings. Changes apply to new orders and new or re-measured parcels only.":
+    "តម្លៃពណ៌ខៀវជាតម្លៃ Custom ក្រៅពីនោះយកពី Settings។ ការកែប្រែមានប្រសិទ្ធភាពលើការបញ្ជាទិញថ្មី និងទំនិញថ្មី ឬទំនិញដែលវាស់ឡើងវិញប៉ុណ្ណោះ។",
+  "Customer price": "តម្លៃអតិថិជន",
+  "Use customer price": "ប្រើតម្លៃអតិថិជន",
+  Custom: "Custom",
+  "Customer Value": "កម្រិតអតិថិជន",
+  Levels: "កម្រិត",
+  "All levels": "គ្រប់កម្រិត",
+  "Paid amount": "ប្រាក់បានបង់",
+  "CBM Normal (Land)": "CBM ធម្មតា (គោក)",
+  "CBM Normal (Sea)": "CBM ធម្មតា (សមុទ្រ)",
+  "CBM Sensitive (Land)": "CBM រសើប (គោក)",
+  "CBM Sensitive (Sea)": "CBM រសើប (សមុទ្រ)",
+  "AIR Indonesia / KG": "AIR ឥណ្ឌូនេស៊ី / KG",
+  "Set by staff": "កំណត់ដោយបុគ្គលិក",
+  "Search ID, name or phone": "ស្វែងរក ID ឈ្មោះ ឬលេខទូរស័ព្ទ",
+  "Automatic (by paid amount)": "ស្វ័យប្រវត្តិ (តាមប្រាក់បានបង់)",
+  "Level name": "ឈ្មោះកម្រិត",
+  "Starts at (USD)": "ចាប់ពី (USD)",
+  "Level saved": "បានរក្សាទុកកម្រិត",
+  "Customer saved": "បានរក្សាទុកអតិថិជន",
+  "Paid amount is what the customer has really paid for shipping, Parse Link and AIR, minus refunds. Top-ups are not counted.":
+    "ប្រាក់បានបង់ គឺប្រាក់ដែលអតិថិជនបានបង់ពិតសម្រាប់ថ្លៃដឹក Parse Link និង AIR ដកប្រាក់ Refund។ ប្រាក់ Top up មិនរាប់ទេ។",
+  "Grey prices come from Settings. Changes apply to new or re-measured parcels only.":
+    "តម្លៃពណ៌ប្រផេះយកពី Settings។ ការកែប្រែមានប្រសិទ្ធភាពលើទំនិញថ្មី ឬទំនិញដែលវាស់ឡើងវិញប៉ុណ្ណោះ។",
+  "Leave a price empty to use the grey one.":
+    "ទុកប្រអប់ទទេ ដើម្បីប្រើតម្លៃពណ៌ប្រផេះ។",
   selected: "បានជ្រើស",
   "Complete AIR Orders": "បញ្ចប់ការបញ្ជាទិញ AIR",
   "Complete Parse Link Orders": "បញ្ចប់ការបញ្ជាទិញ Parse Link",
@@ -25592,6 +25832,66 @@ const ADMIN_KM_DOM = {
   "Outbound Origin": "ទំនិញបានដឹកចេញពីឃ្លាំង",
 };
 const ADMIN_ZH = {
+  "Not set": "未设置",
+  "Create Level": "新建等级",
+  "Update Level": "更新等级",
+  "Create Customer Configuration": "新建客户配置",
+  "Update Customer Configuration": "更新客户配置",
+  "Price per CBM (China)": "每 CBM 价格（中国）",
+  "KG per CBM (China, 0 = off)": "每 CBM 的 KG（中国，0 = 关闭）",
+  "KG/CBM (Land)": "KG/CBM（陆运）",
+  "KG/CBM (Sea)": "KG/CBM（海运）",
+  "AIR price": "空运价格",
+  "AIR Indonesia minimum KG": "印尼空运最低 KG",
+  "AIR China / KG": "中国空运 / KG",
+  "Yuan per 1 USD": "人民币 / 1 USD",
+  "Rupiah per 1 USD": "印尼盾 / 1 USD",
+  "Service Fee: Parse Link": "服务费：Parse Link",
+  "Service Fee: AIR Indonesia": "服务费：印尼 AIR",
+  "Level created": "等级已创建",
+  "Customer added": "客户已添加",
+  "Level deleted": "等级已删除",
+  "Custom settings removed": "自定义设置已移除",
+  "Delete level": "删除等级",
+  "Remove custom settings": "移除自定义设置",
+  "Delete this level?": "删除此等级？",
+  "Remove this customer's custom settings?": "移除该客户的自定义设置？",
+  "Customers in this level move to the level below it.":
+    "该等级的客户将移至下一级。",
+  "The customer goes back to the automatic level and prices. A customer who has not paid anything leaves the list.":
+    "客户恢复自动等级和价格。未付款的客户将从列表中移除。",
+  "This customer is already in the list. Saving updates their settings.":
+    "该客户已在列表中，保存将更新其设置。",
+  "The list shows customers who have paid us, plus customers added with Create.":
+    "列表显示已付款的客户，以及通过“新建”添加的客户。",
+  "Blue prices are custom, the others come from Settings. Changes apply to new orders and new or re-measured parcels only.":
+    "蓝色为自定义价格，其余来自设置。更改仅适用于新订单、新包裹或重新测量的包裹。",
+  "Customer price": "客户价格",
+  "Use customer price": "使用客户价格",
+  Custom: "自定义",
+  Information: "信息",
+  "Customer Value": "客户等级",
+  Levels: "等级",
+  "All levels": "全部等级",
+  "Paid amount": "已付金额",
+  "CBM Normal (Land)": "普货 CBM（陆运）",
+  "CBM Normal (Sea)": "普货 CBM（海运）",
+  "CBM Sensitive (Land)": "敏感货 CBM（陆运）",
+  "CBM Sensitive (Sea)": "敏感货 CBM（海运）",
+  "AIR Indonesia / KG": "印尼空运 / KG",
+  "Set by staff": "人工设定",
+  "Search ID, name or phone": "搜索编号、姓名或电话",
+  "Automatic (by paid amount)": "自动（按已付金额）",
+  "Level name": "等级名称",
+  "Starts at (USD)": "起始金额 (USD)",
+  "No customers found.": "未找到客户",
+  "Level saved": "等级已保存",
+  "Customer saved": "客户已保存",
+  "Paid amount is what the customer has really paid for shipping, Parse Link and AIR, minus refunds. Top-ups are not counted.":
+    "已付金额为客户实际支付的运费、Parse Link 和 AIR 费用，减去退款，不含充值。",
+  "Grey prices come from Settings. Changes apply to new or re-measured parcels only.":
+    "灰色价格来自设置。更改仅适用于新包裹或重新测量的包裹。",
+  "Leave a price empty to use the grey one.": "价格留空则使用灰色价格。",
   Dashboard: "控制台",
   Operations: "运营",
   "Packages / Tracking Number": "包裹 / Tracking Number",
@@ -39312,6 +39612,7 @@ function UpdatePackageDrawer({
   onClose,
 }) {
   const { user } = useAuth();
+  useCustomerRates();
   const { upsertPackage, logStatus } = usePackageTracking();
   const rq = useShipPayRequest(pkg, stage);
   const isAir = pkgShippingMethod(pkg) === "Air";
@@ -39387,6 +39688,7 @@ function UpdatePackageDrawer({
   const calc = calcFreight({
     shippingMethod: pkgShippingMethod(pkg),
     indo: isIndoPkg(pkg),
+    ...pkgRateArgs(pkg),
     cargoType: f.cargo_type,
     packageType: f.package_type,
     sizeClass: f.size_class,
@@ -39422,6 +39724,7 @@ function UpdatePackageDrawer({
       return setError("Quantity must be at least 1");
     if (!String(f.reason).trim())
       return setError("Please enter the Reason for adjustment");
+    if (calc.wait) return setError(calc.message);
     const thisQty = Math.max(1, Math.floor(Number(f.package_count)) || 1);
     const mainQtyNow = Math.max(
       1,
@@ -39451,6 +39754,7 @@ function UpdatePackageDrawer({
             cargoType: pkg.cargo_type === "Sensitive" ? "Sensitive" : "Normal",
             shippingMethod: pkgShippingMethod(pkg),
             indo: isIndoPkg(pkg),
+            ...pkgRateArgs(pkg),
           },
         ),
       )[0];
@@ -39755,6 +40059,7 @@ function UpdatePackageDrawer({
                 Package Size
               </div>
               <SizePicker
+                {...pkgRateArgs(pkg)}
                 value={f.size_class}
                 onChange={(c) => setF((x) => ({ ...x, size_class: c }))}
               />
@@ -39862,7 +40167,9 @@ function UpdatePackageDrawer({
             )}
           </div>
 
-          {isIndoPkg(pkg) && <WeightCard kg={f.weight} />}
+          {isIndoPkg(pkg) && (
+            <WeightCard kg={f.weight} customerId={pkg?.customer_id} />
+          )}
 
           <div className="rounded-xl border border-blue-100 bg-blue-50/50 px-4 py-3 text-sm text-slate-700">
             <div className="text-[11px] font-bold uppercase tracking-wide text-blue-700">
@@ -39948,6 +40255,7 @@ function UpdatePackageDrawer({
 // automatically unless it was overridden by hand (same rule as re-measure).
 function EditPackageModal({ open, pkg, onClose }) {
   const { user } = useAuth();
+  useCustomerRates(!!open);
   const { upsertPackage, logStatus } = usePackageTracking();
   const [f, setF] = useState({});
   const [saving, setSaving] = useState(false);
@@ -40082,6 +40390,7 @@ function EditPackageModal({ open, pkg, onClose }) {
     const extraRes = calcExtraParcels(isAirEdit ? [] : f.extras || [], {
       cargoType: f.cargo_type,
       shippingMethod: pkgShippingMethod(pkg),
+      ...pkgRateArgs(pkg),
     });
     if (extraRes.rows.length && !extraRes.ok)
       return setError(`Extra parcel: ${extraRes.message}`);
@@ -40113,6 +40422,7 @@ function EditPackageModal({ open, pkg, onClose }) {
     const calc = calcFreight({
       shippingMethod: pkgShippingMethod(pkg),
       indo: isIndoPkg(pkg),
+      ...pkgRateArgs(pkg),
       cargoType: f.cargo_type,
       packageType: f.package_type,
       sizeClass: f.size_class,
@@ -40121,6 +40431,7 @@ function EditPackageModal({ open, pkg, onClose }) {
       height: f.height,
       weight: f.weight,
     });
+    if (calc.wait) return setError(calc.message);
     if (isAirEdit)
       Object.assign(patch, {
         package_type: null,
@@ -40201,6 +40512,7 @@ function EditPackageModal({ open, pkg, onClose }) {
   const liveCalc = calcFreight({
     shippingMethod: pkgShippingMethod(pkg),
     indo: isIndoPkg(pkg),
+    ...pkgRateArgs(pkg),
     cargoType: f.cargo_type,
     packageType: f.package_type,
     sizeClass: f.size_class,
@@ -40214,7 +40526,9 @@ function EditPackageModal({ open, pkg, onClose }) {
     ((getSystemSettings().shipping || DEFAULT_SYSTEM_SETTINGS.shipping)
       .cargoPolicies || DEFAULT_CARGO_POLICIES)[liveCargoType] ||
     DEFAULT_CARGO_POLICIES[liveCargoType];
-  const liveKgSet = Number(livePolicy?.kgPerCbm) > 0;
+  const liveKgSet =
+    (customerRate(pkg?.customer_id, kgCbmKey(pkgShippingMethod(pkg))).value ??
+      Number(livePolicy?.kgPerCbm)) > 0;
 
   return (
     <AppModal
@@ -40263,6 +40577,8 @@ function EditPackageModal({ open, pkg, onClose }) {
             <label className={LABEL_CLS}>Cargo Type</label>
             <CargoPicker
               value={f.cargo_type ?? ""}
+              shippingMethod={pkgShippingMethod(pkg)}
+              {...pkgRateArgs(pkg)}
               onChange={(c) => setF((x) => ({ ...x, cargo_type: c }))}
             />
           </div>
@@ -40278,6 +40594,7 @@ function EditPackageModal({ open, pkg, onClose }) {
               </div>
             ) : (
               <SizePicker
+                {...pkgRateArgs(pkg)}
                 value={f.size_class}
                 onChange={(c) => setF((x) => ({ ...x, size_class: c }))}
               />
@@ -40375,6 +40692,7 @@ function EditPackageModal({ open, pkg, onClose }) {
       )}
       {!liveIsAir && (
         <ExtraParcelsEditor
+          {...pkgRateArgs(pkg)}
           value={f.extras || []}
           onChange={(v) => setF((x) => ({ ...x, extras: v }))}
           cargoType={f.cargo_type}
@@ -40820,16 +41138,19 @@ const LABEL_CSS = `
   .ft{display:flex;justify-content:space-between;font-size:2.2mm;letter-spacing:.4mm;color:#444;font-weight:700;text-transform:uppercase}
 `;
 
-function indoLabelMeasure(weight, pkg) {
+function indoLabelMeasure(weight, pkg, fee = null) {
   const kg = Number(String(weight ?? "").replace(/[^\d.]/g, ""));
-  const q = indoShipQuote(kg);
+  const q = indoShipQuote(kg, pkg?.customer_id);
   const rate =
     pkg?.pricing_method === "Air Weight" && Number(pkg?.rate) > 0
       ? Number(pkg.rate)
       : q.rate;
   return {
     measureCap: "Chargeable",
-    measureVal: kg > 0 ? `${+Math.max(kg, q.minKg || 0).toFixed(3)} KG` : "—",
+    measureVal:
+      kg > 0
+        ? `${+chargedKgOf(kg, rate, fee, q.minKg || 0).toFixed(3)} KG`
+        : "—",
     measureSub: rate > 0 ? `× ${money(rate)} / KG` : "By Weight",
   };
 }
@@ -41049,7 +41370,11 @@ function PrintLabelModal({
       // Shipment Indonesia is always Air: show the chargeable KG instead of a
       // second "AIR" cell (the Shipping cell already says AIR).
       ...(!x.label_measure && isIndoPkg(x)
-        ? indoLabelMeasure(part ? part.weight : (x.weight_kg ?? x.weight), x)
+        ? indoLabelMeasure(
+            part ? part.weight : (x.weight_kg ?? x.weight),
+            x,
+            x.freight_overridden ? null : part ? part.price : x.freight_fee,
+          )
         : {}),
       routeSub:
         x.label_route_sub || (isIndoPkg(x) ? "Indonesia → Cambodia" : ""),
@@ -42768,14 +43093,32 @@ const INDO_PKG_GROUPS = [
     stages: ["Completed"],
   },
 ];
-function indoKgNode(kg) {
-  return <BoxSizeCell dims={`${+Number(kg).toFixed(3)} kg`} kg={Number(kg)} />;
+function indoKgNode(kg, customerId) {
+  return (
+    <BoxSizeCell
+      dims={`${+Number(kg).toFixed(3)} kg`}
+      kg={Number(kg)}
+      customerId={customerId}
+    />
+  );
 }
-function indoCostingText(kg, rate) {
+// KG a saved fee was charged on: the actual KG, or the minimum when that is
+// what explains the fee (a customer can have their own minimum).
+function chargedKgOf(kg, rate, fee, minKg = 0) {
+  const k = Number(kg) || 0,
+    r = Number(rate) || 0;
+  const near = (x) => Math.abs(x * r - Number(fee)) <= 0.0101;
+  if (!(r > 0) || fee == null || near(Math.max(k, minKg)))
+    return Math.max(k, minKg);
+  if (near(k)) return k;
+  const x = Math.round((Number(fee) / r) * 10) / 10;
+  return x > k && near(x) ? x : Math.max(k, minKg);
+}
+function indoCostingText(kg, rate, fee = null) {
   const q = indoShipQuote(kg);
   const r = Number(rate) > 0 ? Number(rate) : q.rate;
   if (!(Number(kg) > 0) || !(r > 0)) return null;
-  return `${+Math.max(Number(kg), q.minKg || 0).toFixed(3)} KG × ${money(r)}`;
+  return `${+chargedKgOf(kg, r, fee, q.minKg || 0).toFixed(3)} KG × ${money(r)}`;
 }
 function indoPackageRow(p, { index = 1, tracking, status, actions } = {}) {
   const row = detailPackageRow(p, { index, tracking, status, actions });
@@ -42793,12 +43136,15 @@ function indoPackageRow(p, { index = 1, tracking, status, actions } = {}) {
     needLabel: kg == null ? "Needs check" : "Rate not set",
     dims: null,
     box: null,
-    sizeNode: kg != null ? indoKgNode(kg) : null,
+    sizeNode: kg != null ? indoKgNode(kg, p?.customer_id) : null,
     costing:
       kg != null
         ? indoCostingText(
             kg,
             p?.pricing_method === "Air Weight" ? p?.rate : null,
+            fee.state !== "none" && !p?.freight_overridden
+              ? fee.total - extraFee
+              : null,
           )
         : null,
     price:
@@ -42818,8 +43164,15 @@ function indoExtraRows(p, opts = {}) {
       needLabel: "Needs check",
       dims: null,
       box: null,
-      sizeNode: kg > 0 ? indoKgNode(kg) : null,
-      costing: kg > 0 ? indoCostingText(kg) : null,
+      sizeNode: kg > 0 ? indoKgNode(kg, p?.customer_id) : null,
+      costing:
+        kg > 0
+          ? indoCostingText(
+              kg,
+              p?.pricing_method === "Air Weight" ? p?.rate : null,
+              parts[i]?.fee,
+            )
+          : null,
     };
   });
 }
@@ -43509,9 +43862,11 @@ function WeightDrawing({
   );
 }
 
-function WeightCard({ kg }) {
+function WeightCard({ kg, customerId }) {
+  useCustomerRates(!!customerId);
   const n = Number(kg);
-  const charged = n > 0 ? Math.max(n, indoShipQuote(n).minKg || 0) : 0;
+  const charged =
+    n > 0 ? Math.max(n, indoShipQuote(n, customerId).minKg || 0) : 0;
   const show = (v) => (v > 0 ? `${Math.round(v * 1000) / 1000} kg` : "—");
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
@@ -43618,7 +43973,7 @@ function detailExtraRows(
 
 // Size cell: mini 3D box icon + L x W x H; click opens the full Box size card.
 // With `kg` instead of `box` it shows the weight and opens the Weight card.
-function BoxSizeCell({ dims, box, kg }) {
+function BoxSizeCell({ dims, box, kg, customerId }) {
   const [pos, setPos] = useState(null);
   const ref = useRef(null);
   useEffect(() => {
@@ -43716,7 +44071,7 @@ function BoxSizeCell({ dims, box, kg }) {
                   cbm={box.cbm}
                 />
               ) : (
-                <WeightCard kg={kg} />
+                <WeightCard kg={kg} customerId={customerId} />
               )}
             </div>
           </>,
@@ -69817,11 +70172,16 @@ function airServiceFeeOf(row) {
         : Math.round((Number(row?.unit_price) || 0) * pct) / 100;
   return { free, pct, usd, fixed, show: free || pct > 0 || usd > 0 };
 }
-function airShipSettings() {
+function airShipSettings(customerId = null) {
   const s = getSystemSettings().shipping || {};
   return {
-    rate: Number(s.airIndoRatePerKg) || 0,
-    minKg: Number(s.airIndoMinKg) || 0,
+    rate:
+      customerRate(customerId, "air_indo_kg").value ||
+      Number(s.airIndoRatePerKg) ||
+      0,
+    minKg:
+      customerRate(customerId, "air_indo_min").value ??
+      (Number(s.airIndoMinKg) || 0),
     chargeAt: AIR_SHIP_STEPS.includes(s.airIndoChargeAt)
       ? s.airIndoChargeAt
       : "Received at Indonesia Warehouse",
@@ -69887,7 +70247,17 @@ function airPackageRow(r, { actions } = {}) {
   const kg = r.weight_kg != null ? Number(r.weight_kg) : null;
   const rate = r.ship_rate_usd != null ? Number(r.ship_rate_usd) : null;
   const minKg = airShipSettings().minKg;
-  const charged = kg != null ? Math.max(kg, rate != null ? minKg : 0) : null;
+  const mainFee =
+    r.ship_fee_usd != null
+      ? Number(r.ship_fee_usd) -
+        airExtraParcels(r).reduce((a, x) => a + (Number(x.fee) || 0), 0)
+      : null;
+  const charged =
+    kg == null
+      ? null
+      : rate != null
+        ? chargedKgOf(kg, rate, mainFee, minKg)
+        : kg;
   const status = canonicalAirStatus(r.status);
   return {
     key: r.id || r.tk,
@@ -69901,7 +70271,7 @@ function airPackageRow(r, { actions } = {}) {
     hasSize: kg != null && r.ship_fee_usd != null,
     needLabel: kg == null ? "Needs check" : "Rate not set",
     qty: r.quantity ?? null,
-    sizeNode: kg != null ? indoKgNode(kg) : null,
+    sizeNode: kg != null ? indoKgNode(kg, r.customer_id) : null,
     costing:
       kg != null && rate != null
         ? `${+charged.toFixed(3)} KG × ${money(rate)}`
@@ -69940,10 +70310,10 @@ function airExtraPackageRows(r, { onUpdate, onDelete, onPrint } = {}) {
       hasSize: fee != null,
       needLabel: "Rate not set",
       qty: 1,
-      sizeNode: indoKgNode(kg),
+      sizeNode: indoKgNode(kg, r.customer_id),
       costing:
         rate != null
-          ? `${+Math.max(kg, minKg).toFixed(3)} KG × ${money(rate)}`
+          ? `${+chargedKgOf(kg, rate, fee, minKg).toFixed(3)} KG × ${money(rate)}`
           : null,
       price: fee,
       actions: [
@@ -69991,8 +70361,8 @@ function airShipNeedsCheck(r) {
     airShipStepReached(r) && (r.weight_kg == null || r.ship_fee_usd == null)
   );
 }
-function airShipFeePreview(kg) {
-  const { rate, minKg } = airShipSettings();
+function airShipFeePreview(kg, customerId = null) {
+  const { rate, minKg } = airShipSettings(customerId);
   const k = Number(kg);
   if (!(k > 0) || !(rate > 0)) return null;
   return Math.round(Math.max(k, minKg) * rate * 100) / 100;
@@ -71753,6 +72123,7 @@ function AirItemsEditor({
   currency = "USD",
   setCurrency,
   idrRate = 0,
+  rateFrom = "Settings",
 }) {
   const setField = (index, field, value) =>
     setItems((list) =>
@@ -71831,7 +72202,7 @@ function AirItemsEditor({
                 className={`text-[11px] font-semibold ${idrRate > 0 ? "text-slate-500" : "text-red-600"}`}
               >
                 {idrRate > 0
-                  ? `1 USD = ${fmtIdr(idrRate)} (Settings)`
+                  ? `1 USD = ${fmtIdr(idrRate)} (${rateFrom})`
                   : "Set the IDR rate in Settings first"}
               </span>
             )}
@@ -72003,7 +72374,11 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
   const [feeFree, setFeeFree] = useState(false);
   const [feeTouched, setFeeTouched] = useState(false);
   const [currency, setCurrency] = useState("USD");
-  const idrRate = fxRates().idr;
+  useCustomerRates(open);
+  // Customer Value: this customer's own exchange rate / service fee first.
+  const ownIdr = customerRate(customer?.id, "fx_idr");
+  const ownFee = customerFee(customer?.id, "air_fee");
+  const idrRate = ownIdr.value || fxRates().idr;
   const [nextNo, setNextNo] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -72035,6 +72410,29 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
       alive = false;
     };
   }, [open]);
+  // Another customer can have another rate: convert the typed Rupiah again.
+  useEffect(() => {
+    if (!open || currency !== "IDR" || !(idrRate > 0)) return;
+    setItems((list) =>
+      list.map((x) => {
+        const idr = x.unit_price_idr;
+        if (
+          idr == null ||
+          idr === "" ||
+          !Number.isFinite(Number(idr)) ||
+          x.idr_per_usd === idrRate
+        )
+          return x;
+        return {
+          ...x,
+          idr_per_usd: idrRate,
+          unit_price_usd: String(
+            Math.round((Number(idr) / idrRate) * 100) / 100,
+          ),
+        };
+      }),
+    );
+  }, [open, currency, idrRate]);
   const goodsTotal =
     Math.round(
       items.reduce(
@@ -72043,10 +72441,8 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
         0,
       ) * 100,
     ) / 100;
-  const autoRule = serviceFeeRuleFor("airServiceFee", goodsTotal) || {
-    mode: "pct",
-    value: 0,
-  };
+  const autoRule = ownFee.rule ||
+    serviceFeeRuleFor("airServiceFee", goodsTotal) || { mode: "pct", value: 0 };
   const rule = feeTouched
     ? { mode: feeMode, value: Number(feePct) || 0 }
     : autoRule;
@@ -72056,6 +72452,10 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
   async function submit(e) {
     e?.preventDefault?.();
     if (!customer) return setError("Please select a Customer.");
+    if (ownIdr.wait) {
+      loadCustomerRates(true);
+      return setError(ownIdr.wait);
+    }
     if (currency === "IDR" && !(idrRate > 0))
       return setError(
         "Set the IDR per 1 USD rate in Settings → Shipping & Pricing first.",
@@ -72297,6 +72697,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
         currency={currency}
         setCurrency={setCurrency}
         idrRate={idrRate}
+        rateFrom={ownIdr.value ? "Customer price" : "Settings"}
       />
       <section className="rounded-xl border border-slate-200 p-3 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -72307,9 +72708,11 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
             <p className="text-xs text-slate-500">
               {feeTouched
                 ? "Changed by hand for this order."
-                : autoRule.value > 0
-                  ? `From Settings: goods total ${money(goodsTotal)} → ${serviceFeeText(autoRule)}.`
-                  : "No Settings tier matches this goods total (no fee)."}
+                : ownFee.rule
+                  ? `Customer price: ${serviceFeeText(autoRule)}.`
+                  : autoRule.value > 0
+                    ? `From Settings: goods total ${money(goodsTotal)} → ${serviceFeeText(autoRule)}.`
+                    : "No Settings tier matches this goods total (no fee)."}
             </p>
           </div>
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
@@ -72363,7 +72766,8 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
                   setFeePct("");
                 }}
               >
-                Use Settings ({serviceFeeText(autoRule)})
+                {ownFee.rule ? "Use customer price" : "Use Settings"} (
+                {serviceFeeText(autoRule)})
               </button>
             )}
           </div>
@@ -72396,12 +72800,13 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
 
 // Measurement block (like the China Inbound Origin cargo form, but KG only):
 // weight → charged weight → rate → shipping fee. "optional" = may be skipped.
-function AirWeighFields({ kg, setKg, autoFocus, optional }) {
-  const cfg = airShipSettings();
+function AirWeighFields({ kg, setKg, autoFocus, optional, customerId }) {
+  useCustomerRates();
+  const cfg = airShipSettings(customerId);
   const k = Number(kg);
   const has = k > 0;
   const charged = has ? Math.max(k, cfg.minKg) : null;
-  const fee = airShipFeePreview(kg);
+  const fee = airShipFeePreview(kg, customerId);
   return (
     <section className="rounded-xl border border-slate-200 bg-slate-50/60 p-4">
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -72512,7 +72917,7 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
   const needsTk = next === "In Transit";
   // Weight form: both warehouse steps (optional, can be skipped).
   const needsKg = airWeighStep(next) && !(Number(row.ship_paid_usd) > 0);
-  const kgFee = needsKg ? airShipFeePreview(kg) : null;
+  const kgFee = needsKg ? airShipFeePreview(kg, row.customer_id) : null;
   async function submit(e) {
     e?.preventDefault?.();
     if (!next) return setError("This AIR Order has no next status.");
@@ -72658,7 +73063,13 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
         )}
       </div>
       {needsKg && (
-        <AirWeighFields kg={kg} setKg={setKg} autoFocus={!needsTk} optional />
+        <AirWeighFields
+          customerId={row.customer_id}
+          kg={kg}
+          setKg={setKg}
+          autoFocus={!needsTk}
+          optional
+        />
       )}
     </CnModalShell>
   );
@@ -73287,7 +73698,12 @@ function AirParcelModal({ row, idx, onClose, onSaved }) {
       submitLabel="Save"
       busyLabel="Saving…"
     >
-      <AirWeighFields kg={kg} setKg={setKg} autoFocus />
+      <AirWeighFields
+        kg={kg}
+        setKg={setKg}
+        autoFocus
+        customerId={row.customer_id}
+      />
       {idx != null && (
         <div>
           <label className={WIDE_LABEL_CLS}>
@@ -73332,8 +73748,10 @@ function AirUpdatePackageDrawer({
     mode === "main" ? 1 : mode === "extra" ? idx + 2 : extras.length + 2;
   const changing =
     mode === "extra" || (mode === "main" && row.weight_kg != null);
-  const cfg = airShipSettings();
-  const rate = row.ship_rate_usd != null ? Number(row.ship_rate_usd) : cfg.rate;
+  useCustomerRates();
+  const cfg = airShipSettings(row.customer_id);
+  // Saving re-prices the whole order at the current rate (see _air_ship_reprice).
+  const rate = cfg.rate;
   const k = Number(kg);
   const charged = k > 0 ? Math.max(k, cfg.minKg) : null;
   const fee =
@@ -73500,7 +73918,7 @@ function AirUpdatePackageDrawer({
             </div>
           </div>
 
-          <WeightCard kg={kg} />
+          <WeightCard kg={kg} customerId={row.customer_id} />
 
           <div className="rounded-xl border border-blue-100 bg-blue-50/50 px-4 py-3 text-sm text-slate-700">
             <div className="text-[11px] font-bold uppercase tracking-wide text-blue-700">
@@ -73628,7 +74046,12 @@ function AirWeightModal({ row, onClose, onSaved }) {
       submitLabel="Save"
       busyLabel="Saving…"
     >
-      <AirWeighFields kg={kg} setKg={setKg} autoFocus />
+      <AirWeighFields
+        kg={kg}
+        setKg={setKg}
+        autoFocus
+        customerId={row.customer_id}
+      />
       {changing && (
         <div>
           <label className={WIDE_LABEL_CLS}>
@@ -74512,8 +74935,6 @@ function AirPrintLabelModal({
   );
   const kg = row.weight_kg != null ? Number(row.weight_kg) : null;
   const minKg = airShipSettings().minKg;
-  const charged =
-    kg != null ? Math.max(kg, row.ship_rate_usd != null ? minKg : 0) : null;
   const rateTxt =
     row.ship_rate_usd != null
       ? `× ${money(row.ship_rate_usd)} / KG`
@@ -74524,12 +74945,14 @@ function AirPrintLabelModal({
       ? Number(row.ship_fee_usd) -
         extras.reduce((a, x) => a + (Number(x.fee) || 0), 0)
       : null;
+  const chargedOf = (w, fee) =>
+    row.ship_rate_usd != null
+      ? chargedKgOf(w, row.ship_rate_usd, fee, minKg)
+      : Number(w);
+  const charged = kg != null ? chargedOf(kg, mainFee) : null;
   const part = (w, fee) => ({
     measureCap: "Chargeable",
-    measureVal:
-      w != null
-        ? `${+Math.max(Number(w), row.ship_rate_usd != null ? minKg : 0).toFixed(3)} KG`
-        : "—",
+    measureVal: w != null ? `${+chargedOf(w, fee).toFixed(3)} KG` : "—",
     measureSub: rateTxt,
     weight: w,
     price: fee != null ? fee : 0,
@@ -77803,6 +78226,20 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
     setBusy(false);
     setError("");
   }, [open]);
+  useCustomerRates(open);
+  // Customer Value: this customer's own exchange rate / service fee first.
+  const ownCny = customerRate(customer?.id, "fx_cny");
+  const ownFee = customerFee(customer?.id, "cn_fee");
+  const autoCny = ownCny.value || fxRates().cny;
+  const lastAutoCny = useRef("");
+  useEffect(() => {
+    if (!open) return;
+    const next = String(autoCny > 0 ? autoCny : lsRead("cb_cn_rate", "") || "");
+    const before = lastAutoCny.current;
+    lastAutoCny.current = next;
+    // A rate typed by hand stays, unless the customer has their own rate.
+    setRate((v) => (ownCny.value || v === before ? next : v));
+  }, [open, customer?.id, ownCny.value]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!open) return null;
 
   const additionalServicesTotalUsd = additionalServices.reduce((sum, item) => {
@@ -77827,7 +78264,8 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
     );
     return Math.round(sum * 100) / 100;
   })();
-  const autoRule = serviceFeeRuleFor("cnServiceFee", goodsUsdForFee);
+  const autoRule =
+    ownFee.rule || serviceFeeRuleFor("cnServiceFee", goodsUsdForFee);
   const feeRule = feeFree
     ? { mode: "pct", value: 0 }
     : !feeTouched && autoRule
@@ -77891,6 +78329,10 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
       fn = effFeePct === "" ? 0 : Number(effFeePct);
     if (!supabase) return setError("Supabase is not connected.");
     if (!customer) return setError("Please select a Customer.");
+    if (ownCny.wait) {
+      loadCustomerRates(true);
+      return setError(ownCny.wait);
+    }
     if (!lineItems.length) return setError("Add at least one product item.");
     for (let i = 0; i < lineItems.length; i++) {
       const item = lineItems[i];
@@ -78117,8 +78559,10 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
           if (pe) emitCBToast("err", "Tracking not saved", pe.message);
         }
       }
-      lsWrite("cb_cn_rate", String(rn));
-      if (!feeFree && feeRule.mode === "pct") lsWrite("cb_cn_fee", String(fn));
+      // a customer's own rate / fee is not the default for the next order
+      if (!ownCny.value) lsWrite("cb_cn_rate", String(rn));
+      if (!ownFee.rule && !feeFree && feeRule.mode === "pct")
+        lsWrite("cb_cn_fee", String(fn));
       emitCBToast("ok", "Parse Link Order created", data.order_id);
       onSaved(data);
       onClose();
@@ -78507,17 +78951,22 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
             onChange={(e) => setRate(e.target.value)}
             placeholder="e.g. 7.20"
           />
-          {fxRates().cny > 0 && (
+          {autoCny > 0 && (
             <p className="mt-1 text-[11px] text-slate-500">
-              {Number(rate) === fxRates().cny ? (
-                "From Settings"
+              {Number(rate) === autoCny ? (
+                ownCny.value ? (
+                  "Customer price"
+                ) : (
+                  "From Settings"
+                )
               ) : (
                 <button
                   type="button"
                   className="font-semibold text-blue-600 hover:underline"
-                  onClick={() => setRate(String(fxRates().cny))}
+                  onClick={() => setRate(String(autoCny))}
                 >
-                  Use Settings ({fxRates().cny})
+                  {ownCny.value ? "Use customer price" : "Use Settings"} (
+                  {autoCny})
                 </button>
               )}
             </p>
@@ -78585,10 +79034,15 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
                 className="font-semibold text-blue-600 hover:underline"
                 onClick={() => setFeeTouched(false)}
               >
-                Use Settings ({serviceFeeText(autoRule)})
+                {ownFee.rule ? "Use customer price" : "Use Settings"} (
+                {serviceFeeText(autoRule)})
               </button>
             ) : autoRule ? (
-              `From Settings (goods ${money(goodsUsdForFee)})`
+              ownFee.rule ? (
+                "Customer price"
+              ) : (
+                `From Settings (goods ${money(goodsUsdForFee)})`
+              )
             ) : (
               "Last % used"
             )}
@@ -109294,6 +109748,1011 @@ function LoyaltyAdjustModal({ initialCustomer = null, onClose, onDone }) {
   );
 }
 
+// ------------------------------------------------------------
+// Customer Value — levels by money really paid + optional prices (part60/61)
+// ------------------------------------------------------------
+// [key, label in the form, zero allowed]
+const CV_GROUPS = [
+  [
+    "Price per CBM (China)",
+    [
+      ["normal_land", "CBM Normal (Land)"],
+      ["normal_sea", "CBM Normal (Sea)"],
+      ["sensitive_land", "CBM Sensitive (Land)"],
+      ["sensitive_sea", "CBM Sensitive (Sea)"],
+    ],
+  ],
+  [
+    "KG per CBM (China, 0 = off)",
+    [
+      ["kg_cbm_land", "KG/CBM (Land)", true],
+      ["kg_cbm_sea", "KG/CBM (Sea)", true],
+    ],
+  ],
+  [
+    "AIR price",
+    [
+      ["air_indo_kg", "AIR Indonesia / KG"],
+      ["air_indo_min", "AIR Indonesia minimum KG", true],
+      ["air_cn_kg", "AIR China / KG"],
+    ],
+  ],
+  [
+    "Exchange Rate",
+    [
+      ["fx_cny", "Yuan per 1 USD"],
+      ["fx_idr", "Rupiah per 1 USD"],
+    ],
+  ],
+];
+const CV_FIELDS = CV_GROUPS.flatMap((g) => g[1]);
+const CV_FEES = [
+  ["cn_fee", "Service Fee: Parse Link"],
+  ["air_fee", "Service Fee: AIR Indonesia"],
+];
+const cvMoney = (n) =>
+  `$${(Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const cvNum = (n) =>
+  (Number(n) || 0).toLocaleString("en-US", { maximumFractionDigits: 4 });
+const cvKg = (n) => (Number(n) > 0 ? cvNum(n) : "Off");
+// Columns of both tables: [key, heading, formatter]
+const CV_COLS = [
+  ...CV_GROUPS[0][1].map(([k, l]) => [k, l, cvMoney]),
+  ["kg_cbm_land", "KG/CBM (Land)", cvKg],
+  ["kg_cbm_sea", "KG/CBM (Sea)", cvKg],
+  ["air_indo_kg", "AIR Indonesia / KG", cvMoney],
+  ["fx_cny", "Yuan per 1 USD", cvNum],
+  ["fx_idr", "Rupiah per 1 USD", cvNum],
+  ["cn_fee", "Service Fee: Parse Link", (f) => serviceFeeText(f)],
+  ["air_fee", "Service Fee: AIR Indonesia", (f) => serviceFeeText(f)],
+];
+const CV_BADGE = {
+  1: ["linear-gradient(135deg,#f3cdb0,#d79a70)", "#5b2a0c"],
+  2: ["linear-gradient(135deg,#eef2f7,#b9c5d4)", "#1e293b"],
+  3: ["linear-gradient(135deg,#ffe48a,#e9b32c)", "#5a3d00"],
+  4: ["linear-gradient(135deg,#475569,#1e293b)", "#ffffff"],
+};
+const CV_BADGE_MORE = [
+  ["linear-gradient(135deg,#a7f3d0,#34d399)", "#064e3b"],
+  ["linear-gradient(135deg,#ddd6fe,#a78bfa)", "#3b0764"],
+  ["linear-gradient(135deg,#bae6fd,#38bdf8)", "#0c4a6e"],
+  ["linear-gradient(135deg,#fecdd3,#fb7185)", "#881337"],
+];
+// A level / customer row keeps the newer prices in row.extra (part61).
+const cvOf = (row, k) => row?.[k] ?? row?.extra?.[k] ?? null;
+function cvSettings(shipping) {
+  const s = shipping || {};
+  const normal = cargoPolicyFor("Normal", s);
+  const sensitive = cargoPolicyFor("Sensitive", s);
+  const kg = [Number(normal.kgPerCbm) || 0, Number(sensitive.kgPerCbm) || 0];
+  // 0 in Settings = the weight rule is off: say so instead of a bare 0.
+  const kgText =
+    !kg[0] && !kg[1]
+      ? "Not set"
+      : kg[0] === kg[1]
+        ? cvNum(kg[0])
+        : kg.map(cvKg).join(" / ");
+  const fee = (key) =>
+    serviceFeeTiers(key)
+      .map(
+        (t) =>
+          `${serviceFeeText({ mode: t.mode, value: t.mode === "fixed" ? t.amount : t.pct })}${t.from > 0 ? ` (≥ $${cvNum(t.from)})` : ""}`,
+      )
+      .join(" · ");
+  const money2 = (v) => (Number(v) > 0 ? cvNum(v) : "");
+  return {
+    normal_land: money2(normal.cbmRate),
+    normal_sea: money2(normal.cbmRate),
+    sensitive_land: money2(sensitive.cbmRate),
+    sensitive_sea: money2(sensitive.cbmRate),
+    kg_cbm_land: kgText,
+    kg_cbm_sea: kgText,
+    air_indo_kg: money2(s.airIndoRatePerKg),
+    air_indo_min: cvNum(s.airIndoMinKg),
+    air_cn_kg: money2(s.airRatePerKg),
+    fx_cny: money2(s.cnyPerUsd),
+    fx_idr: money2(s.idrPerUsd),
+    cn_fee: fee("cnServiceFee"),
+    air_fee: fee("airServiceFee"),
+  };
+}
+const cvErr = (e) =>
+  /customer_value_list|customer_levels|customer_value|schema cache/i.test(
+    e?.message || "",
+  )
+    ? "Run sql/part61_customer_value_custom.sql in Supabase first."
+    : e?.message || "Something went wrong. Please try again.";
+
+function CustomerLevelBadge({ level }) {
+  if (!level) return <span>—</span>;
+  const [bg, ink] =
+    CV_BADGE[level.id] ||
+    CV_BADGE_MORE[(level.id - 5) % CV_BADGE_MORE.length] ||
+    CV_BADGE[2];
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[13px] font-semibold"
+      style={{ background: bg, color: ink }}
+    >
+      <Icons.Crown size={14} fill="currentColor" />
+      <span>{level.name}</span>
+    </span>
+  );
+}
+
+const cvRateForm = (row) => ({
+  ...Object.fromEntries(
+    CV_FIELDS.map(([k]) => [
+      k,
+      cvOf(row, k) != null ? String(Number(cvOf(row, k))) : "",
+    ]),
+  ),
+  ...Object.fromEntries(
+    CV_FEES.map(([k]) => {
+      const f = cvOf(row, k);
+      return [
+        k,
+        {
+          mode: f?.mode === "fixed" ? "fixed" : "pct",
+          value: f ? String(Number(f.value)) : "",
+        },
+      ];
+    }),
+  ),
+});
+
+const cvUnit = (k) =>
+  k === "fx_cny"
+    ? "CNY"
+    : k === "fx_idr"
+      ? "IDR"
+      : /^kg_cbm_|_min$/.test(k)
+        ? "KG"
+        : "USD";
+// Finance-style group: a divider, a heading, then the fields in two columns.
+function CvSection({ title, children }) {
+  return (
+    <section className="border-t border-slate-200 pt-6">
+      <h4 className="mb-4 text-base font-bold text-slate-900">{title}</h4>
+      <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">{children}</div>
+    </section>
+  );
+}
+function CvRateInputs({ rates, setRates, hint }) {
+  return (
+    <>
+      {CV_GROUPS.map(([title, fields]) => (
+        <CvSection key={title} title={title}>
+          {fields.map(([k, label]) => {
+            const unit = cvUnit(k);
+            return (
+              <div key={k}>
+                <label htmlFor={`cv-${k}`} className={FIN_LABEL}>
+                  {label}
+                </label>
+                <div className="relative mt-2">
+                  {unit === "USD" && (
+                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[15px] font-medium text-slate-700">
+                      $
+                    </span>
+                  )}
+                  <input
+                    id={`cv-${k}`}
+                    type="number"
+                    min="0"
+                    step="any"
+                    inputMode="decimal"
+                    className={`${FIN_FIELD} pr-16 ${unit === "USD" ? "pl-8" : ""}`}
+                    style={WTU_NO_RING}
+                    value={rates[k]}
+                    placeholder={hint[k] || "Not set"}
+                    onChange={(e) =>
+                      setRates((r) => ({ ...r, [k]: e.target.value }))
+                    }
+                  />
+                  <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-900">
+                    {unit}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </CvSection>
+      ))}
+      <CvSection title="Service Fee">
+        {CV_FEES.map(([k, label]) => (
+          <div key={k}>
+            <label htmlFor={`cv-${k}`} className={FIN_LABEL}>
+              {label}
+            </label>
+            <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2">
+              <input
+                id={`cv-${k}`}
+                type="number"
+                min="0"
+                step="any"
+                inputMode="decimal"
+                className={`${FIN_FIELD} mt-2 min-w-0`}
+                style={WTU_NO_RING}
+                value={rates[k].value}
+                placeholder={hint[k] || "Not set"}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setRates((r) => ({ ...r, [k]: { ...r[k], value } }));
+                }}
+              />
+              <FinSelect
+                aria-label={label}
+                value={rates[k].mode}
+                onChange={(e) => {
+                  const mode = e.target.value;
+                  setRates((r) => ({ ...r, [k]: { ...r[k], mode } }));
+                }}
+              >
+                <option value="pct">%</option>
+                <option value="fixed">$</option>
+              </FinSelect>
+            </div>
+          </div>
+        ))}
+      </CvSection>
+    </>
+  );
+}
+
+// Same customer search as Create Wallet Top Up (Search Type + search box).
+function CvCustomerSearch({ onPick }) {
+  const [type, setType] = useState("id");
+  const [q, setQ] = useState("");
+  const [results, setResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const reqId = useRef(0);
+  useEffect(() => {
+    const term = q.trim().replace(/[,()%]/g, " ");
+    const my = ++reqId.current;
+    if (!term.trim() || !supabase) {
+      setResults([]);
+      setSearching(false);
+      return undefined;
+    }
+    setSearching(true);
+    const t = setTimeout(async () => {
+      const col = type === "id" ? "customer_code" : type;
+      const { data, error } = await supabase
+        .from("customers")
+        .select("id, customer_code, name, phone")
+        .ilike(col, `%${term}%`)
+        .limit(8);
+      if (my !== reqId.current) return;
+      setResults(error ? [] : data || []);
+      setSearching(false);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [q, type]);
+  return (
+    <div>
+      <label htmlFor="cv-search" className={`${FIN_LABEL} mb-2`}>
+        Search Type <span className="text-red-500">*</span>
+      </label>
+      <div className="relative">
+        <div className="flex h-12 items-stretch overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm transition focus-within:border-slate-500">
+          <div className="relative border-r border-slate-300 bg-white">
+            <select
+              value={type}
+              onChange={(e) => setType(e.target.value)}
+              aria-label="Search type"
+              className="h-full cursor-pointer appearance-none bg-transparent pl-3.5 pr-9 text-[15px] font-semibold text-slate-900"
+              style={WTU_NO_RING}
+            >
+              {WTU_SEARCH_TYPES.map(([k, l]) => (
+                <option key={k} value={k}>
+                  {l}
+                </option>
+              ))}
+            </select>
+            <Icons.ChevronDown
+              size={15}
+              className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500"
+            />
+          </div>
+          <div className="relative flex-1">
+            <Icons.Search
+              size={16}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+            />
+            <input
+              id="cv-search"
+              autoFocus
+              autoComplete="off"
+              className="h-full w-full bg-transparent pl-10 pr-3 text-[15px] font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-500"
+              style={WTU_NO_RING}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault();
+                if (!searching && results[0]) onPick(results[0]);
+              }}
+              placeholder={WTU_SEARCH_TYPES.find((t) => t[0] === type)[2]}
+            />
+          </div>
+        </div>
+        {q.trim() && (
+          <div className="absolute z-10 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
+            {(searching || !results.length) && (
+              <div className="px-3 py-3 text-sm font-medium text-slate-500">
+                {searching ? "Searching…" : "No customer found."}
+              </div>
+            )}
+            {!searching &&
+              results.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => onPick(c)}
+                  className="block w-full px-3 py-2.5 text-left hover:bg-slate-50"
+                >
+                  <span className="block truncate text-sm font-bold text-slate-900">
+                    {fmtCustomerId(c.customer_code)} · {c.name}
+                  </span>
+                  <span className="block text-xs font-medium text-slate-500">
+                    {c.phone || "No phone"}
+                  </span>
+                </button>
+              ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// kind "level" | "customer"; row null = Create.
+function CustomerValueModal({
+  kind,
+  row,
+  rows,
+  overrides,
+  levels,
+  base,
+  onClose,
+  onSaved,
+}) {
+  const isLevel = kind === "level";
+  const isNew = !row;
+  const [picked, setPicked] = useState(null);
+  const custId = row?.customer_id || picked?.id || null;
+  const listed = rows.find((r) => r.customer_id === custId) || null;
+  const override = custId ? overrides[custId] : null;
+  const [name, setName] = useState(isLevel && row ? row.name : "");
+  const [min, setMin] = useState(
+    isLevel && row ? String(Number(row.min_amount)) : "",
+  );
+  const [level, setLevel] = useState(
+    override?.level_id ? String(override.level_id) : "",
+  );
+  const [rates, setRates] = useState(() =>
+    cvRateForm(isLevel ? row : override),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const current = isLevel
+    ? null
+    : levels.find(
+        (l) => l.id === (Number(level) || listed?.auto_level || levels[0]?.id),
+      );
+  const hint = { ...base };
+  if (current) {
+    for (const [k] of CV_FIELDS)
+      if (cvOf(current, k) != null) hint[k] = cvNum(cvOf(current, k));
+    for (const [k] of CV_FEES)
+      if (cvOf(current, k)) hint[k] = serviceFeeText(cvOf(current, k));
+  }
+  function pick(c) {
+    setPicked(c);
+    setError("");
+    // Already set up before: open that setting instead of starting empty.
+    const o = c ? overrides[c.id] : null;
+    setLevel(o?.level_id ? String(o.level_id) : "");
+    setRates(cvRateForm(o));
+  }
+  async function run(fn, args, title) {
+    setBusy(true);
+    setError("");
+    const { error: err } = await supabase.rpc(fn, args);
+    setBusy(false);
+    if (err) return setError(cvErr(err));
+    emitCBToast(
+      "ok",
+      title,
+      isLevel ? name.trim() : row?.name || picked?.name || "",
+    );
+    onSaved();
+    onClose();
+  }
+  function submit(e) {
+    e?.preventDefault?.();
+    if (busy) return;
+    if (!isLevel && !custId) return setError("Please select a Customer.");
+    if (isLevel && (min === "" || !(Number(min) >= 0)))
+      return setError("Enter the amount this level starts at.");
+    if (
+      CV_FIELDS.some(
+        ([k, , zero]) =>
+          rates[k] !== "" &&
+          !(zero ? Number(rates[k]) >= 0 : Number(rates[k]) > 0),
+      )
+    )
+      return setError(
+        "A price must be above 0. Leave it empty to use Settings.",
+      );
+    if (
+      CV_FEES.some(([k]) => {
+        const { mode, value } = rates[k];
+        return (
+          value !== "" &&
+          !(Number(value) >= 0 && (mode === "fixed" || Number(value) <= 100))
+        );
+      })
+    )
+      return setError("Service fee must be 0 or more, and at most 100 for %.");
+    if (isLevel)
+      run(
+        "save_customer_level",
+        {
+          p_id: row ? row.id : null,
+          p_name: name.trim(),
+          p_min: Number(min),
+          p_rates: rates,
+        },
+        isNew ? "Level created" : "Level saved",
+      );
+    else
+      run(
+        "save_customer_value",
+        {
+          p_customer: custId,
+          p_level: level ? Number(level) : null,
+          p_rates: rates,
+        },
+        isNew ? "Customer added" : "Customer saved",
+      );
+  }
+  async function remove() {
+    const ok = await confirmDialog({
+      title: isLevel
+        ? "Delete this level?"
+        : "Remove this customer's custom settings?",
+      message: isLevel
+        ? "Customers in this level move to the level below it."
+        : "The customer goes back to the automatic level and prices. A customer who has not paid anything leaves the list.",
+      confirmText: isLevel ? "Delete" : "Remove",
+      cancelText: "Cancel",
+    });
+    if (!ok) return;
+    if (isLevel)
+      run("delete_customer_level", { p_id: row.id }, "Level deleted");
+    else
+      run(
+        "delete_customer_value",
+        { p_customer: custId },
+        "Custom settings removed",
+      );
+  }
+  const canRemove = !isNew && (isLevel ? row.id !== 1 : !!override);
+  const who = row
+    ? { code: row.customer_code, name: row.name, phone: row.phone }
+    : picked && {
+        code: picked.customer_code,
+        name: picked.name,
+        phone: picked.phone,
+      };
+  return (
+    <AppModal
+      title={
+        isLevel
+          ? isNew
+            ? "Create Level"
+            : "Update Level"
+          : isNew
+            ? "Create Customer Configuration"
+            : "Update Customer Configuration"
+      }
+      className="cbx-modal-fin cbx-modal-fin-lg"
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel={isNew ? "Create" : "Update"}
+      error={error}
+      busy={busy}
+    >
+      <div className="space-y-6">
+        {isLevel ? (
+          <div className="grid gap-6 sm:grid-cols-2">
+            <div>
+              <label htmlFor="cv-name" className={FIN_LABEL}>
+                Level name <span className="text-red-500">*</span>
+              </label>
+              <input
+                id="cv-name"
+                className={`${FIN_FIELD} mt-2`}
+                style={WTU_NO_RING}
+                value={name}
+                maxLength={30}
+                required
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+            <div>
+              <label htmlFor="cv-min" className={FIN_LABEL}>
+                Starts at (USD) <span className="text-red-500">*</span>
+              </label>
+              <input
+                id="cv-min"
+                type="number"
+                min="0"
+                step="0.01"
+                className={`${FIN_FIELD} mt-2 disabled:bg-slate-50 disabled:text-slate-500`}
+                style={WTU_NO_RING}
+                value={min}
+                disabled={row?.id === 1}
+                onChange={(e) => setMin(e.target.value)}
+              />
+            </div>
+          </div>
+        ) : (
+          <>
+            {isNew && !picked && <CvCustomerSearch onPick={pick} />}
+            {who && (
+              <section className="rounded-lg border border-blue-200 bg-blue-50 p-4">
+                <div className="mb-3 flex items-center justify-between">
+                  <h4 className="text-base font-bold text-slate-900">
+                    Information
+                  </h4>
+                  {isNew && (
+                    <button
+                      type="button"
+                      onClick={() => pick(null)}
+                      title="Change customer"
+                      aria-label="Change customer"
+                      className="grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-white hover:text-slate-900"
+                    >
+                      <Icons.X size={16} />
+                    </button>
+                  )}
+                </div>
+                <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+                  {[
+                    ["Customer ID", fmtCustomerId(who.code)],
+                    ["Name", who.name || "—"],
+                    ["Phone", who.phone || "—"],
+                    ["Paid amount", cvMoney(listed?.amount)],
+                  ].map(([l, v]) => (
+                    <div key={l} className="min-w-0">
+                      <dt className="text-slate-500">{l}</dt>
+                      <dd className="mt-0.5 break-words font-semibold text-slate-900">
+                        {v}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                {isNew && listed && (
+                  <p className="mt-3 text-sm font-semibold text-amber-700">
+                    This customer is already in the list. Saving updates their
+                    settings.
+                  </p>
+                )}
+              </section>
+            )}
+            <div>
+              <label htmlFor="cv-level" className={FIN_LABEL}>
+                Level
+              </label>
+              <FinSelect
+                id="cv-level"
+                value={level}
+                onChange={(e) => setLevel(e.target.value)}
+              >
+                <option value="">Automatic (by paid amount)</option>
+                {levels.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </FinSelect>
+            </div>
+          </>
+        )}
+        <p className="text-sm text-slate-500">
+          Leave a price empty to use the grey one.
+        </p>
+        <CvRateInputs rates={rates} setRates={setRates} hint={hint} />
+        {canRemove && (
+          <button
+            type="button"
+            onClick={remove}
+            disabled={busy}
+            className="inline-flex h-11 items-center gap-2 rounded-lg border border-red-200 bg-white px-4 text-sm font-semibold text-red-700 hover:bg-red-50"
+          >
+            <Icons.Trash2 size={15} />
+            <span>{isLevel ? "Delete level" : "Remove custom settings"}</span>
+          </button>
+        )}
+      </div>
+    </AppModal>
+  );
+}
+
+function CustomerValuePage() {
+  const { user } = useAuth();
+  const canManage = hasPermission(user, "customer_value.manage");
+  const base = cvSettings(useSystemSettings().shipping);
+  const [tab, setTab] = useState("customers");
+  const [rows, setRows] = useState([]);
+  const [levels, setLevels] = useState([]);
+  const [overrides, setOverrides] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [ready, setReady] = useState(false); // first load finished
+  const [refreshing, setRefreshing] = useState(false); // Refresh button
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+  const [levelF, setLevelF] = useState("");
+  const [edit, setEdit] = useState(null);
+  const seq = useRef(0);
+
+  async function load() {
+    if (!supabase) {
+      setLoading(false);
+      setReady(true);
+      setError("Supabase is not configured.");
+      return;
+    }
+    const n = ++seq.current;
+    setLoading(true);
+    const [list, lv, ov] = await Promise.all([
+      supabase.rpc("customer_value_list"),
+      supabase.from("customer_levels").select("*").order("min_amount"),
+      supabase.from("customer_value_overrides").select("*"),
+    ]);
+    if (n !== seq.current) return; // a newer load is running
+    setLoading(false);
+    setReady(true);
+    const err = [list, lv, ov].find((x) => x.error)?.error;
+    if (err) return setError(cvErr(err));
+    setError("");
+    setRows(list.data || []);
+    setLevels(lv.data || []);
+    setOverrides(
+      Object.fromEntries((ov.data || []).map((o) => [o.customer_id, o])),
+    );
+  }
+  useEffect(() => {
+    load();
+    return () => {
+      seq.current += 1;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useRealtimeRefresh(
+    [
+      "customer_levels",
+      "customer_value_overrides",
+      "packages",
+      "cn_orders",
+      "air_orders",
+      "customers",
+    ],
+    load,
+  );
+
+  // Live updates reload quietly; the skeleton shows on open and on Refresh.
+  const skeleton = !ready || refreshing;
+  async function refresh() {
+    if (refreshing) return;
+    setRefreshing(true);
+    await Promise.all([load(), new Promise((done) => setTimeout(done, 500))]);
+    setRefreshing(false);
+  }
+
+  const byId = Object.fromEntries(levels.map((l) => [l.id, l]));
+  const q = search.trim().toLowerCase();
+  const shown = rows.filter(
+    (r) =>
+      (!levelF || String(r.level_id) === levelF) &&
+      (!q ||
+        [r.customer_code, r.name, r.phone]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(q))),
+  );
+  const isMoneyCol = (fmt) => fmt === cvMoney;
+  const rateCells = (r) =>
+    CV_COLS.map(([k, , fmt]) => {
+      const v = cvOf(r, k);
+      return (
+        <td key={k} className="whitespace-nowrap px-4 py-3">
+          {v != null ? (
+            <b className="font-bold text-blue-700">{fmt(v)}</b>
+          ) : (
+            <span className="font-medium text-slate-900">
+              {!base[k]
+                ? "—"
+                : isMoneyCol(fmt)
+                  ? cvMoney(String(base[k]).replace(/,/g, ""))
+                  : base[k]}
+            </span>
+          )}
+        </td>
+      );
+    });
+  // The edit column stays in view while the prices scroll sideways.
+  const STICKY = "sticky right-0 w-24 min-w-24 bg-slate-50 text-center";
+  const editCell = (label, value) =>
+    canManage && (
+      <td className={`${STICKY} px-3 py-2`}>
+        <button
+          type="button"
+          aria-label={`Update ${label}`}
+          onClick={() => setEdit(value)}
+          className="inline-grid h-11 w-11 place-items-center rounded-lg text-slate-900 hover:bg-slate-200"
+        >
+          <Icons.SquarePen size={24} />
+        </button>
+      </td>
+    );
+  const head = (cols) => (
+    <thead>
+      <tr className="bg-slate-50 text-left">
+        {[...cols, ...CV_COLS.map((x) => x[1])].map((h) => (
+          <th key={h} className="whitespace-nowrap px-4 py-3">
+            {h}
+          </th>
+        ))}
+        {canManage && (
+          <th className={`${STICKY} px-3 py-3`} aria-label="Update">
+            <Icons.Ellipsis size={18} className="inline text-slate-500" />
+          </th>
+        )}
+      </tr>
+    </thead>
+  );
+  const skeletonRows = (cols) => (
+    <SkeletonTableRows
+      rows={5}
+      columns={Array.from(
+        { length: cols + CV_COLS.length + (canManage ? 1 : 0) },
+        (_, n) => ({
+          key: n,
+          status: n === (tab === "levels" ? 1 : 2),
+        }),
+      )}
+    />
+  );
+  const emptyRow = (cols, text) => (
+    <tr>
+      <td
+        colSpan={cols + CV_COLS.length + (canManage ? 1 : 0)}
+        className="px-4 py-12 font-medium text-slate-600"
+      >
+        {text}
+      </td>
+    </tr>
+  );
+
+  return (
+    <div className="mx-auto max-w-[1500px]">
+      <div className="mb-4 flex items-center gap-3">
+        <h1 className="cb-page-title text-2xl font-extrabold text-slate-900">
+          Customer Value
+        </h1>
+        <button
+          type="button"
+          onClick={refresh}
+          title="Refresh"
+          aria-label="Refresh"
+          className="ml-auto grid h-10 w-10 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+        >
+          <Icons.RefreshCw
+            size={15}
+            className={loading || refreshing ? "animate-spin" : ""}
+          />
+        </button>
+        {canManage && (
+          <button
+            type="button"
+            onClick={() =>
+              setEdit({
+                kind: tab === "levels" ? "level" : "customer",
+                row: null,
+              })
+            }
+            className="inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+          >
+            <Icons.Plus size={16} />
+            <span>{tab === "levels" ? "Create Level" : "Create"}</span>
+          </button>
+        )}
+      </div>
+      {error && (
+        <div
+          role="alert"
+          className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-700"
+        >
+          {error}
+        </div>
+      )}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5">
+        <div className="mb-4 flex gap-1 border-b border-slate-200">
+          {[
+            ["customers", "Customers", rows.length],
+            ["levels", "Levels", levels.length],
+          ].map(([k, l, n]) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={tab === k}
+              onClick={() => setTab(k)}
+              className={`cbx-tabline -mb-px flex h-11 items-center gap-2 border-b-2 px-4 text-sm font-bold ${tab === k ? "border-blue-600 text-blue-600" : "border-transparent text-slate-500 hover:text-blue-700"}`}
+            >
+              <span>{l}</span>
+              <span className="rounded-full bg-slate-100 px-2 text-xs text-slate-700">
+                {ready ? n : "…"}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {tab === "customers" && (
+          <div className="mb-4 flex flex-wrap gap-3">
+            <input
+              type="search"
+              aria-label="Search ID, name or phone"
+              placeholder="Search ID, name or phone"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none focus:border-blue-500 sm:w-80"
+            />
+            <select
+              aria-label="All levels"
+              value={levelF}
+              onChange={(e) => setLevelF(e.target.value)}
+              className="h-11 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-800"
+            >
+              <option value="">All levels</option>
+              {levels.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          {tab === "customers" ? (
+            <table className="w-full text-sm">
+              {head(["ID", "Name", "Level", "Paid amount"])}
+              <tbody
+                key={skeleton ? "sk" : "data"}
+                aria-busy={skeleton || undefined}
+                className={skeleton ? "" : "cb-fade-in"}
+              >
+                {skeleton && skeletonRows(4)}
+                {!skeleton &&
+                  !shown.length &&
+                  emptyRow(4, error ? "—" : "No customers found.")}
+                {!skeleton &&
+                  shown.map((r) => {
+                    const next = levels.find(
+                      (l) => Number(l.min_amount) > Number(r.amount),
+                    );
+                    return (
+                      <tr
+                        key={r.customer_id}
+                        className="border-t border-slate-100"
+                      >
+                        <td className="px-4 py-3 font-semibold text-slate-900">
+                          {fmtCustomerId(r.customer_code)}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-900">
+                          {r.name || "—"}
+                          {r.phone && (
+                            <div className="mt-0.5 text-xs font-medium text-slate-600">
+                              {r.phone}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <CustomerLevelBadge level={byId[r.level_id]} />
+                          {r.added && (
+                            <div className="mt-1 whitespace-nowrap text-xs font-medium text-slate-600">
+                              Custom
+                            </div>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3">
+                          <b className="font-semibold text-slate-900">
+                            {cvMoney(r.amount)}
+                          </b>
+                          {next && !overrides[r.customer_id]?.level_id && (
+                            <div className="mt-0.5 text-xs font-medium text-slate-600">
+                              {`${cvMoney(Number(next.min_amount) - Number(r.amount))} → ${next.name}`}
+                            </div>
+                          )}
+                        </td>
+                        {rateCells(r)}
+                        {editCell(r.name, { kind: "customer", row: r })}
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          ) : (
+            <table className="w-full text-sm">
+              {head(["No.", "Level", "Paid amount", "Customers"])}
+              <tbody
+                key={skeleton ? "sk" : "data"}
+                aria-busy={skeleton || undefined}
+                className={skeleton ? "" : "cb-fade-in"}
+              >
+                {skeleton && skeletonRows(4)}
+                {!skeleton && !levels.length && emptyRow(4, "—")}
+                {!skeleton &&
+                  levels.map((l, i) => (
+                    <tr key={l.id} className="border-t border-slate-100">
+                      <td className="px-4 py-3 font-medium text-slate-900">
+                        {i + 1}
+                      </td>
+                      <td className="px-4 py-3">
+                        <CustomerLevelBadge level={l} />
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-semibold text-slate-900">
+                        {levels[i + 1]
+                          ? `${cvMoney(l.min_amount)} → ${cvMoney(Number(levels[i + 1].min_amount) - 0.01)}`
+                          : `≥ ${cvMoney(l.min_amount)}`}
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-900">
+                        {rows.filter((r) => r.level_id === l.id).length}
+                      </td>
+                      {rateCells(l)}
+                      {editCell(l.name, { kind: "level", row: l })}
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        <div className="mt-4 space-y-1 text-sm font-medium text-slate-600">
+          <p>
+            The list shows customers who have paid us, plus customers added with
+            Create.
+          </p>
+          <p>
+            Paid amount is what the customer has really paid for shipping, Parse
+            Link and AIR, minus refunds. Top-ups are not counted.
+          </p>
+          <p>
+            Blue prices are custom, the others come from Settings. Changes apply
+            to new orders and new or re-measured parcels only.
+          </p>
+        </div>
+      </div>
+      {edit && (
+        <CustomerValueModal
+          kind={edit.kind}
+          row={edit.row}
+          rows={rows}
+          overrides={overrides}
+          levels={levels}
+          base={base}
+          onClose={() => setEdit(null)}
+          onSaved={() => {
+            load();
+            loadCustomerRates(true);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 function LoyaltyPage() {
   const { user } = useAuth();
   const canManage = hasPermission(user, "points.manage");
@@ -125904,6 +127363,7 @@ function AdminApp() {
                 element={<WalletTopUpDetailPage />}
               />
               <Route path="/loyalty" element={<LoyaltyPage />} />
+              <Route path="/customer-value" element={<CustomerValuePage />} />
               <Route
                 path="/reports/*"
                 element={<Navigate to="/overview" replace />}
@@ -125943,6 +127403,7 @@ function AdminApp() {
                     "/cash-handover", // custom page above
                     "/deleted-shipments", // custom page above
                     "/loyalty", // custom page above
+                    "/customer-value", // custom page above
                     "/delivery",
                     "/shipments", // module removed — Container is the only grouping
                     "/air-shipments", // AIR / Indonesia is not part of this deployment
