@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.35";
+const APP_VERSION = "1.0.38";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -49301,6 +49301,25 @@ const CustomerApp = (() => {
     const k = normStep(status);
     return k in STEP_OF_STATUS ? STEP_OF_STATUS[k] : -1; // -1 = "Processing" (no status_history yet)
   };
+  // When each step was reached, from timeline rows sorted oldest first. A row
+  // for an earlier step than the latest one is a rollback: the steps after it
+  // were undone, so their times are dropped (they are pending again).
+  const reachedTimes = (rows) => {
+    let times = {};
+    let top = -1;
+    (rows || []).forEach((r) => {
+      const key = normStep(r.status);
+      const step = stepOf(key);
+      if (step < 0) return;
+      if (step < top)
+        times = Object.fromEntries(
+          Object.entries(times).filter(([k]) => stepOf(k) <= step),
+        );
+      top = step;
+      if (!times[key]) times[key] = r.reached_at;
+    });
+    return times;
+  };
   const statusOf = (n) =>
     n < 0
       ? ["Processing", "bg-slate-100 text-slate-500"]
@@ -55376,13 +55395,8 @@ const CustomerApp = (() => {
         .from("customer_package_timeline")
         .select("status, reached_at")
         .eq("tk", tk)
-        .then(({ data }) =>
-          setReached(
-            Object.fromEntries(
-              (data || []).map((r) => [normStep(r.status), r.reached_at]),
-            ),
-          ),
-        );
+        .order("reached_at", { ascending: true })
+        .then(({ data }) => setReached(reachedTimes(data)));
     }, [tk]);
     if (!s)
       return (
@@ -55605,8 +55619,10 @@ const CustomerApp = (() => {
                       {tr(en, km)}
                     </p>
                     <p className="text-xs text-slate-500">
+                      {/* A step after the current one is always pending, even
+                          if the TK was there before a rollback. */}
                       {reached
-                        ? fmtStamp(reached[rk || en]) === "—"
+                        ? !(done || cur) || fmtStamp(reached[rk || en]) === "—"
                           ? tr("Pending", "កំពុងរង់ចាំ")
                           : fmtStamp(reached[rk || en])
                         : "..."}
@@ -60932,6 +60948,145 @@ const CustomerApp = (() => {
   // ---------- Profile ----------
   // Account overview only. Language / Appearance / Change Password / Log Out
   // live on the Settings page (gear icon, top right).
+  // Decoration behind the customer photo on the Profile tab.
+  const PF_DOTS =
+    "M-40.5 -85h0M-31.5 -85h0M-22.5 -85h0M-13.5 -85h0M-4.5 -85h0M4.5 -85h0M13.5 -85h0M22.5 -85h0M31.5 -85h0M40.5 -85h0M49.5 -85h0M58.5 -85h0M67.5 -85h0M76.5 -85h0M85.5 -85h0M94.5 -85h0M103.5 -85h0M112.5 -85h0M121.5 -85h0M130.5 -85h0M139.5 -85h0M148.5 -85h0M157.5 -85h0M166.5 -85h0M175.5 -85h0M184.5 -85h0M193.5 -85h0M202.5 -85h0M211.5 -85h0M220.5 -85h0M229.5 -85h0M238.5 -85h0M247.5 -85h0M256.5 -85h0M265.5 -85h0M274.5 -85h0M283.5 -85h0M292.5 -85h0M301.5 -85h0M319.5 -85h0M328.5 -85h0M373.5 -85h0M382.5 -85h0M-36 -76h0M-27 -76h0M-18 -76h0M-9 -76h0M0 -76h0M9 -76h0M18 -76h0M27 -76h0M36 -76h0M45 -76h0M54 -76h0M63 -76h0M72 -76h0M81 -76h0M90 -76h0M99 -76h0M108 -76h0M117 -76h0M126 -76h0M135 -76h0M144 -76h0M153 -76h0M162 -76h0M171 -76h0M180 -76h0M189 -76h0M198 -76h0M207 -76h0M216 -76h0M225 -76h0M234 -76h0M243 -76h0M252 -76h0M261 -76h0M270 -76h0M279 -76h0M288 -76h0M297 -76h0M306 -76h0M315 -76h0M369 -76h0M378 -76h0M387 -76h0M-40.5 -67h0M-31.5 -67h0M-22.5 -67h0M-13.5 -67h0M-4.5 -67h0M4.5 -67h0M13.5 -67h0M22.5 -67h0M31.5 -67h0M40.5 -67h0M49.5 -67h0M58.5 -67h0M67.5 -67h0M76.5 -67h0M85.5 -67h0M94.5 -67h0M103.5 -67h0M112.5 -67h0M121.5 -67h0M130.5 -67h0M139.5 -67h0M148.5 -67h0M157.5 -67h0M166.5 -67h0M175.5 -67h0M184.5 -67h0M193.5 -67h0M202.5 -67h0M211.5 -67h0M220.5 -67h0M229.5 -67h0M238.5 -67h0M247.5 -67h0M256.5 -67h0M265.5 -67h0M274.5 -67h0M283.5 -67h0M292.5 -67h0M301.5 -67h0M373.5 -67h0M382.5 -67h0M418.5 -67h0M427.5 -67h0M-36 -58h0M-27 -58h0M-18 -58h0M-9 -58h0M0 -58h0M9 -58h0M18 -58h0M27 -58h0M36 -58h0M45 -58h0M54 -58h0M63 -58h0M72 -58h0M81 -58h0M90 -58h0M99 -58h0M108 -58h0M117 -58h0M126 -58h0M135 -58h0M144 -58h0M153 -58h0M162 -58h0M171 -58h0M180 -58h0M189 -58h0M198 -58h0M207 -58h0M216 -58h0M225 -58h0M234 -58h0M243 -58h0M252 -58h0M261 -58h0M270 -58h0M279 -58h0M288 -58h0M297 -58h0M306 -58h0M315 -58h0M405 -58h0M432 -58h0M-40.5 -49h0M-31.5 -49h0M-22.5 -49h0M-13.5 -49h0M-4.5 -49h0M4.5 -49h0M13.5 -49h0M22.5 -49h0M31.5 -49h0M40.5 -49h0M49.5 -49h0M58.5 -49h0M67.5 -49h0M76.5 -49h0M85.5 -49h0M94.5 -49h0M103.5 -49h0M112.5 -49h0M121.5 -49h0M130.5 -49h0M139.5 -49h0M148.5 -49h0M157.5 -49h0M166.5 -49h0M175.5 -49h0M184.5 -49h0M193.5 -49h0M202.5 -49h0M211.5 -49h0M220.5 -49h0M229.5 -49h0M238.5 -49h0M247.5 -49h0M256.5 -49h0M265.5 -49h0M274.5 -49h0M283.5 -49h0M292.5 -49h0M301.5 -49h0M310.5 -49h0M319.5 -49h0M400.5 -49h0M409.5 -49h0M418.5 -49h0M-36 -40h0M-27 -40h0M-18 -40h0M-9 -40h0M0 -40h0M9 -40h0M18 -40h0M27 -40h0M36 -40h0M45 -40h0M54 -40h0M63 -40h0M72 -40h0M81 -40h0M90 -40h0M99 -40h0M108 -40h0M117 -40h0M126 -40h0M135 -40h0M144 -40h0M153 -40h0M162 -40h0M171 -40h0M180 -40h0M189 -40h0M198 -40h0M207 -40h0M216 -40h0M225 -40h0M234 -40h0M243 -40h0M252 -40h0M261 -40h0M270 -40h0M279 -40h0M288 -40h0M297 -40h0M306 -40h0M315 -40h0M405 -40h0M-40.5 -31h0M-31.5 -31h0M-22.5 -31h0M-13.5 -31h0M-4.5 -31h0M4.5 -31h0M13.5 -31h0M22.5 -31h0M31.5 -31h0M40.5 -31h0M49.5 -31h0M58.5 -31h0M67.5 -31h0M76.5 -31h0M85.5 -31h0M94.5 -31h0M103.5 -31h0M112.5 -31h0M121.5 -31h0M130.5 -31h0M139.5 -31h0M148.5 -31h0M157.5 -31h0M166.5 -31h0M175.5 -31h0M184.5 -31h0M193.5 -31h0M202.5 -31h0M211.5 -31h0M220.5 -31h0M229.5 -31h0M238.5 -31h0M247.5 -31h0M256.5 -31h0M265.5 -31h0M274.5 -31h0M283.5 -31h0M292.5 -31h0M301.5 -31h0M310.5 -31h0M319.5 -31h0M-36 -22h0M-27 -22h0M-18 -22h0M-9 -22h0M0 -22h0M9 -22h0M18 -22h0M27 -22h0M36 -22h0M45 -22h0M54 -22h0M63 -22h0M72 -22h0M81 -22h0M90 -22h0M99 -22h0M108 -22h0M117 -22h0M126 -22h0M135 -22h0M144 -22h0M153 -22h0M162 -22h0M171 -22h0M180 -22h0M189 -22h0M198 -22h0M207 -22h0M216 -22h0M225 -22h0M234 -22h0M243 -22h0M252 -22h0M261 -22h0M270 -22h0M279 -22h0M288 -22h0M297 -22h0M306 -22h0M315 -22h0M324 -22h0M-40.5 -13h0M-31.5 -13h0M-22.5 -13h0M-13.5 -13h0M-4.5 -13h0M4.5 -13h0M13.5 -13h0M22.5 -13h0M31.5 -13h0M40.5 -13h0M49.5 -13h0M58.5 -13h0M67.5 -13h0M76.5 -13h0M85.5 -13h0M94.5 -13h0M103.5 -13h0M112.5 -13h0M121.5 -13h0M130.5 -13h0M139.5 -13h0M148.5 -13h0M157.5 -13h0M166.5 -13h0M175.5 -13h0M184.5 -13h0M193.5 -13h0M202.5 -13h0M211.5 -13h0M220.5 -13h0M229.5 -13h0M238.5 -13h0M247.5 -13h0M256.5 -13h0M265.5 -13h0M274.5 -13h0M283.5 -13h0M292.5 -13h0M301.5 -13h0M310.5 -13h0M319.5 -13h0M391.5 -13h0M-36 -4h0M-27 -4h0M-18 -4h0M-9 -4h0M0 -4h0M9 -4h0M18 -4h0M27 -4h0M36 -4h0M45 -4h0M54 -4h0M63 -4h0M72 -4h0M81 -4h0M90 -4h0M99 -4h0M108 -4h0M117 -4h0M126 -4h0M135 -4h0M144 -4h0M153 -4h0M162 -4h0M171 -4h0M180 -4h0M189 -4h0M198 -4h0M207 -4h0M216 -4h0M225 -4h0M234 -4h0M243 -4h0M252 -4h0M261 -4h0M270 -4h0M279 -4h0M288 -4h0M297 -4h0M306 -4h0M315 -4h0M-40.5 5h0M-31.5 5h0M-22.5 5h0M-13.5 5h0M-4.5 5h0M4.5 5h0M13.5 5h0M22.5 5h0M31.5 5h0M40.5 5h0M49.5 5h0M58.5 5h0M67.5 5h0M76.5 5h0M85.5 5h0M94.5 5h0M103.5 5h0M112.5 5h0M121.5 5h0M130.5 5h0M139.5 5h0M148.5 5h0M157.5 5h0M166.5 5h0M175.5 5h0M184.5 5h0M193.5 5h0M202.5 5h0M211.5 5h0M220.5 5h0M229.5 5h0M238.5 5h0M247.5 5h0M256.5 5h0M265.5 5h0M274.5 5h0M283.5 5h0M292.5 5h0M301.5 5h0M310.5 5h0M-36 14h0M-27 14h0M-18 14h0M-9 14h0M0 14h0M9 14h0M18 14h0M27 14h0M36 14h0M45 14h0M54 14h0M63 14h0M72 14h0M81 14h0M90 14h0M99 14h0M108 14h0M117 14h0M126 14h0M135 14h0M144 14h0M153 14h0M162 14h0M171 14h0M180 14h0M189 14h0M198 14h0M207 14h0M216 14h0M225 14h0M234 14h0M243 14h0M252 14h0M261 14h0M270 14h0M279 14h0M288 14h0M297 14h0M306 14h0M324 14h0M-40.5 23h0M-31.5 23h0M-22.5 23h0M-13.5 23h0M-4.5 23h0M4.5 23h0M13.5 23h0M22.5 23h0M31.5 23h0M40.5 23h0M49.5 23h0M58.5 23h0M67.5 23h0M76.5 23h0M85.5 23h0M94.5 23h0M103.5 23h0M112.5 23h0M121.5 23h0M130.5 23h0M139.5 23h0M148.5 23h0M157.5 23h0M166.5 23h0M175.5 23h0M184.5 23h0M193.5 23h0M202.5 23h0M211.5 23h0M220.5 23h0M229.5 23h0M238.5 23h0M247.5 23h0M256.5 23h0M265.5 23h0M274.5 23h0M283.5 23h0M292.5 23h0M319.5 23h0M-36 32h0M-27 32h0M-18 32h0M-9 32h0M0 32h0M9 32h0M18 32h0M27 32h0M36 32h0M45 32h0M54 32h0M63 32h0M72 32h0M90 32h0M99 32h0M108 32h0M117 32h0M126 32h0M135 32h0M144 32h0M153 32h0M162 32h0M171 32h0M180 32h0M189 32h0M198 32h0M207 32h0M216 32h0M225 32h0M234 32h0M243 32h0M252 32h0M261 32h0M270 32h0M279 32h0M324 32h0M-40.5 41h0M-31.5 41h0M-22.5 41h0M-13.5 41h0M-4.5 41h0M4.5 41h0M13.5 41h0M22.5 41h0M31.5 41h0M40.5 41h0M49.5 41h0M94.5 41h0M103.5 41h0M112.5 41h0M121.5 41h0M130.5 41h0M139.5 41h0M148.5 41h0M157.5 41h0M166.5 41h0M175.5 41h0M184.5 41h0M193.5 41h0M202.5 41h0M211.5 41h0M220.5 41h0M229.5 41h0M238.5 41h0M247.5 41h0M-36 50h0M-27 50h0M-18 50h0M-9 50h0M0 50h0M9 50h0M18 50h0M27 50h0M36 50h0M45 50h0M99 50h0M108 50h0M117 50h0M126 50h0M135 50h0M144 50h0M153 50h0M162 50h0M171 50h0M180 50h0M189 50h0M198 50h0M207 50h0M-40.5 59h0M-31.5 59h0M-22.5 59h0M-13.5 59h0M-4.5 59h0M4.5 59h0M13.5 59h0M22.5 59h0M31.5 59h0M103.5 59h0M112.5 59h0M121.5 59h0M130.5 59h0M139.5 59h0M148.5 59h0M157.5 59h0M166.5 59h0M175.5 59h0M184.5 59h0M193.5 59h0M229.5 59h0M238.5 59h0M-36 68h0M-27 68h0M-18 68h0M-9 68h0M0 68h0M9 68h0M18 68h0M27 68h0M117 68h0M126 68h0M135 68h0M144 68h0M153 68h0M162 68h0M171 68h0M180 68h0M189 68h0M198 68h0M324 68h0M333 68h0M-40.5 77h0M-31.5 77h0M-22.5 77h0M-13.5 77h0M-4.5 77h0M4.5 77h0M13.5 77h0M112.5 77h0M121.5 77h0M139.5 77h0M148.5 77h0M157.5 77h0M166.5 77h0M175.5 77h0M184.5 77h0M193.5 77h0M202.5 77h0M319.5 77h0M328.5 77h0M-36 86h0M-27 86h0M-18 86h0M-9 86h0M0 86h0M117 86h0M144 86h0M153 86h0M162 86h0M171 86h0M180 86h0M189 86h0M198 86h0M207 86h0M216 86h0M315 86h0M324 86h0M-40.5 95h0M-31.5 95h0M-22.5 95h0M-13.5 95h0M-4.5 95h0M139.5 95h0M148.5 95h0M157.5 95h0M166.5 95h0M175.5 95h0M184.5 95h0M193.5 95h0M202.5 95h0M211.5 95h0M220.5 95h0M319.5 95h0M-36 104h0M-27 104h0M-18 104h0M-9 104h0M144 104h0M153 104h0M162 104h0M171 104h0M180 104h0M189 104h0M198 104h0M207 104h0M216 104h0M225 104h0M324 104h0M333 104h0M342 104h0M-40.5 113h0M-31.5 113h0M-22.5 113h0M-13.5 113h0M-4.5 113h0M148.5 113h0M166.5 113h0M175.5 113h0M184.5 113h0M193.5 113h0M202.5 113h0M211.5 113h0M220.5 113h0M346.5 113h0M-36 122h0M-27 122h0M-18 122h0M-9 122h0M180 122h0M189 122h0M198 122h0M207 122h0M216 122h0M225 122h0M333 122h0M351 122h0M-31.5 131h0M-22.5 131h0M-13.5 131h0M148.5 131h0M193.5 131h0M202.5 131h0M310.5 131h0M346.5 131h0M355.5 131h0M-27 140h0M-18 140h0M0 140h0M144 140h0M153 140h0M198 140h0M360 140h0M-4.5 149h0M4.5 149h0M148.5 149h0M337.5 149h0M346.5 149h0M355.5 149h0M364.5 149h0M0 158h0M9 158h0M153 158h0M351 158h0M166.5 167h0M283.5 167h0M292.5 167h0M126 176h0M135 176h0M162 176h0M171 176h0M180 176h0M279 176h0M288 176h0M297 176h0M130.5 185h0M139.5 185h0M166.5 185h0M175.5 185h0M265.5 185h0M274.5 185h0M283.5 185h0M126 194h0M144 194h0M153 194h0M171 194h0M180 194h0M252 194h0M261 194h0M270 194h0M279 194h0M288 194h0M297 194h0M148.5 203h0M157.5 203h0M166.5 203h0M184.5 203h0M229.5 203h0M238.5 203h0M247.5 203h0M256.5 203h0M265.5 203h0M274.5 203h0M283.5 203h0M292.5 203h0M301.5 203h0M355.5 203h0M382.5 203h0M153 212h0M162 212h0M171 212h0M180 212h0M234 212h0M243 212h0M252 212h0M261 212h0M270 212h0M279 212h0M288 212h0M315 212h0M378 212h0M166.5 221h0M175.5 221h0M184.5 221h0M238.5 221h0M247.5 221h0M256.5 221h0M265.5 221h0M274.5 221h0M283.5 221h0M292.5 221h0M337.5 221h0M400.5 221h0M409.5 221h0M418.5 221h0M427.5 221h0M162 230h0M171 230h0M180 230h0M189 230h0M198 230h0M243 230h0M252 230h0M261 230h0M270 230h0M279 230h0M315 230h0M324 230h0M351 230h0M396 230h0M414 230h0M423 230h0M175.5 239h0M184.5 239h0M193.5 239h0M202.5 239h0M256.5 239h0M265.5 239h0M274.5 239h0M283.5 239h0M310.5 239h0M328.5 239h0M382.5 239h0M391.5 239h0M418.5 239h0M427.5 239h0M180 248h0M189 248h0M198 248h0M315 248h0M333 248h0M423 248h0M193.5 257h0M310.5 257h0M337.5 257h0M207 266h0M216 266h0M243 266h0M220.5 275h0M229.5 275h0M238.5 275h0M247.5 275h0M256.5 275h0M297 284h0M315 284h0M324 284h0M360 284h0M369 284h0";
+  // Each vehicle drives along its route towards the customer photo and slips
+  // under it, then starts again. `from` = where on the route it enters the
+  // screen, `sec` = one trip, `at` = resting spot when motion is reduced.
+  const PF_ROUTES = [
+    {
+      icon: "Truck",
+      d: "M84 -90C84 0 100 78 142 98",
+      from: 0.25,
+      sec: 11,
+      begin: -4,
+      at: [99, 45],
+    },
+    {
+      icon: "Ship",
+      d: "M435 84C370 92 322 160 249 126",
+      from: 0.1,
+      sec: 15,
+      begin: -7,
+      at: [318, 129],
+    },
+    {
+      icon: "Plane",
+      d: "M-45 236C30 236 62 166 143 130",
+      from: 0.1,
+      sec: 9,
+      begin: -3,
+      at: [58, 192],
+      turn: true,
+    },
+  ];
+  function ProfileHeroArt() {
+    const [still] = useState(
+      () => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+    );
+    const box = {
+      viewBox: "-45 -90 480 360",
+      width: "480",
+      height: "360",
+      fill: "none",
+    };
+    return (
+      <span className="jz-pf-art" aria-hidden="true">
+        <svg {...box}>
+          <g transform="translate(0 -15)">
+            <path
+              d={PF_DOTS}
+              stroke="#9A6700"
+              strokeOpacity=".26"
+              strokeWidth="3.4"
+              strokeLinecap="round"
+            />
+            <circle
+              cx="195"
+              cy="114"
+              r="66"
+              stroke="#fff"
+              strokeOpacity=".55"
+              strokeWidth="1.5"
+            />
+            <circle
+              cx="195"
+              cy="114"
+              r="82"
+              stroke="#fff"
+              strokeOpacity=".3"
+              strokeWidth="1.5"
+            />
+            <g
+              stroke="#111"
+              strokeOpacity=".6"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeDasharray="1 6"
+            >
+              {PF_ROUTES.map((r) => (
+                <path key={r.icon} d={r.d} />
+              ))}
+            </g>
+          </g>
+        </svg>
+        {/* Own layer, so the dotted map is not redrawn on every frame. */}
+        <svg {...box} className="jz-pf-move">
+          <g transform="translate(0 -15)">
+            {PF_ROUTES.map((r) => {
+              const Ic = Icons[r.icon];
+              // The plane icon points up-right; turn it to face along the route.
+              const turn = r.turn && !still ? "rotate(45)" : undefined;
+              return (
+                <g
+                  key={r.icon}
+                  transform={
+                    still ? `translate(${r.at[0]} ${r.at[1]})` : undefined
+                  }
+                >
+                  <circle r="15" fill="#FFF3B0" />
+                  <g transform={turn}>
+                    <Ic
+                      x={-8.5}
+                      y={-8.5}
+                      width={17}
+                      height={17}
+                      color="#111"
+                      strokeWidth={2.1}
+                    />
+                  </g>
+                  {!still && (
+                    <>
+                      <animateMotion
+                        path={r.d}
+                        dur={`${r.sec}s`}
+                        begin={`${r.begin}s`}
+                        repeatCount="indefinite"
+                        rotate={r.turn ? "auto" : "0"}
+                        calcMode="linear"
+                        keyPoints={`${r.from};1`}
+                        keyTimes="0;1"
+                      />
+                      <animate
+                        attributeName="opacity"
+                        values="0;1;1;0"
+                        keyTimes="0;.08;.93;1"
+                        dur={`${r.sec}s`}
+                        begin={`${r.begin}s`}
+                        repeatCount="indefinite"
+                      />
+                    </>
+                  )}
+                </g>
+              );
+            })}
+          </g>
+        </svg>
+      </span>
+    );
+  }
+
   function Profile() {
     const {
       me,
@@ -61123,6 +61278,7 @@ const CustomerApp = (() => {
         </header>
         <div className="px-4 pt-1 space-y-4">
           <div className="jz-pf-hero is-center text-center">
+            <ProfileHeroArt />
             <input
               ref={fileRef}
               type="file"
@@ -81263,15 +81419,19 @@ function CnStatusTimeline({
         `}</style>
       )}
       {timelineSteps.map(({ status: s, flowIndex: i }, displayIndex) => {
-        const t = cancelledUnpaid
-          ? row.created_at
-          : timeOf(s) || (s === "Order Processing" ? row.created_at : null);
         const done = cancelledUnpaid
           ? true
           : refunded
             ? !!timeOf(s)
             : i < flowIndex || isComplete;
         const active = !refunded && !isComplete && i === flowIndex;
+        // A step after the current one has no time: after a rollback it is
+        // pending again, even though its old history row still exists.
+        const t = cancelledUnpaid
+          ? row.created_at
+          : done || active
+            ? timeOf(s) || (s === "Order Processing" ? row.created_at : null)
+            : null;
         const isLastVisible =
           displayIndex === timelineSteps.length - 1 && !refunded;
         const delay = displayIndex * 110;
@@ -92890,12 +93050,28 @@ const SLA_STAGE_KEYS = {
 function slaBuildInput(pkg, history, modeByContainer) {
   const first = {};
   let last = null;
-  for (const h of history || []) {
+  const sorted = [...(history || [])]
+    .filter((h) => h.at)
+    .sort((a, b) => new Date(a.at) - new Date(b.at));
+  for (const h of sorted) {
     const key = SLA_STAGE_KEYS[h.status];
-    if (key && h.at && (!first[key] || new Date(h.at) < new Date(first[key])))
-      first[key] = h.at;
+    // Rolled back: the stages after this one were undone.
+    if (/^rollback/i.test(h.remark || "")) {
+      const at = PACKAGE_STAGES.indexOf(h.status);
+      Object.entries(SLA_STAGE_KEYS).forEach(([label, k]) => {
+        if (at >= 0 && PACKAGE_STAGES.indexOf(label) > at) delete first[k];
+      });
+    }
+    if (key && !first[key]) first[key] = h.at;
     if (h.at && (!last || new Date(h.at) > new Date(last))) last = h.at;
   }
+  // Nothing after the current stage has happened (yet, or any more).
+  const current = PACKAGE_STAGES.indexOf(String(pkg.status || "").trim());
+  const undone = (label) =>
+    current >= 0 && PACKAGE_STAGES.indexOf(label) > current;
+  Object.entries(SLA_STAGE_KEYS).forEach(([label, k]) => {
+    if (undone(label)) delete first[k];
+  });
   const mode =
     modeByContainer[
       String(pkg.container_no || "")
@@ -92912,13 +93088,14 @@ function slaBuildInput(pkg, history, modeByContainer) {
     createdAt: pkg.created_at || null,
     receivedAt: first.receivedAt || pkg.inbound_at || null,
     // `outboundAt` column on packages wins; history is the fallback.
-    outboundAt:
-      normalizeLegacyStamp(
-        pkg.outboundAt,
-        pkg.updated_at || pkg.inbound_at || pkg.created_at,
-      ) ||
-      first.outboundAt ||
-      null,
+    outboundAt: undone("Outbound Origin")
+      ? null
+      : normalizeLegacyStamp(
+          pkg.outboundAt,
+          pkg.updated_at || pkg.inbound_at || pkg.created_at,
+        ) ||
+        first.outboundAt ||
+        null,
     arrivedAt: first.arrivedAt || null,
     warehouseReceivedAt: first.warehouseReceivedAt || null,
     completedAt:
@@ -128470,6 +128647,12 @@ html body .jz-customer .jz-pf-hero.is-center .jz-pf-name{margin:12px 0 0;text-al
 html body .jz-customer .jz-pf-hero.is-center .jz-pf-chips{justify-content:center;}
 html body .jz-customer .jz-pf-phone{margin:2px 0 0;font-size:14px;font-weight:500;color:rgba(0,0,0,.6);}
 html body .jz-customer .jz-pf-chip-k{color:#111;}
+html body .jz-customer .jz-pf-art{position:absolute;inset:0;overflow:hidden;border-radius:inherit;pointer-events:none;}
+html body .jz-customer .jz-pf-art>.jz-pf-move{will-change:transform;}
+html body .jz-customer .jz-pf-art>svg{position:absolute;left:50%;bottom:0;width:480px;height:360px;max-width:none;margin-left:-240px;}
+html body .jz-customer .jz-pf-hero.is-center>.jz-pf-name,html body .jz-customer .jz-pf-hero.is-center>.jz-pf-phone,html body .jz-customer .jz-pf-hero.is-center>.jz-pf-chips{position:relative;}
+html body .jz-customer.cb-cust-dark .jz-pf-role{background:#111;color:#FFD43B;box-shadow:none;}
+html body .jz-customer.cb-cust-dark .jz-pf-ring>span{background:#FFD43B;color:#111;}
 html body .jz-customer .jz-pf-role{background:#111;color:#FFD43B;box-shadow:none;}
 html body .jz-customer .jz-pf-edit{justify-self:start;height:34px;margin-top:10px;padding:0 14px;font-size:13px;color:#FFD43B;background:#111;box-shadow:none;}
 html body .jz-customer .jz-pf-stat{background:#111;box-shadow:0 10px 24px -14px rgba(0,0,0,.6);}
