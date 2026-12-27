@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.40";
+const APP_VERSION = "1.0.42";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -7009,14 +7009,40 @@ const NAV_SECTIONS = [
   {
     label: "System",
     items: [
-      { label: "Users", icon: "UserRound", path: "/users" },
-      { label: "Role Management", icon: "ShieldCheck", path: "/roles" },
+      {
+        label: "Users",
+        icon: "UserRound",
+        path: "/users",
+        // Pages shown as tabs inside this one: no menu line of their own.
+        tabs: [
+          {
+            label: "User Role Management",
+            icon: "ShieldCheck",
+            path: "/roles",
+          },
+        ],
+      },
       { label: "Status Master", icon: "ListChecks", path: "/status-master" },
       { label: "Audit Logs", icon: "History", path: "/audit-logs" },
       { label: "Settings", icon: "Settings", path: "/settings" },
     ],
   },
 ];
+
+const canOpenPath = (user, path) =>
+  user?.allowedPaths === "*" || !!user?.allowedPaths?.includes(path);
+// Menu lines of a section this user may open. If only a tab of a page is
+// allowed (e.g. role.view without user.view), the line opens that tab.
+function navItemsOf(section, user) {
+  return section.items.flatMap((item) => {
+    if (canOpenPath(user, item.path)) return [item];
+    const tab = (item.tabs || []).find((x) => canOpenPath(user, x.path));
+    return tab ? [{ ...item, path: tab.path }] : [];
+  });
+}
+// Every page of a section, tabs included (search box, titles, first page).
+const navPagesOf = (section) =>
+  section.items.flatMap((item) => [item, ...(item.tabs || [])]);
 
 // ------------------------------------------------------------
 // lib/permissions.js — Roles · Permissions · Department · Data scope
@@ -7948,7 +7974,7 @@ function firstAllowedPath(u) {
   if (ap === "*") return "/";
   if (!Array.isArray(ap)) return null;
   for (const section of NAV_SECTIONS)
-    for (const item of section.items)
+    for (const item of navPagesOf(section))
       if (ap.includes(item.path)) return item.path;
   return null;
 }
@@ -25494,6 +25520,24 @@ const ADMIN_KM_EXTRA = {
   Level: "កម្រិត",
   Legacy: "ចាស់",
   UNSAVED: "មិនទាន់រក្សាទុក",
+  user: "អ្នកប្រើ",
+  users: "អ្នកប្រើ",
+  "Roles & Permissions": "តួនាទី និងសិទ្ធិ",
+  "Compare Roles": "ប្រៀបធៀបតួនាទី",
+  "User Role Management": "គ្រប់គ្រងតួនាទី",
+  "Leave without saving?": "ចាកចេញដោយមិនរក្សាទុក?",
+  Leave: "ចាកចេញ",
+  "Allowed only": "បង្ហាញតែសិទ្ធិដែលបើក",
+  "Expand all": "បើកទាំងអស់",
+  "Collapse all": "បិទទាំងអស់",
+  "Unsaved changes": "ការកែប្រែមិនទាន់រក្សាទុក",
+  "Full access": "សិទ្ធិពេញលេញ",
+  "Super Admin always has full access.": "Super Admin មានសិទ្ធិពេញលេញជានិច្ច។",
+  Colour: "ពណ៌",
+  Disable: "បិទ",
+  Enable: "បើក",
+  "Search roles": "ស្វែងរកតួនាទី",
+  "Search permissions": "ស្វែងរកសិទ្ធិ",
   "No roles found": "រកមិនឃើញតួនាទី",
   "All roles": "គ្រប់តួនាទី",
   "Clear all": "សម្អាតទាំងអស់",
@@ -26054,6 +26098,17 @@ const adminLangName = (l) =>
 // Extra strings for admin pages that are written directly in English (CN
 // Purchase Orders, statuses, buttons, messages). Applied by the DOM translator.
 const ADMIN_ZH_ALL = {
+  "Super Admin always has full access.": "Super Admin 始终拥有全部权限。",
+  "Unsaved changes": "未保存的更改",
+  "Collapse all": "全部收起",
+  "Expand all": "全部展开",
+  "Allowed only": "仅显示已允许",
+  "Compare Roles": "角色对比",
+  "User Role Management": "角色管理",
+  "Leave without saving?": "不保存就离开？",
+  "Roles & Permissions": "角色与权限",
+  users: "用户",
+  user: "用户",
   selected: "已选",
   "Complete AIR Orders": "批量完成 AIR 订单",
   "Complete Parse Link Orders": "批量完成中国订单",
@@ -27224,6 +27279,7 @@ const isDesktopViewport = () =>
 function Sidebar({ open, onClose, collapsed = false, onToggleCollapse }) {
   const { user } = useAuth();
   const { t } = useAdminPrefs();
+  const { pathname } = useLocation();
   const todo = useAdminTodoCounts(!!user);
   const systemSettings = useSystemSettings();
   const company = systemSettings.company || DEFAULT_SYSTEM_SETTINGS.company;
@@ -27299,11 +27355,7 @@ function Sidebar({ open, onClose, collapsed = false, onToggleCollapse }) {
 
         <nav className="cb-nav-noscrollbar flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 space-y-4">
           {NAV_SECTIONS.map((section, i) => {
-            const items = section.items.filter(
-              (item) =>
-                user?.allowedPaths === "*" ||
-                user?.allowedPaths?.includes(item.path),
-            );
+            const items = navItemsOf(section, user);
             if (items.length === 0) return null;
             return (
               <div key={i}>
@@ -27318,6 +27370,7 @@ function Sidebar({ open, onClose, collapsed = false, onToggleCollapse }) {
                 <div className="space-y-0.5">
                   {items.map((item) => {
                     const label = t(item.label);
+                    const onTab = item.tabs?.some((x) => x.path === pathname);
                     return (
                       <NavLink
                         key={item.path}
@@ -27330,7 +27383,7 @@ function Sidebar({ open, onClose, collapsed = false, onToggleCollapse }) {
                         onFocus={(e) => showTip(e, label)}
                         onBlur={hideTip}
                         className={({ isActive }) =>
-                          `cbx-nav-link ${isActive ? "is-active" : ""}`
+                          `cbx-nav-link ${isActive || onTab ? "is-active" : ""}`
                         }
                       >
                         <Icon
@@ -27753,9 +27806,8 @@ function Topbar({ title, onMenuClick }) {
   const commandItems = useMemo(() => {
     const sections = [];
     for (const section of NAV_SECTIONS) {
-      const items = section.items.filter(
-        (item) =>
-          user?.allowedPaths === "*" || user?.allowedPaths?.includes(item.path),
+      const items = navPagesOf(section).filter((item) =>
+        canOpenPath(user, item.path),
       );
       if (items.length) {
         sections.push({
@@ -28540,7 +28592,7 @@ function useCurrentTitle() {
   if (pathname === "/notifications") return "Notifications";
   if (pathname.startsWith("/support")) return "Support";
   for (const section of NAV_SECTIONS) {
-    for (const item of section.items) {
+    for (const item of navPagesOf(section)) {
       if (item.path === pathname) return item.label;
     }
   }
@@ -67499,8 +67551,42 @@ function RoleColorPicker({ value, tier, onChange, disabled }) {
   );
 }
 
+// Dot colour of a role: its own colour, or the one of its tier ("Auto").
+function roleDotOf(r) {
+  if (r.name === SUPER_ADMIN) return ROLE_TIER_STYLE.master.badgeText;
+  return (
+    r.color ||
+    (ROLE_TIER_STYLE[roleTierOf({ role: r.name })] || ROLE_TIER_STYLE.staff)
+      .badgeText
+  );
+}
+
+// Splits a module into sections by the "Prefix: " many labels share (e.g.
+// "Business Overview: Finance report"), so the prefix is written once.
+// `shown` = the permissions to list (after search). Display only.
+function rolePermSections(group, shown) {
+  const prefixOf = (label) => label.match(/^([^:()]{3,40}): /)?.[1] || "";
+  const total = {};
+  group.perms.forEach(([, label]) => {
+    const t = prefixOf(label);
+    total[t] = (total[t] || 0) + 1;
+  });
+  const general = { title: "", items: [] };
+  const named = [];
+  shown.forEach(([key, label]) => {
+    const t = prefixOf(label);
+    if (!t || total[t] < 2) return general.items.push([key, label]);
+    let s = named.find((x) => x.title === t);
+    if (!s) named.push((s = { title: t, items: [] }));
+    const rest = label.slice(t.length + 2);
+    s.items.push([key, rest[0].toUpperCase() + rest.slice(1)]);
+  });
+  return [general, ...named].filter((s) => s.items.length > 0);
+}
+
 function RoleManagementPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const roles = useRoles();
   const canManage = hasPermission(user, "role.manage");
   const { rows: userRows } = useTableRows("/users", []);
@@ -67513,6 +67599,15 @@ function RoleManagementPage() {
   const [draft, setDraft] = useState({}); // roleName -> permission keys (unsaved)
   const [collapsed, setCollapsed] = useState({});
   const [menuFor, setMenuFor] = useState(null);
+  const [view, setView] = useState("roles"); // roles | compare
+  const [selName, setSelName] = useState(
+    () => loadRoles().find((r) => r.name !== SUPER_ADMIN)?.name || SUPER_ADMIN,
+  );
+  const [openGroups, setOpenGroups] = useState({
+    [PERMISSION_GROUPS[0].key]: true,
+  });
+  const [allowedOnly, setAllowedOnly] = useState(false);
+  const detailRef = useRef(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const setMsg = emitAdminToast; // { type: ok | warn | err, text } -> app-wide toast
@@ -67709,6 +67804,7 @@ function RoleManagementPage() {
 
   async function executeConfirmAction() {
     const action = confirmAction;
+    if (action?.type === "leave") return navigate("/users");
     if (!action?.role) return;
     setConfirmAction(null);
     const r = action.role;
@@ -67742,6 +67838,8 @@ function RoleManagementPage() {
     requirePermission(user, "role.manage", "Only Super Admin can edit roles");
     const role = normalizeRole(values);
     commitRoles([...loadRoles(), role]);
+    setView("roles");
+    setSelName(role.name);
     const res = await persistRoles([role]);
     setMsg(
       res?.error
@@ -67754,28 +67852,434 @@ function RoleManagementPage() {
   }
 
   const th =
-    "sticky top-0 z-20 bg-mist-50 border-b border-mist-200 px-3 py-3 text-center font-semibold text-ink-900 whitespace-nowrap";
+    "sticky top-0 z-20 bg-mist-50 border-b border-mist-200 px-3 py-3 text-center font-semibold text-ink-900";
+  const sel = listRoles.find((r) => r.name === selName) || listRoles[0] || null;
+  const changesOf = (name) => {
+    if (!draft[name]) return 0;
+    const now = permsOf(name);
+    const was = savedOf(name);
+    return (
+      now.filter((k) => !was.includes(k)).length +
+      was.filter((k) => !now.includes(k)).length
+    );
+  };
+  const changeCount = dirtyNames.reduce((n, name) => n + changesOf(name), 0);
+  function pickRole(name) {
+    setSelName(name);
+    // Small screens: the detail sits under the list, so bring it into view.
+    if (window.innerWidth < 1024)
+      requestAnimationFrame(() =>
+        detailRef.current?.scrollIntoView({ behavior: "smooth" }),
+      );
+  }
+
+  // The Users tab is another page, so unsaved ticks would be lost.
+  function openUsers() {
+    if (!dirty) return navigate("/users");
+    setConfirmAction({
+      type: "leave",
+      title: "Leave without saving?",
+      message: `Unsaved changes: ${dirtyNames.join(", ")}`,
+      confirmLabel: "Leave",
+    });
+  }
+
+  function renderRoleItem(r) {
+    const isSuper = r.name === SUPER_ADMIN;
+    const on = sel?.name === r.name;
+    const users = userCount(r.name);
+    return (
+      <button
+        key={r.name}
+        type="button"
+        aria-current={on ? "true" : undefined}
+        onClick={() => pickRole(r.name)}
+        className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
+          on ? "bg-signal-blue/10" : "hover:bg-mist-50"
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          className="h-2.5 w-2.5 shrink-0 rounded-full"
+          style={{ background: roleDotOf(r) }}
+        />
+        <span className="min-w-0 flex-1">
+          <span
+            className={`block truncate text-sm font-semibold ${
+              on ? "text-signal-blue" : "text-ink-900"
+            }`}
+          >
+            {r.name}
+          </span>
+          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-ink-600/70">
+            <span>
+              <span>{r.level == null ? "Legacy" : "Level"}</span>
+              {r.level != null && <span>{` ${r.level}`}</span>}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              <span>{`${users} `}</span>
+              <span>{users === 1 ? "user" : "users"}</span>
+            </span>
+            {r.status !== "Active" && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-amber-700">Inactive</span>
+              </>
+            )}
+            <span className="ml-auto shrink-0 text-xs tabular-nums text-ink-600/70">
+              {dirtyNames.includes(r.name) && (
+                <span
+                  title="Unsaved changes"
+                  className="mr-1.5 inline-block h-2 w-2 rounded-full bg-amber-500"
+                />
+              )}
+              {isSuper
+                ? "Full access"
+                : `${permsOf(r.name).length} / ${ALL_PERMISSION_KEYS.length}`}
+            </span>
+          </span>
+        </span>
+      </button>
+    );
+  }
+
+  function renderPermission(r, [key, label]) {
+    const on = permsOf(r.name).includes(key);
+    const changed = on !== savedOf(r.name).includes(key);
+    return (
+      <label
+        key={key}
+        className={`flex items-start gap-3 rounded-lg px-2.5 py-1.5 text-sm leading-6 ${
+          canManage ? "cursor-pointer hover:bg-mist-50" : ""
+        } ${changed ? "bg-amber-50" : ""}`}
+      >
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={!canManage}
+          onChange={() => toggle(r.name, key)}
+          className="mt-1 h-4 w-4 shrink-0 cursor-pointer rounded accent-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
+        />
+        <span className={on ? "text-ink-900" : "text-ink-700"}>{label}</span>
+      </label>
+    );
+  }
+
+  function renderModule(r, g) {
+    const all = g.perms.map((p) => p[0]);
+    const have = permsOf(r.name);
+    const count = all.filter((k) => have.includes(k)).length;
+    const match = g.perms.filter(
+      ([key, label]) =>
+        (!permQ || label.toLowerCase().includes(permQ.trim().toLowerCase())) &&
+        (!allowedOnly || have.includes(key) || savedOf(r.name).includes(key)),
+    );
+    if (match.length === 0) return null;
+    const filtering = !!permQ || allowedOnly;
+    const open = filtering || !!openGroups[g.key];
+    // The module box only touches what is listed, so a search never changes
+    // permissions that are out of sight.
+    const keys = match.map((p) => p[0]);
+    const onCount = keys.filter((k) => have.includes(k)).length;
+    return (
+      <div key={g.key} className="border-t border-mist-200">
+        <div className="flex items-center gap-3 px-4 py-3">
+          <GroupCheck
+            state={
+              onCount === 0 ? "none" : onCount === keys.length ? "all" : "some"
+            }
+            disabled={!canManage}
+            title={`${g.label} — all`}
+            onChange={(on) => setMany(r.name, keys, on)}
+          />
+          <button
+            type="button"
+            aria-expanded={open}
+            disabled={filtering}
+            onClick={() => setOpenGroups((o) => ({ ...o, [g.key]: !o[g.key] }))}
+            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          >
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink-900">
+              {g.label}
+            </span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${
+                count === 0
+                  ? "bg-mist-100 text-ink-600/70"
+                  : "bg-signal-blue/10 text-signal-blue"
+              }`}
+            >
+              {`${count} / ${all.length}`}
+            </span>
+            {!filtering && (
+              <ChevronDown
+                size={16}
+                className={`shrink-0 text-ink-600/70 transition-transform ${open ? "rotate-180" : ""}`}
+              />
+            )}
+          </button>
+        </div>
+        {open && (
+          <div className="space-y-3 px-4 pb-4 sm:pl-9">
+            {rolePermSections(g, match).map((s) => (
+              <div key={s.title || "general"}>
+                {s.title && (
+                  <div className="px-2.5 pb-1 pt-1 text-xs font-semibold text-ink-600/70">
+                    {s.title}
+                  </div>
+                )}
+                <div className="grid gap-x-4 gap-y-0.5 md:grid-cols-2">
+                  {s.items.map((p) => renderPermission(r, p))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderDetail(r) {
+    const isSuper = r.name === SUPER_ADMIN;
+    const active = r.status === "Active";
+    const users = userCount(r.name);
+    const modules = isSuper
+      ? []
+      : PERMISSION_GROUPS.map((g) => renderModule(r, g)).filter(Boolean);
+    const allOpen = PERMISSION_GROUPS.every((g) => openGroups[g.key]);
+    const textBtn =
+      "text-xs font-semibold text-signal-blue hover:underline disabled:opacity-40";
+    const factLabel = "text-xs font-medium text-ink-600/70";
+    return (
+      <>
+        <section className="rounded-xl border border-mist-200 bg-white">
+          <div className="flex flex-wrap items-start justify-between gap-3 p-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-lg font-bold text-ink-900">
+                  {r.name}
+                </h2>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                    active
+                      ? "bg-emerald-50 text-emerald-700"
+                      : "bg-mist-100 text-ink-600"
+                  }`}
+                >
+                  {r.status}
+                </span>
+                {isSuper && (
+                  <span className="rounded-full bg-mist-100 px-2 py-0.5 text-xs font-medium text-ink-700">
+                    System
+                  </span>
+                )}
+                {r.legacy && (
+                  <span className="rounded-full bg-mist-100 px-2 py-0.5 text-xs font-medium text-ink-600">
+                    Legacy
+                  </span>
+                )}
+              </div>
+              {r.description && (
+                <p className="mt-1 text-sm text-ink-600/70">{r.description}</p>
+              )}
+            </div>
+            {canManage && !isSuper && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => requestToggleStatus(r)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-mist-200 bg-white px-3 text-sm font-semibold text-ink-700 hover:bg-mist-50"
+                >
+                  {active ? <Icons.Ban size={14} /> : <Icons.Check size={14} />}
+                  {active ? "Disable" : "Enable"}
+                </button>
+                {!r.system && (
+                  <button
+                    type="button"
+                    title="Delete role"
+                    aria-label={`Delete ${r.name}`}
+                    onClick={() => requestRemoveRole(r)}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-mist-200 bg-white text-ink-600 hover:border-signal-red/25 hover:bg-signal-red/5 hover:text-signal-red"
+                  >
+                    <Icons.Trash2 size={15} />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-4 border-t border-mist-200 p-4 xl:grid-cols-[1fr_1fr_1.2fr_2fr]">
+            <div>
+              <div className={factLabel}>Level</div>
+              <div className="mt-1.5 text-sm font-semibold text-ink-900">
+                {r.level == null ? "—" : r.level}
+              </div>
+            </div>
+            <div>
+              <div className={factLabel}>Users</div>
+              <div className="mt-1.5 text-sm font-semibold text-ink-900">
+                {users}
+              </div>
+            </div>
+            <div>
+              <div className={factLabel}>Colour</div>
+              <div className="mt-1">
+                <RoleColorPicker
+                  key={r.name}
+                  value={isSuper ? null : r.color}
+                  tier={isSuper ? "master" : roleTierOf({ role: r.name })}
+                  disabled={isSuper || !canManage}
+                  onChange={(c) => updateMeta(r.name, { color: c })}
+                />
+              </div>
+            </div>
+            <div className="col-span-2 xl:col-span-1">
+              <div className={factLabel}>Data Scope</div>
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                {isSuper || !canManage ? (
+                  <span className="text-sm font-semibold text-ink-900">
+                    {r.scope}
+                  </span>
+                ) : (
+                  <select
+                    value={r.scope}
+                    aria-label="Data Scope"
+                    onChange={(e) =>
+                      updateMeta(r.name, { scope: e.target.value })
+                    }
+                    className={`${INPUT_CLS} !w-auto`}
+                  >
+                    {ROLE_SCOPES.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <span className="text-xs text-ink-600/70">
+                  {SCOPE_HINT[r.scope]}
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-mist-200 bg-white">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div>
+              <h3 className="font-display text-base font-bold text-ink-900">
+                Permissions
+              </h3>
+              <p className="mt-0.5 text-xs tabular-nums text-ink-600/70">
+                {isSuper
+                  ? "Full access"
+                  : `${permsOf(r.name).length} / ${ALL_PERMISSION_KEYS.length}`}
+              </p>
+            </div>
+            {!isSuper && (
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-ink-700">
+                  <input
+                    type="checkbox"
+                    checked={allowedOnly}
+                    onChange={(e) => setAllowedOnly(e.target.checked)}
+                    className="h-4 w-4 rounded accent-blue-600"
+                  />
+                  <span>Allowed only</span>
+                </label>
+                <div className="relative">
+                  <Search
+                    size={14}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-600/40"
+                  />
+                  <input
+                    value={permQ}
+                    aria-label="Search permissions"
+                    onChange={(e) => setPermQ(e.target.value)}
+                    className={`${INPUT_CLS} !w-56 !pl-10`}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+          {isSuper ? (
+            <div className="flex items-center gap-2 border-t border-mist-200 px-4 py-6 text-sm text-ink-700">
+              <Icons.Lock size={15} />
+              <span>Super Admin always has full access.</span>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-mist-200 bg-mist-50 px-4 py-2">
+                {canManage && (
+                  <>
+                    <button
+                      type="button"
+                      className={textBtn}
+                      onClick={() => setMany(r.name, ALL_PERMISSION_KEYS, true)}
+                    >
+                      Select all
+                    </button>
+                    <button
+                      type="button"
+                      className={textBtn}
+                      onClick={() =>
+                        setMany(r.name, ALL_PERMISSION_KEYS, false)
+                      }
+                    >
+                      Clear all
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  disabled={!!permQ || allowedOnly}
+                  className={`${textBtn} ml-auto`}
+                  onClick={() =>
+                    setOpenGroups(
+                      allOpen
+                        ? {}
+                        : Object.fromEntries(
+                            PERMISSION_GROUPS.map((g) => [g.key, true]),
+                          ),
+                    )
+                  }
+                >
+                  {allOpen ? "Collapse all" : "Expand all"}
+                </button>
+              </div>
+              {modules.length ? (
+                modules
+              ) : (
+                <div className="border-t border-mist-200 px-4 py-8 text-center text-sm text-ink-600/70">
+                  No permissions found
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      </>
+    );
+  }
+
   return (
     <div className="space-y-5">
-      <div className="flex items-start justify-between gap-4 flex-wrap">
-        <div>
-          <h1 className="font-display font-bold text-xl text-ink-900">
-            Role Management
-          </h1>
-          <p className="text-sm text-ink-600/55 mt-0.5">
-            Role = what a user can do · Department / Warehouse = where they can
-            do it
-          </p>
-        </div>
-        {canManage && (
-          <button
-            onClick={() => setCreateOpen(true)}
-            className="flex items-center gap-1.5 bg-signal-blue text-white text-sm font-medium px-3.5 py-2 rounded-md hover:bg-signal-blue/90"
-          >
-            <Plus size={16} />
-            Create Role
-          </button>
+      <div>
+        <h1 className="font-display font-bold text-xl text-ink-900">Users</h1>
+        <p className="text-sm text-ink-600/55 mt-0.5">
+          Role = what a user can do · Department / Warehouse = where they can do
+          it
+        </p>
+      </div>
+
+      {/* Same tabs as the Users list, so both pages read as one */}
+      <div
+        role="tablist"
+        className="flex items-center gap-1 border-b border-mist-200"
+      >
+        {hasPermission(user, "user.view") && (
+          <ListTab label="Users" onClick={openUsers} />
         )}
+        <ListTab label="User Role Management" active onClick={() => {}} />
       </div>
 
       {!canManage && (
@@ -67791,458 +68295,338 @@ function RoleManagementPage() {
         </div>
       )}
 
-      {/* ---------- Filters ---------- */}
-      <div className="bg-white border border-mist-200 rounded-md p-3 flex items-center gap-3 flex-wrap">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search
-            size={14}
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-600/40"
-          />
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            className={`${INPUT_CLS} pl-8`}
-          />
-        </div>
-        <select
-          value={dept}
-          onChange={(e) => setDept(e.target.value)}
-          className={`${INPUT_CLS} !w-auto`}
-          title="Count users of this department"
-        >
-          <option value="">All departments</option>
-          {DEPARTMENTS.map((d) => (
-            <option key={d.name} value={d.name}>
-              {d.name}
-            </option>
-          ))}
-        </select>
-        <select
-          value={status}
-          onChange={(e) => setStatus(e.target.value)}
-          className={`${INPUT_CLS} !w-auto`}
-        >
-          <option value="">All status</option>
-          <option value="Active">Active</option>
-          <option value="Inactive">Inactive</option>
-        </select>
-      </div>
-
-      {/* ---------- Role list ---------- */}
-      <div className="bg-white border border-mist-200 rounded-md overflow-x-auto">
-        <table className="min-w-full text-sm">
-          <thead>
-            <tr className="bg-mist-50 text-left text-xs uppercase tracking-wide text-ink-600/55">
-              <th className="px-4 py-2.5 font-semibold">Role</th>
-              <th className="px-3 py-2.5 font-semibold">Level</th>
-              <th className="px-3 py-2.5 font-semibold">Colour</th>
-              <th className="px-3 py-2.5 font-semibold">Data Scope</th>
-              <th className="px-3 py-2.5 font-semibold">Users</th>
-              <th className="px-3 py-2.5 font-semibold">Permissions</th>
-              <th className="px-3 py-2.5 font-semibold">Status</th>
-              <th className="px-3 py-2.5" />
-            </tr>
-          </thead>
-          <tbody>
-            {listRoles.map((r) => {
-              const isSuper = r.name === SUPER_ADMIN;
-              return (
-                <tr key={r.name} className="border-t border-mist-200">
-                  <td className="px-4 py-2.5">
-                    <div className="flex items-center gap-2 font-semibold text-ink-900">
-                      {isSuper && (
-                        <Icons.Lock size={13} className="text-ink-600/50" />
-                      )}
-                      {r.name}
-                      {isSuper && (
-                        <span className="text-[10px] font-semibold uppercase bg-ink-900 text-white rounded px-1.5 py-0.5">
-                          System
-                        </span>
-                      )}
-                      {r.legacy && (
-                        <span className="text-[10px] font-semibold uppercase bg-mist-100 text-ink-600 rounded px-1.5 py-0.5">
-                          Legacy
-                        </span>
-                      )}
-                    </div>
-                    {r.description && (
-                      <div className="text-xs text-ink-600/50 mt-0.5">
-                        {r.description}
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5 text-ink-800">
-                    {r.level == null ? "—" : `Level ${r.level}`}
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <RoleColorPicker
-                      value={isSuper ? null : r.color}
-                      tier={isSuper ? "master" : roleTierOf({ role: r.name })}
-                      disabled={isSuper || !canManage}
-                      onChange={(c) => updateMeta(r.name, { color: c })}
-                    />
-                  </td>
-                  <td className="px-3 py-2.5">
-                    {isSuper || !canManage ? (
-                      <span title={SCOPE_HINT[r.scope]}>{r.scope}</span>
-                    ) : (
-                      <select
-                        value={r.scope}
-                        title={SCOPE_HINT[r.scope]}
-                        onChange={(e) =>
-                          updateMeta(r.name, { scope: e.target.value })
-                        }
-                        className="border border-mist-200 rounded-md px-2 py-1 text-xs bg-white"
-                      >
-                        {ROLE_SCOPES.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5 text-ink-800">
-                    {userCount(r.name)}
-                  </td>
-                  <td className="px-3 py-2.5 text-ink-800">
-                    {isSuper ? (
-                      "Full access"
-                    ) : (
-                      <>
-                        {permsOf(r.name).length} / {ALL_PERMISSION_KEYS.length}
-                        {dirtyNames.includes(r.name) && (
-                          <span className="ml-1.5 text-[10px] font-semibold text-amber-600">
-                            UNSAVED
-                          </span>
-                        )}
-                      </>
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <span
-                      className={`text-xs font-medium rounded-full px-2 py-0.5 ${
-                        r.status === "Active"
-                          ? "bg-emerald-50 text-emerald-700"
-                          : "bg-mist-100 text-ink-600"
-                      }`}
-                    >
-                      {r.status}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                    <div className="flex items-center justify-end gap-1.5">
-                      {!isSuper && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRoleFilter(r.name);
-                              document
-                                .getElementById("permission-matrix")
-                                ?.scrollIntoView({ behavior: "smooth" });
-                            }}
-                            className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border transition ${
-                              canManage
-                                ? "border-signal-blue/25 bg-signal-blue/5 text-signal-blue hover:bg-signal-blue/10"
-                                : "border-mist-200 bg-white text-ink-700 hover:bg-mist-50"
-                            }`}
-                          >
-                            <Icons.Pencil size={13} />
-                            {canManage ? "Edit" : "View"}
-                          </button>
-                          {canManage && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => requestToggleStatus(r)}
-                                className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg border transition ${
-                                  r.status === "Active"
-                                    ? "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
-                                    : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                                }`}
-                              >
-                                {r.status === "Active" ? (
-                                  <Icons.Ban size={13} />
-                                ) : (
-                                  <Icons.Check size={13} />
-                                )}
-                                {r.status === "Active" ? "Disable" : "Enable"}
-                              </button>
-                              {!r.system && (
-                                <button
-                                  type="button"
-                                  title="Delete role"
-                                  aria-label={`Delete ${r.name}`}
-                                  onClick={() => requestRemoveRole(r)}
-                                  className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-mist-200 bg-white text-ink-600/55 hover:text-signal-red hover:border-signal-red/25 hover:bg-signal-red/5 transition"
-                                >
-                                  <Icons.Trash2 size={14} />
-                                </button>
-                              )}
-                            </>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-            {listRoles.length === 0 && (
-              <tr>
-                <td
-                  colSpan={8}
-                  className="px-4 py-6 text-center text-ink-600/50"
-                >
-                  No roles found
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {/* ---------- Permission matrix ---------- */}
-      <div
-        id="permission-matrix"
-        className="bg-white border border-mist-200 rounded-md"
-      >
-        <div className="flex items-center justify-between gap-3 flex-wrap p-3 border-b border-mist-200">
-          <div>
-            <h2 className="font-display font-bold text-base text-ink-900">
-              Permission Matrix
-              {roleFilter && (
-                <span className="font-normal text-ink-600/60">
-                  {" "}
-                  — Edit Role: {roleFilter}
-                </span>
-              )}
-            </h2>
-            <p className="text-xs text-ink-600/50 mt-0.5">
-              Super Admin always has full access and is not managed in this
-              matrix.
-            </p>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="relative">
-              <Search
-                size={13}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-600/40"
-              />
-              <input
-                value={permQ}
-                onChange={(e) => setPermQ(e.target.value)}
-                className={`${INPUT_CLS} !w-48 pl-7`}
-              />
-            </div>
-            <select
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
-              className={`${INPUT_CLS} !w-auto`}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-lg bg-mist-100 p-1">
+          {[
+            ["roles", "Roles & Permissions"],
+            ["compare", "Compare Roles"],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={view === key}
+              onClick={() => setView(key)}
+              className={`rounded-md px-3 py-1.5 text-sm font-semibold ${
+                view === key
+                  ? "bg-white text-ink-900 shadow-sm"
+                  : "text-ink-600 hover:text-ink-900"
+              }`}
             >
-              <option value="">All roles</option>
-              {staffRoles.map((r) => (
-                <option key={r.name} value={r.name}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
-            {canManage && (
-              <>
-                <button
-                  type="button"
-                  disabled={!dirty || saving}
-                  onClick={cancelChanges}
-                  className="text-sm font-medium text-ink-700 px-3.5 py-2 rounded-md border border-mist-200 hover:bg-mist-50 disabled:opacity-40"
+              {label}
+            </button>
+          ))}
+        </div>
+        {canManage && (
+          <button
+            type="button"
+            onClick={() => setCreateOpen(true)}
+            className="flex items-center gap-1.5 bg-signal-blue text-white text-sm font-medium px-3.5 py-2 rounded-md hover:bg-signal-blue/90"
+          >
+            <Plus size={16} />
+            Create Role
+          </button>
+        )}
+      </div>
+
+      {view === "roles" && (
+        <div className="grid items-start gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
+          {/* ---------- Role list ---------- */}
+          <section className="rounded-xl border border-mist-200 bg-white lg:sticky lg:top-4">
+            <div className="space-y-2 border-b border-mist-200 p-3">
+              <div className="relative">
+                <Search
+                  size={14}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-600/40"
+                />
+                <input
+                  value={q}
+                  aria-label="Search roles"
+                  onChange={(e) => setQ(e.target.value)}
+                  className={`${INPUT_CLS} !pl-10`}
+                />
+              </div>
+              <div className="grid grid-cols-[1.5fr_1fr] gap-2">
+                <select
+                  value={dept}
+                  onChange={(e) => setDept(e.target.value)}
+                  className={`${INPUT_CLS} min-w-0`}
+                  title="Count users of this department"
                 >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={!dirty || saving}
-                  onClick={saveChanges}
-                  className="flex items-center gap-1.5 bg-signal-blue text-white text-sm font-medium px-3.5 py-2 rounded-md hover:bg-signal-blue/90 disabled:opacity-40"
+                  <option value="">All departments</option>
+                  {DEPARTMENTS.map((d) => (
+                    <option key={d.name} value={d.name}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value)}
+                  className={`${INPUT_CLS} min-w-0`}
                 >
-                  <Icons.Save size={14} />
-                  {saving ? "Saving…" : "Save Changes"}
-                </button>
-              </>
-            )}
+                  <option value="">All status</option>
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                </select>
+              </div>
+            </div>
+            <div className="max-h-[50vh] space-y-0.5 overflow-y-auto p-2 lg:max-h-[calc(100vh-330px)] lg:min-h-[260px]">
+              {listRoles.map(renderRoleItem)}
+              {listRoles.length === 0 && (
+                <div className="px-4 py-6 text-center text-sm text-ink-600/70">
+                  No roles found
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* ---------- Selected role ---------- */}
+          <div ref={detailRef} className="min-w-0 space-y-5">
+            {sel && renderDetail(sel)}
           </div>
         </div>
+      )}
 
-        {dirty && (
-          <div className="flex items-center gap-2 text-xs text-amber-700 bg-amber-50 px-3 py-2 border-b border-mist-200">
-            <TriangleAlert size={13} />
-            Unsaved changes ({dirtyNames.join(", ")}) — click Save Changes to
-            apply them to all users of those roles.
-          </div>
-        )}
-
-        <div
-          className="overflow-auto max-h-[70vh]"
-          onClick={() => setMenuFor(null)}
-        >
-          <table className="min-w-full border-separate border-spacing-0 text-sm">
-            <thead>
-              <tr>
-                <th
-                  className={`${th} left-0 z-30 min-w-[280px] text-left !px-4 border-r border-mist-200`}
-                >
-                  Permissions
-                </th>
-                {matrixRoles.map((r) => (
-                  <th key={r.name} className={`${th} min-w-[150px]`}>
-                    <div className="relative inline-block">
-                      <button
-                        type="button"
-                        disabled={!canManage}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setMenuFor(menuFor === r.name ? null : r.name);
-                        }}
-                        className={`inline-flex items-center gap-1 ${
-                          r.status === "Active" ? "" : "opacity-50"
-                        }`}
-                      >
-                        {r.name}
-                        {canManage && <ChevronDown size={13} />}
-                      </button>
-                      <div className="text-[10px] font-normal text-ink-600/50">
-                        {r.level == null ? "Legacy" : `Level ${r.level}`}
-                        {r.status !== "Active" && " · Inactive"}
-                      </div>
-                      {menuFor === r.name && (
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className="absolute left-1/2 -translate-x-1/2 top-full mt-1 z-40 bg-white border border-mist-200 rounded-md shadow-lg py-1 w-36 text-left"
-                        >
-                          <button
-                            type="button"
-                            className="block w-full text-left text-xs px-3 py-1.5 hover:bg-mist-50"
-                            onClick={() => {
-                              setMany(r.name, ALL_PERMISSION_KEYS, true);
-                              setMenuFor(null);
-                            }}
-                          >
-                            Select all
-                          </button>
-                          <button
-                            type="button"
-                            className="block w-full text-left text-xs px-3 py-1.5 hover:bg-mist-50"
-                            onClick={() => {
-                              setMany(r.name, ALL_PERMISSION_KEYS, false);
-                              setMenuFor(null);
-                            }}
-                          >
-                            Clear all
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </th>
+      {/* ---------- Compare roles (permission matrix) ---------- */}
+      {view === "compare" && (
+        <section className="rounded-xl border border-mist-200 bg-white">
+          <div className="flex items-center justify-between gap-3 flex-wrap p-4 border-b border-mist-200">
+            <div>
+              <h2 className="font-display font-bold text-base text-ink-900">
+                Permission Matrix
+              </h2>
+              <p className="text-xs text-ink-600/70 mt-0.5">
+                Super Admin always has full access and is not managed in this
+                matrix.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="relative">
+                <Search
+                  size={14}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-600/40"
+                />
+                <input
+                  value={permQ}
+                  aria-label="Search permissions"
+                  onChange={(e) => setPermQ(e.target.value)}
+                  className={`${INPUT_CLS} !w-56 !pl-10`}
+                />
+              </div>
+              <select
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value)}
+                className={`${INPUT_CLS} !w-auto`}
+              >
+                <option value="">All roles</option>
+                {staffRoles.map((r) => (
+                  <option key={r.name} value={r.name}>
+                    {r.name}
+                  </option>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
-              {groups.map((g) => {
-                const keys = g.perms.map((p) => p[0]);
-                const open = !collapsed[g.key];
-                return (
-                  <React.Fragment key={g.key}>
-                    <tr>
-                      <td className="sticky left-0 z-10 bg-mist-100 border-b border-r border-mist-200 px-4 py-2 font-display font-bold text-ink-900">
+              </select>
+            </div>
+          </div>
+
+          <div
+            className="overflow-auto max-h-[70vh]"
+            onClick={() => setMenuFor(null)}
+          >
+            <table className="min-w-full border-separate border-spacing-0 text-sm">
+              <thead>
+                <tr>
+                  <th
+                    className={`${th} left-0 z-30 min-w-[300px] text-left !px-4 border-r border-mist-200`}
+                  >
+                    Permissions
+                  </th>
+                  {matrixRoles.map((r) => (
+                    <th
+                      key={r.name}
+                      className={`${th} min-w-[140px] align-top`}
+                    >
+                      <div className="relative inline-block">
                         <button
                           type="button"
-                          className="flex items-center gap-1.5"
-                          onClick={() =>
-                            setCollapsed((c) => ({ ...c, [g.key]: open }))
-                          }
+                          disabled={!canManage}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMenuFor(menuFor === r.name ? null : r.name);
+                          }}
+                          className={`inline-flex items-center gap-1 text-[13px] leading-tight ${
+                            r.status === "Active" ? "" : "opacity-50"
+                          }`}
                         >
-                          {open ? (
-                            <ChevronDown size={14} />
-                          ) : (
-                            <ChevronRight size={14} />
-                          )}
-                          {g.label}
+                          {r.name}
+                          {canManage && <ChevronDown size={13} />}
                         </button>
-                      </td>
-                      {matrixRoles.map((r) => {
-                        const have = keys.filter((k) =>
-                          permsOf(r.name).includes(k),
-                        );
-                        const state =
-                          have.length === 0
-                            ? "none"
-                            : have.length === keys.length
-                              ? "all"
-                              : "some";
-                        return (
-                          <td
-                            key={r.name}
-                            className="bg-mist-100 border-b border-mist-200 text-center"
+                        <div className="text-[10px] font-normal text-ink-600/50">
+                          {r.level == null ? "Legacy" : `Level ${r.level}`}
+                          {r.status !== "Active" && " · Inactive"}
+                        </div>
+                        {menuFor === r.name && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="absolute left-1/2 -translate-x-1/2 top-full mt-1 z-40 bg-white border border-mist-200 rounded-md shadow-lg py-1 w-36 text-left"
                           >
-                            <GroupCheck
-                              state={state}
-                              disabled={!canManage}
-                              title={`${g.label} — all`}
-                              onChange={(on) => setMany(r.name, keys, on)}
-                            />
-                          </td>
-                        );
-                      })}
-                    </tr>
-                    {open &&
-                      g.perms.map(([key, label]) => (
-                        <tr key={key} className="group">
-                          <td className="sticky left-0 z-10 bg-white group-hover:bg-mist-50 border-b border-r border-mist-200 pl-9 pr-4 py-2 text-ink-800">
-                            {label}
-                          </td>
-                          {matrixRoles.map((r) => {
-                            const on = permsOf(r.name).includes(key);
-                            const changed =
-                              on !== savedOf(r.name).includes(key);
-                            return (
-                              <td
-                                key={r.name}
-                                className={`border-b border-mist-200 text-center group-hover:bg-mist-50 ${
-                                  changed ? "bg-amber-50" : "bg-white"
-                                }`}
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={on}
-                                  disabled={!canManage}
-                                  onChange={() => toggle(r.name, key)}
-                                  className="w-4 h-4 rounded accent-blue-600 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-                                />
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
-                  </React.Fragment>
-                );
-              })}
-              {groups.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={matrixRoles.length + 1}
-                    className="px-4 py-8 text-center text-ink-600/50"
-                  >
-                    No permissions found
-                  </td>
+                            <button
+                              type="button"
+                              className="block w-full text-left text-xs px-3 py-1.5 hover:bg-mist-50"
+                              onClick={() => {
+                                setMany(r.name, ALL_PERMISSION_KEYS, true);
+                                setMenuFor(null);
+                              }}
+                            >
+                              Select all
+                            </button>
+                            <button
+                              type="button"
+                              className="block w-full text-left text-xs px-3 py-1.5 hover:bg-mist-50"
+                              onClick={() => {
+                                setMany(r.name, ALL_PERMISSION_KEYS, false);
+                                setMenuFor(null);
+                              }}
+                            >
+                              Clear all
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </th>
+                  ))}
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {groups.map((g) => {
+                  const keys = g.perms.map((p) => p[0]);
+                  const open = !collapsed[g.key];
+                  return (
+                    <React.Fragment key={g.key}>
+                      <tr>
+                        <td className="sticky left-0 z-10 bg-mist-100 border-b border-r border-mist-200 px-4 py-2 font-display font-bold text-ink-900">
+                          <button
+                            type="button"
+                            className="flex items-center gap-1.5"
+                            onClick={() =>
+                              setCollapsed((c) => ({ ...c, [g.key]: open }))
+                            }
+                          >
+                            {open ? (
+                              <ChevronDown size={14} />
+                            ) : (
+                              <ChevronRight size={14} />
+                            )}
+                            {g.label}
+                          </button>
+                        </td>
+                        {matrixRoles.map((r) => {
+                          const have = keys.filter((k) =>
+                            permsOf(r.name).includes(k),
+                          );
+                          const state =
+                            have.length === 0
+                              ? "none"
+                              : have.length === keys.length
+                                ? "all"
+                                : "some";
+                          return (
+                            <td
+                              key={r.name}
+                              className="bg-mist-100 border-b border-mist-200 text-center"
+                            >
+                              <GroupCheck
+                                state={state}
+                                disabled={!canManage}
+                                title={`${g.label} — all`}
+                                onChange={(on) => setMany(r.name, keys, on)}
+                              />
+                            </td>
+                          );
+                        })}
+                      </tr>
+                      {open &&
+                        g.perms.map(([key, label]) => (
+                          <tr key={key} className="group">
+                            <td className="sticky left-0 z-10 bg-white group-hover:bg-mist-50 border-b border-r border-mist-200 pl-9 pr-4 py-2 text-ink-800">
+                              {label}
+                            </td>
+                            {matrixRoles.map((r) => {
+                              const on = permsOf(r.name).includes(key);
+                              const changed =
+                                on !== savedOf(r.name).includes(key);
+                              return (
+                                <td
+                                  key={r.name}
+                                  className={`border-b border-mist-200 text-center group-hover:bg-mist-50 ${
+                                    changed ? "bg-amber-50" : "bg-white"
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={on}
+                                    disabled={!canManage}
+                                    onChange={() => toggle(r.name, key)}
+                                    className="w-4 h-4 rounded accent-blue-600 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+                                  />
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                    </React.Fragment>
+                  );
+                })}
+                {groups.length === 0 && (
+                  <tr>
+                    <td
+                      colSpan={matrixRoles.length + 1}
+                      className="px-4 py-8 text-center text-ink-600/50"
+                    >
+                      No permissions found
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* ---------- Unsaved changes: stays in reach while scrolling ---------- */}
+      {canManage && dirty && (
+        <div className="sticky bottom-4 z-20 mx-auto flex max-w-3xl flex-wrap items-center gap-3 rounded-xl border border-mist-200 bg-white px-4 py-3 shadow-xl">
+          <TriangleAlert size={16} className="shrink-0 text-amber-600" />
+          <div className="min-w-0 flex-1 text-sm">
+            <div className="font-semibold text-ink-900">
+              <span>Unsaved changes</span> <span>{`(${changeCount})`}</span>
+            </div>
+            <div className="truncate text-xs text-ink-600/70">
+              {dirtyNames.join(", ")}
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={cancelChanges}
+            className="rounded-md border border-mist-200 px-3.5 py-2 text-sm font-medium text-ink-700 hover:bg-mist-50 disabled:opacity-40"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={saveChanges}
+            className="flex items-center gap-1.5 rounded-md bg-signal-blue px-3.5 py-2 text-sm font-medium text-white hover:bg-signal-blue/90 disabled:opacity-40"
+          >
+            <Icons.Save size={14} />
+            {saving ? "Saving…" : "Save Changes"}
+          </button>
         </div>
-      </div>
+      )}
 
       {confirmAction && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px] p-4"
+          className="!mt-0 fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 backdrop-blur-[2px] p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="role-confirm-title"
@@ -87545,7 +87929,7 @@ function RollbackCompletedPage() {
         {!canRollback ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
             You do not have permission to roll back orders. Ask a Super Admin to
-            grant "Rollback Completed Orders" in Role Management.
+            grant "Rollback Completed Orders" in Users → User Role Management.
           </div>
         ) : (
           <>
@@ -87687,7 +88071,7 @@ function SupportNoPerm({ perm }) {
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
       You do not have permission to use this tool. Ask a Super Admin to grant "
-      {perm}" in Role Management.
+      {perm}" in Users → User Role Management.
     </div>
   );
 }
@@ -91574,7 +91958,7 @@ function FixDuplicateOrderIdPage() {
         {!canFix ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
             You do not have permission to fix Order IDs. Ask a Super Admin to
-            grant "Fix Duplicate Order IDs" in Role Management.
+            grant "Fix Duplicate Order IDs" in Users → User Role Management.
           </div>
         ) : (
           <>
@@ -91938,7 +92322,8 @@ function RollbackRefundPage() {
         {!canRun ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
             You do not have permission to roll back refunds. Ask a Super Admin
-            to grant "Rollback Refunded Parse Link Orders" in Role Management.
+            to grant "Rollback Refunded Parse Link Orders" in Users → User Role
+            Management.
           </div>
         ) : (
           <>
