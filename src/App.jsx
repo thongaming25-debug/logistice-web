@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.38";
+const APP_VERSION = "1.0.40";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -9172,6 +9172,48 @@ function isIndoPkg(p) {
     .toUpperCase();
   return !!c && INDO_WH_CODES.has(c);
 }
+// Which history row stands for each step of a status timeline (admin AND
+// customer, Shipment / Parse Link / AIR). `stepOf(row)` returns [key, index],
+// index -1 = not a step. Rules:
+//  - a step keeps the row that first reached it (who scanned it and when);
+//    later rows of the same step (weight, shelf, fee...) do not replace it;
+//  - a row for an earlier step is a rollback: the steps after it are undone,
+//    and the step it returns to keeps its original row. The person who rolled
+//    back is only shown in History;
+//  - a step done again after a rollback shows the new scan.
+function firstStepRows(rows, stepOf) {
+  const at = (x) => new Date(x.created_at || x.reached_at || 0).getTime() || 0;
+  let kept = {};
+  let top = -1;
+  let returned = false;
+  [...(rows || [])]
+    .sort((a, b) => at(a) - at(b))
+    .forEach((x) => {
+      const [key, index] = stepOf(x);
+      if (index < 0) return;
+      if (index < top)
+        kept = Object.fromEntries(
+          Object.entries(kept).filter(([, v]) => v.index <= index),
+        );
+      if (index !== top) returned = index < top;
+      top = index;
+      const own = kept[key];
+      if (!own) {
+        kept[key] = { index, row: x };
+      } else if (
+        // One scan writes two rows (database + app): prefer the staff email.
+        !returned &&
+        at(x) - at(own.row) <= 5000 &&
+        !String(own.row.created_by || "").includes("@") &&
+        String(x.created_by || "").includes("@")
+      ) {
+        own.row = { ...own.row, created_by: x.created_by };
+      }
+    });
+  return Object.fromEntries(
+    Object.entries(kept).map(([key, v]) => [key, v.row]),
+  );
+}
 const pkgStagesOf = (p) =>
   isIndoPkg(p) ? INDO_PACKAGE_STAGES : PACKAGE_STAGES;
 const pkgStageLabel = (p, status) =>
@@ -13046,19 +13088,20 @@ function PackageTrackingProvider({ children }) {
     );
     // Shared status log from Supabase — the same for Admin and Staff.
     const sharedLog = dbHistory[key] || [];
-    const stageEntry = (label) => {
-      for (let j = sharedLog.length - 1; j >= 0; j--) {
-        if (String(sharedLog[j].status || "").trim() === label)
-          return sharedLog[j];
-      }
-      return null;
-    };
+    const labelOf = (x) => String(x.status || "").trim();
+    const stageRows = firstStepRows(sharedLog, (x) => [
+      labelOf(x),
+      stages.indexOf(labelOf(x)),
+    ]);
     return stages.map((label, i) => {
-      const previous =
-        stages === PACKAGE_STAGES
+      const logged = stageRows[label] || null;
+      // The per-browser cache only helps when the shared log never had this
+      // step; otherwise it could bring back a time undone by a rollback.
+      const previous = sharedLog.some((x) => labelOf(x) === label)
+        ? null
+        : stages === PACKAGE_STAGES
           ? localTimeline?.[i]
           : localTimeline?.find?.((s) => s.label === label);
-      const logged = stageEntry(label);
       const loggedTime = logged ? formatDbTimestamp(logged.created_at) : null;
       const loggedBy = logged?.created_by || null;
       if (i < statusIndex) {
@@ -49301,25 +49344,13 @@ const CustomerApp = (() => {
     const k = normStep(status);
     return k in STEP_OF_STATUS ? STEP_OF_STATUS[k] : -1; // -1 = "Processing" (no status_history yet)
   };
-  // When each step was reached, from timeline rows sorted oldest first. A row
-  // for an earlier step than the latest one is a rollback: the steps after it
-  // were undone, so their times are dropped (they are pending again).
-  const reachedTimes = (rows) => {
-    let times = {};
-    let top = -1;
-    (rows || []).forEach((r) => {
-      const key = normStep(r.status);
-      const step = stepOf(key);
-      if (step < 0) return;
-      if (step < top)
-        times = Object.fromEntries(
-          Object.entries(times).filter(([k]) => stepOf(k) <= step),
-        );
-      top = step;
-      if (!times[key]) times[key] = r.reached_at;
-    });
-    return times;
-  };
+  // When each step was reached (same rule as the admin timeline).
+  const reachedTimes = (rows) =>
+    Object.fromEntries(
+      Object.entries(
+        firstStepRows(rows, (r) => [normStep(r.status), stepOf(r.status)]),
+      ).map(([key, r]) => [key, r.reached_at]),
+    );
   const statusOf = (n) =>
     n < 0
       ? ["Processing", "bg-slate-100 text-slate-500"]
@@ -70199,6 +70230,11 @@ function normalizeAirRow(row) {
 function airStatusIndex(status) {
   return AIR_ORDER_STATUS_FLOW.indexOf(canonicalAirStatus(status));
 }
+const airStepRows = (history) =>
+  firstStepRows(history, (x) => [
+    canonicalAirStatus(x.status),
+    airStatusIndex(x.status),
+  ]);
 function airStatusTone(status) {
   // Same colour families (soft fill + thin border) as Parse Link orders.
   status = canonicalAirStatus(status);
@@ -70609,6 +70645,7 @@ function AirStatusTimeline({
   const sortedHistory = [...history].sort(
     (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0),
   );
+  const stepRows = airStepRows(history);
   const current = isCancelled
     ? 1
     : isRefunded
@@ -70651,9 +70688,7 @@ function AirStatusTimeline({
                   : [...sortedHistory]
                       .reverse()
                       .find((x) => canonicalAirStatus(x.status) === label)
-                : [...sortedHistory]
-                    .reverse()
-                    .find((x) => canonicalAirStatus(x.status) === label);
+                : stepRows[label] || null;
         return (
           <div key={label} className="flex gap-3.5" role="listitem">
             <div className="flex flex-col items-center">
@@ -81229,8 +81264,10 @@ function fetchTkScanners(orderId) {
       (hist || []).forEach((h) => {
         const stage = TK_TO_CN_STATUS[String(h.status || "").trim()];
         if (!stage || !h.created_by || /^system/i.test(h.created_by)) return;
-        // ascending order: the latest scan of a stage wins
-        map[stage] = { by: h.created_by, tk: h.tk };
+        (map[stage] = map[stage] || []).push({
+          by: h.created_by,
+          at: new Date(h.created_at).getTime(),
+        });
       });
     }
     _tkScannerCache[orderId] = map;
@@ -81328,17 +81365,29 @@ function CnStatusTimeline({
   };
   // Keep the full status-history row so the staff/admin timeline can show
   // who processed each milestone, matching Package/TK Tracking History.
-  const historyEntryOf = (s) =>
-    [...history].reverse().find((h) => {
-      if (h.event !== "status") return false;
-      return customerView
-        ? toCustomerStatus(h.status) === s
-        : cnNormalizeStatus(h.status) === s;
-    });
+  const stepRows = firstStepRows(
+    history.filter((h) => h.event === "status"),
+    (h) => {
+      const key = customerView
+        ? toCustomerStatus(h.status)
+        : cnNormalizeStatus(h.status);
+      return [key, flow.indexOf(key)];
+    },
+  );
+  const historyEntryOf = (s) => stepRows[s];
   const timeOf = (s) => historyEntryOf(s)?.created_at;
   const processorRaw = (s) => {
     const entry = historyEntryOf(s);
-    const scanned = tkScanners?.[s];
+    // The scan that moved the order = the one closest to the order's own row
+    // (a later rollback or re-scan of the TK is not the one shown here).
+    const movedAt = new Date(entry?.created_at || 0).getTime();
+    const scanned = (tkScanners?.[s] || []).reduce(
+      (best, x) =>
+        !best || Math.abs(x.at - movedAt) < Math.abs(best.at - movedAt)
+          ? x
+          : best,
+      null,
+    );
     // Automatic rows are written as "System — TK ...": show who scanned.
     // Older rows say "TK scan" (Thon trigger): treat them the same way.
     if (
@@ -87901,56 +87950,30 @@ function SupportLogPage() {
 // ---- Rollback Status (TK one or more steps back) -------------------------
 const pkgStageText = (p, s) => (isIndoPkg(p) ? INDO_STAGE_LABEL[s] || s : s);
 
+// One database call (support_rollback_tk_status, sql/part63) moves the Tracking
+// Number back and, for Parse Link, the order with it. It also writes both
+// history rows with the reason.
 async function rollbackPackageStatus({ pkg, target, user, reason }) {
   requirePermission(user, "support.rollback_status");
-  const by = supportBy(user);
-  const now = new Date().toISOString();
   const from = String(pkg.status || "");
-  const { data, error } = await supabase
-    .from("packages")
-    .update({ status: target, updated_by: by, updated_at: now })
-    .eq("id", pkg.id)
-    .eq("status", from)
-    .select("id,tk,status");
+  const { data, error } = await supabase.rpc("support_rollback_tk_status", {
+    p_package_id: pkg.id,
+    p_from: from,
+    p_target: target,
+    p_reason: reason.trim(),
+  });
   if (error) throw error;
-  if (!data?.length)
-    throw new Error(
-      "Nothing was changed. Someone may have updated this Tracking Number already. Search again.",
-    );
-  const remark = `Rollback from ${pkgStageText(pkg, from)} to ${pkgStageText(pkg, target)}: ${reason.trim()}`;
-  // The DB trigger already wrote the status row ("Status updated"); put the
-  // reason on it instead of adding a second row to the timeline.
-  const since = new Date(Date.now() - 2 * 60 * 1000).toISOString();
-  const { data: hist } = await supabase
-    .from("status_history")
-    .select("id")
-    .eq("tk", pkg.tk)
-    .eq("status", target)
-    .gte("created_at", since)
-    .order("created_at", { ascending: false })
-    .limit(1);
-  if (hist?.[0]?.id) {
-    await supabase
-      .from("status_history")
-      .update({ remark, created_by: by })
-      .eq("id", hist[0].id);
-  } else {
-    await supabase.from("status_history").insert({
-      tk: pkg.tk,
-      status: target,
-      remark,
-      created_by: by,
-      created_at: now,
-    });
-  }
+  const orderNote = data?.order_moved
+    ? ` · Parse Link order ${data.order_id} → ${cnStageLabel(data.order_status)}`
+    : "";
   await logSupportAction(user, {
     tool: "Rollback Status",
     ref: pkg.tk,
-    summary: `${pkgStageText(pkg, from)} → ${pkgStageText(pkg, target)}`,
+    summary: `${pkgStageText(pkg, from)} → ${pkgStageText(pkg, target)}${orderNote}`,
     reason,
     meta: { package_id: pkg.id, from, to: target },
   });
-  return data[0];
+  return { ...data, orderNote };
 }
 
 function RollbackStatusCard({ pkg, user, onDone }) {
@@ -87968,13 +87991,15 @@ function RollbackStatusCard({ pkg, user, onDone }) {
     setBusy(true);
     setErr("");
     try {
-      await rollbackPackageStatus({ pkg, target, user, reason });
+      const res = await rollbackPackageStatus({ pkg, target, user, reason });
       emitCBToast(
         "ok",
         "Rolled back",
         `${pkg.tk} → ${pkgStageText(pkg, target)}`,
       );
-      onDone(`${pkg.tk} moved back to ${pkgStageText(pkg, target)}.`);
+      onDone(
+        `${pkg.tk} moved back to ${pkgStageText(pkg, target)}${res.orderNote}.`,
+      );
     } catch (e) {
       setErr(e.message || "Rollback failed.");
     } finally {
@@ -88056,12 +88081,11 @@ function RollbackStatusCard({ pkg, user, onDone }) {
               placeholder="e.g. Scanned Outbound by mistake, the parcel is still in the warehouse"
             />
             <SupportMsg tone="warn">
-              Only the Tracking Number status changes. Payments and shipping fee
-              stay the same
               {pkg.cn_order_id
-                ? ". The Parse Link order status is not moved back"
-                : ""}
-              . The customer may get a notification for the new status.
+                ? "The Parse Link order moves back together with this Tracking Number (with several Tracking Numbers, it follows the slowest one)."
+                : "Only the status changes."}{" "}
+              Payments and shipping fee stay the same. The customer may get a
+              notification for the new status.
             </SupportMsg>
             {err && <SupportMsg>{err}</SupportMsg>}
             <div className="flex justify-end">
@@ -93451,12 +93475,8 @@ function SlaDashboardSection() {
 //   Received at Cambodia WH  → transit clock stops (Cambodia WH update SLA starts)
 //   Complete Order           → completed
 function airSlaBuildInput(row, history) {
-  const at = (label) => {
-    const h = (history || []).find(
-      (x) => canonicalAirStatus(x.status) === label,
-    );
-    return h?.created_at || null;
-  };
+  const stepRows = airStepRows(history);
+  const at = (label) => stepRows[label]?.created_at || null;
   const last = (history || []).reduce(
     (m, x) => (!m || new Date(x.created_at) > new Date(m) ? x.created_at : m),
     null,
