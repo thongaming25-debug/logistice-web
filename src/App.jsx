@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.42";
+const APP_VERSION = "1.0.47";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -2072,6 +2072,7 @@ if (
   const isDialogNode = (n) =>
     n.nodeType === 1 &&
     !n.classList.contains("cb-ghost-out") &&
+    !n.hasAttribute("data-own-exit") && // already faded out by itself
     (n.matches('[role="dialog"],[role="alertdialog"],.cb-modal-backdrop') ||
       !!n.querySelector(
         '[role="dialog"],[role="alertdialog"],.cb-modal-backdrop',
@@ -7317,6 +7318,10 @@ const PERMISSION_GROUPS = [
       ["report.customers", "Business Overview: Customers report"],
       ["report.top", "Business Overview: Top Customers report"],
       ["report.staff", "Business Overview: Staff Activity report"],
+      [
+        "customer_category.manage",
+        "Business Overview: manage customer categories",
+      ],
       ["order_completed.view", "View Order Completed (menu & list)"],
       ["payment.manage", "Top Up Wallet & Record Shipping Payments"],
       ["shipping_fee.pay_wallet", "Shipping Fee: Pay from Customer Wallet"],
@@ -8920,6 +8925,9 @@ const MODULES = {
             </div>
           </div>
         ),
+      }),
+      col("category_id", "Category", {
+        render: (row) => <CustomerCategoryTag id={row.category_id} />,
       }),
       col("warehouse", "Default Warehouse"),
       col("status", "Status", { status: true }),
@@ -22715,6 +22723,8 @@ const JZ_RT_TABLES = [
   "customer_devices",
   "customer_levels",
   "customer_value_overrides",
+  "customer_categories",
+  "cargo_photos",
   "users",
   "audit_logs",
   "air_orders",
@@ -24346,6 +24356,23 @@ html.cb-admin-km .leading-tight,html.cb-admin-km .leading-snug,html.cb-admin-km 
 // Extra English → Khmer strings (kept apart from ADMIN_KM so it can grow
 // freely). Used by the page-wide Khmer translator below.
 const ADMIN_KM_EXTRA = {
+  "Update Customer": "ធ្វើបច្ចុប្បន្នភាពអតិថិជន",
+  "Customer Categories": "ប្រភេទអតិថិជន",
+  "Create Category": "បង្កើតប្រភេទ",
+  "Update Category": "ធ្វើបច្ចុប្បន្នភាពប្រភេទ",
+  "Category name": "ឈ្មោះប្រភេទ",
+  "Basic Info": "ព័ត៌មានមូលដ្ឋាន",
+  Classification: "ការចាត់ប្រភេទ",
+  "No category": "គ្មានប្រភេទ",
+  "Create, rename or delete the categories customers are put in.":
+    "បង្កើត ប្ដូរឈ្មោះ ឬលុបប្រភេទសម្រាប់ដាក់អតិថិជន។",
+  "The customer signs in with this number.": "អតិថិជនប្រើលេខនេះដើម្បីចូលគណនី។",
+  "The customer must sign in with the new number. The password stays the same.":
+    "អតិថិជនត្រូវចូលគណនីដោយលេខថ្មី។ លេខសម្ងាត់នៅដដែល។",
+  "You need the Change Customer Phone Number permission.":
+    "អ្នកត្រូវមានសិទ្ធិប្ដូរលេខទូរស័ព្ទអតិថិជន។",
+  "No categories yet. Click Create Category.":
+    "មិនទាន់មានប្រភេទទេ។ ចុច បង្កើតប្រភេទ។",
   "Not set": "មិនទាន់កំណត់",
   "Create Level": "បង្កើតកម្រិត",
   "Update Level": "ធ្វើបច្ចុប្បន្នភាពកម្រិត",
@@ -25919,6 +25946,23 @@ const ADMIN_KM_DOM = {
   "Outbound Origin": "ទំនិញបានដឹកចេញពីឃ្លាំង",
 };
 const ADMIN_ZH = {
+  "Update Customer": "更新客户",
+  "Customer Categories": "客户类别",
+  "Create Category": "新建类别",
+  "Update Category": "更新类别",
+  "Category name": "类别名称",
+  "Basic Info": "基本信息",
+  Classification: "分类",
+  "No category": "无类别",
+  "All categories": "所有类别",
+  "Create, rename or delete the categories customers are put in.":
+    "新建、重命名或删除客户类别。",
+  "The customer signs in with this number.": "客户使用此号码登录。",
+  "The customer must sign in with the new number. The password stays the same.":
+    "客户须使用新号码登录，密码不变。",
+  "You need the Change Customer Phone Number permission.":
+    "您需要“更改客户电话号码”权限。",
+  "No categories yet. Click Create Category.": "还没有类别。请点击“新建类别”。",
   "Not set": "未设置",
   "Create Level": "新建等级",
   "Update Level": "更新等级",
@@ -28790,7 +28834,7 @@ function pathToTable(path) {
 // transfer lookups) can keep reading `row.id` without knowing the
 // difference — and never fetch the raw uuid for display.
 const CUSTOMERS_DISPLAY_SELECT =
-  "id:customer_code, name, email, phone, warehouse, status, created_at, avatar_url";
+  "id:customer_code, name, email, phone, address, category_id, warehouse, status, created_at, avatar_url";
 // Archived / purged customers are hidden from the normal Customers list; they
 // live in Customer Recovery. (status NULL still counts as a normal customer.)
 const HIDE_ARCHIVED_CUSTOMERS =
@@ -32680,6 +32724,9 @@ function ListPage({
   const [deletingRow, setDeletingRow] = useState(null);
   const [resetPwRow, setResetPwRow] = useState(null);
   const [resetPinRow, setResetPinRow] = useState(null);
+  const [updateCustRow, setUpdateCustRow] = useState(null);
+  const [custCategory, setCustCategory] = useState("");
+  const custCategories = useCustomerCategories(path === "/customers");
   // Customers only: how many Orders (TK + AIR) lose their owner if this
   // Customer is deleted (the DB trigger keeps them as "Deleted account").
   const [deletingOrderCount, setDeletingOrderCount] = useState(null);
@@ -33423,8 +33470,20 @@ function ListPage({
       !isUsersModule ||
       ((!usersRole || row.role === usersRole) &&
         (!usersWh || row.warehouse_code === usersWh));
+    const matchesCategory =
+      path !== "/customers" ||
+      !custCategory ||
+      (custCategory === "none"
+        ? row.category_id == null
+        : String(row.category_id) === custCategory);
     if (!isLinkedTk)
-      return matchesSearch && matchesStatus && matchesDate && matchesUsers;
+      return (
+        matchesSearch &&
+        matchesStatus &&
+        matchesDate &&
+        matchesUsers &&
+        matchesCategory
+      );
     // Local calendar day (slice(0, 10) of an ISO string is UTC, which put scans
     // made 12am-7am in Cambodia on the previous day).
     const day = localDayKey(row.inbound_at || row.created_at);
@@ -33525,6 +33584,7 @@ function ListPage({
     statusFilter ||
     usersRole ||
     usersWh ||
+    custCategory ||
     advCount > 0 ||
     dateRangeLabel(dateRange),
   );
@@ -33533,6 +33593,7 @@ function ListPage({
     setSearchDraft("");
     setUsersRole("");
     setUsersWh("");
+    setCustCategory("");
     setStatusFilter("");
     setAdv(EMPTY_ADV);
     setDateRange(EMPTY_DATE_RANGE);
@@ -33919,6 +33980,26 @@ function ListPage({
               </div>
             )}
 
+            {path === "/customers" && custCategories.length > 0 && (
+              <ChipSelect
+                icon="Tag"
+                value={custCategory}
+                onChange={(v) => {
+                  setPage(0);
+                  setCustCategory(v || "");
+                }}
+                clearLabel="All categories"
+                label="Category"
+                options={[
+                  ...custCategories.map((c) => ({
+                    value: String(c.id),
+                    label: c.name,
+                  })),
+                  { value: "none", label: "No category" },
+                ]}
+              />
+            )}
+
             {dateCol && (
               <DateRangeFilter
                 label={dateCol.dateLabel || "Created At"}
@@ -34205,6 +34286,12 @@ function ListPage({
                     <RowActionMenu
                       subject={isLinkedTk ? row.tk : (row.id ?? row.name)}
                       items={[
+                        path === "/customers" &&
+                          canEditRows && {
+                            label: "Update Customer",
+                            icon: "SquarePen",
+                            onClick: () => setUpdateCustRow(row),
+                          },
                         canResetPassword && {
                           label: "Reset Password",
                           icon: "KeyRound",
@@ -34227,6 +34314,25 @@ function ListPage({
               : undefined
           }
         />
+        {path === "/customers" && canEditRows && updateCustRow && (
+          <CustomerUpdateModal
+            key={updateCustRow.id}
+            row={updateCustRow}
+            onClose={() => setUpdateCustRow(null)}
+            onSaved={(patch) => {
+              // Search results are cached: drop them and fix the open list.
+              CUST_SEARCH_CACHE.clear();
+              setCustRows(
+                (prev) =>
+                  prev &&
+                  prev.map((r) =>
+                    r.id === updateCustRow.id ? { ...r, ...patch } : r,
+                  ),
+              );
+              refetch();
+            }}
+          />
+        )}
         {canResetPassword && resetPwRow && (
           <CustomerResetPasswordModal
             key={resetPwRow.id}
@@ -49692,6 +49798,8 @@ const CustomerApp = (() => {
     // (never blocks the customer), otherwise { has_pin, locked_seconds }.
     const [pinStatus, setPinStatus] = useState(null);
     const [pinReq, setPinReq] = useState(null); // { amount, resolve }
+    // AIR orders whose thumbnail was already checked (no skeleton again).
+    const airCoverSeen = useRef(new Set());
     const loadPinStatus = async () => {
       if (!supabase) return;
       const { data, error } = await supabase.rpc("customer_pin_status");
@@ -49777,11 +49885,18 @@ const CustomerApp = (() => {
         .order("created_at", { ascending: false });
       if (!error) {
         const rows = applyCachedCovers((data || []).map(normalizeAirRow));
-        setAirShips(rows);
+        setAirShips(
+          rows.map((r) => ({
+            ...r,
+            cover_loading: !r.cover_url && !airCoverSeen.current.has(r.id),
+          })),
+        );
         // Thumbnails arrive afterwards. Rows show a skeleton (not the plane
         // icon) until this finishes; failures simply fall back to the icon.
-        const done = (list) =>
+        const done = (list) => {
+          list.forEach((r) => airCoverSeen.current.add(r.id));
           setAirShips(list.map((r) => ({ ...r, cover_loading: false })));
+        };
         attachAirCovers(rows).then(done, () => done(rows));
       }
     };
@@ -53879,31 +53994,20 @@ const CustomerApp = (() => {
               ? 3
               : 2
           : Math.min(s.step, 4);
-    const [covers, setCovers] = useState(() =>
-      peekCustomerTkCovers(list.map((x) => x.tk)),
-    );
+    // Thumbnails: cached photos show at once. A TK that was never checked shows
+    // a skeleton square (not the box icon) until its first answer arrives.
+    const [, redrawCovers] = useState(0);
+    const loadCovers = async () => {
+      await loadCustomerTkCovers(list.map((x) => x.tk));
+      redrawCovers((n) => n + 1);
+    };
     const coverKey = list.map((x) => x.tk).join(",");
-    // Thumbnails are signed after the rows arrive: show a shimmer square (not
-    // the generic box icon) until that first fetch has finished.
-    const [coversReady, setCoversReady] = useState(
-      () =>
-        !list.length || list.every((x) => peekCustomerTkCovers([x.tk])[x.tk]),
-    );
     useEffect(() => {
-      let alive = true;
-      loadCustomerTkCovers(list.map((x) => x.tk)).then(
-        (c) => {
-          if (!alive) return;
-          setCovers(c);
-          setCoversReady(true);
-        },
-        () => alive && setCoversReady(true),
-      );
-      return () => {
-        alive = false;
-      };
+      loadCovers();
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [coverKey]);
+    }, [coverKey, ships]);
+    useRealtimeRefresh(["cargo_photos"], loadCovers, 800);
+    const covers = peekCustomerTkCovers(list.map((x) => x.tk));
     return (
       <>
         <Top title={tr("My Shipments", "ការដឹកជញ្ជូនរបស់ខ្ញុំ")} />
@@ -53980,7 +54084,7 @@ const CustomerApp = (() => {
                         }
                         img={covers[s.tk]?.url}
                         imgCount={covers[s.tk]?.count || 0}
-                        imgLoading={!coversReady && !covers[s.tk]?.url}
+                        imgLoading={!covers[s.tk]}
                         FallbackIcon={Package}
                         title={s.desc}
                         meta={[
@@ -54310,6 +54414,8 @@ const CustomerApp = (() => {
                             orderId={r.order_id}
                             date={r.created_at ? fmtDate(r.created_at) : ""}
                             img={r.cover_url}
+                            imgCount={r.image_count || 0}
+                            imgLoading={!!r.cover_loading}
                             FallbackIcon={Icons.Plane}
                             title={
                               ordClean(first)
@@ -56087,6 +56193,16 @@ const CustomerApp = (() => {
             tr={tr}
             Card={Card}
           />
+          {(() => {
+            // Warehouse (inbound scan) photos belong to no item, so the item
+            // thumbnails above do not show them.
+            const extra = airImages.some((x) => Number(x.item_no) >= 1)
+              ? groupCnImages(airImages, lines.length).loose
+              : airImages.slice(Math.max(lines.length, 1));
+            return extra.length ? (
+              <CustomerPhotosCard images={extra} tr={tr} Card={Card} />
+            ) : null;
+          })()}
 
           <Card className="p-5">
             <h2 className="font-bold mb-3">
@@ -63653,6 +63769,18 @@ const CustomerApp = (() => {
             tr={tr}
             Card={Card}
           />
+          {parcels
+            .filter((x) => x.tracking)
+            .map((x) => (
+              <ShipmentPhotosCard
+                key={x.tracking}
+                tk={x.tracking}
+                showTk={parcels.length > 1}
+                hideEmpty
+                tr={tr}
+                Card={Card}
+              />
+            ))}
 
           {(row.order_type !== "direct" || shipFees.length > 0) && (
             <Card className="p-5">
@@ -71840,98 +71968,404 @@ function AirImageViewer({ images, start = 0, onClose: onCloseRaw }) {
 // to ~70% of the screen height so tall photos never cover the whole screen,
 // the close button or the counter.
 function AirImageViewerFull({ images, start = 0, onClose }) {
-  const [i, setI] = useState(Math.min(start, Math.max(images.length - 1, 0)));
-  const [failed, setFailed] = useState(false);
-  const touchX = useRef(null);
   const n = images.length;
-  const go = (d) => {
-    setFailed(false);
-    setI((v) => (v + d + n) % n);
+  const [index, setIndex] = useState(Math.max(0, Math.min(start, n - 1)));
+  const [shown, setShown] = useState(false); // drives the open / close fade
+  const [zoomed, setZoomed] = useState(false);
+  const [status, setStatus] = useState({}); // url -> "ok" | "error"
+  const stage = useRef(null);
+  const track = useRef(null);
+  const imgs = useRef({});
+  const closeT = useRef(null);
+  const lastTap = useRef(null);
+  const pointers = useRef(new Map());
+  const gesture = useRef(null);
+  const view = useRef({ s: 1, x: 0, y: 0 }); // zoom of the current photo
+  const i = Math.max(0, Math.min(index, n - 1)); // photos can be removed live
+  const calm = () =>
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const EASE = "cubic-bezier(.22,1,.36,1)";
+
+  // Positions are written straight to the DOM so a drag never waits for React.
+  const slideTo = (dx, animate) => {
+    const el = track.current;
+    if (!el) return;
+    el.style.transition =
+      animate && !calm() ? `transform 320ms ${EASE}` : "none";
+    el.style.transform = `translate3d(calc(${-i * 100}% + ${dx}px), 0, 0)`;
   };
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.key === "Escape") onClose();
-      if (n > 1 && e.key === "ArrowLeft") go(-1);
-      if (n > 1 && e.key === "ArrowRight") go(1);
+  const paint = (animate) => {
+    const el = imgs.current[i];
+    if (!el) return;
+    const { s, x, y } = view.current;
+    el.style.transition =
+      animate && !calm() ? `transform 260ms ${EASE}` : "none";
+    el.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${s})`;
+  };
+  const dim = (v, animate) => {
+    const el = stage.current?.parentElement;
+    if (!el) return;
+    el.style.transition = animate ? "" : "none";
+    el.style.backgroundColor = v === 1 ? "" : `rgba(2, 6, 23, ${0.95 * v})`;
+  };
+  // Keep the zoomed photo from being dragged off the screen.
+  const clampView = () => {
+    const el = imgs.current[i];
+    const box = stage.current;
+    const v = view.current;
+    if (!el || !box) return;
+    const mx = Math.max(0, (el.offsetWidth * v.s - box.clientWidth) / 2);
+    const my = Math.max(0, (el.offsetHeight * v.s - box.clientHeight) / 2);
+    v.x = Math.max(-mx, Math.min(mx, v.x));
+    v.y = Math.max(-my, Math.min(my, v.y));
+  };
+  // Zoom to s while keeping the photo point under (cx, cy) in place.
+  const zoomAt = (s, cx, cy, from = view.current, fromX = cx, fromY = cy) => {
+    const r = stage.current.getBoundingClientRect();
+    const ox = r.left + r.width / 2;
+    const oy = r.top + r.height / 2;
+    view.current = {
+      s,
+      x: cx - ox - ((fromX - ox - from.x) / from.s) * s,
+      y: cy - oy - ((fromY - oy - from.y) / from.s) * s,
     };
-    window.addEventListener("keydown", onKey);
+  };
+  const settleView = () => {
+    if (view.current.s <= 1.02) view.current = { s: 1, x: 0, y: 0 };
+    clampView();
+    setZoomed(view.current.s > 1);
+    paint(true);
+  };
+  const go = (d) => {
+    const next = Math.max(0, Math.min(i + d, n - 1));
+    if (next === i) return slideTo(0, true);
+    view.current = { s: 1, x: 0, y: 0 };
+    paint(true);
+    setZoomed(false);
+    setIndex(next);
+  };
+  const close = () => {
+    if (closeT.current) return;
+    setShown(false);
+    closeT.current = window.setTimeout(onClose, calm() ? 0 : 220);
+  };
+
+  const placed = useRef(false);
+  useLayoutEffect(() => {
+    slideTo(0, placed.current);
+    placed.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [i]);
+  useEffect(() => {
+    // Two frames, so the closed state is painted before it animates open.
+    let b;
+    const a = requestAnimationFrame(() => {
+      b = requestAnimationFrame(() => setShown(true));
+    });
     const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
-      window.removeEventListener("keydown", onKey);
+      cancelAnimationFrame(a);
+      cancelAnimationFrame(b);
+      window.clearTimeout(closeT.current);
       document.body.style.overflow = prev;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [n]);
+  }, []);
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape") close();
+      if (e.key === "ArrowLeft") go(-1);
+      if (e.key === "ArrowRight") go(1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
   if (!n) return null;
+
+  const beginPinch = () => {
+    const [a, b] = [...pointers.current.values()];
+    slideTo(0, true);
+    dim(1, true);
+    gesture.current = {
+      mode: "pinch",
+      dist: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+      mx: (a.x + b.x) / 2,
+      my: (a.y + b.y) / 2,
+      from: { ...view.current },
+    };
+  };
+  const beginOne = (e, mode = "wait") => {
+    gesture.current = {
+      mode,
+      x: e.clientX,
+      y: e.clientY,
+      from: { ...view.current },
+      onPhoto: e.target === imgs.current[i],
+      base: 0,
+      dx: 0,
+      dy: 0,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      lastT: e.timeStamp,
+      vx: 0,
+      vy: 0,
+    };
+  };
+  const onDown = (e) => {
+    if (closeT.current || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (pointers.current.size >= 2) return;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.current.size === 2) beginPinch();
+    else beginOne(e);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const onMove = (e) => {
+    const p = pointers.current.get(e.pointerId);
+    const g = gesture.current;
+    if (!p || !g) return;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    if (g.mode === "pinch") {
+      if (pointers.current.size < 2) return;
+      const [a, b] = [...pointers.current.values()];
+      const s = Math.max(
+        0.8,
+        Math.min(5, (g.from.s * Math.hypot(a.x - b.x, a.y - b.y)) / g.dist),
+      );
+      zoomAt(s, (a.x + b.x) / 2, (a.y + b.y) / 2, g.from, g.mx, g.my);
+      paint(false);
+      return;
+    }
+    g.dx = e.clientX - g.x;
+    g.dy = e.clientY - g.y;
+    const dt = e.timeStamp - g.lastT;
+    if (dt > 0) {
+      g.vx = 0.6 * ((e.clientX - g.lastX) / dt) + 0.4 * g.vx;
+      g.vy = 0.6 * ((e.clientY - g.lastY) / dt) + 0.4 * g.vy;
+      g.lastX = e.clientX;
+      g.lastY = e.clientY;
+      g.lastT = e.timeStamp;
+    }
+    if (g.mode === "wait") {
+      if (Math.hypot(g.dx, g.dy) < 8) return;
+      if (view.current.s > 1) g.mode = "pan";
+      else if (Math.abs(g.dx) > Math.abs(g.dy)) {
+        g.mode = "swipe";
+        // Pick the strip up where it is, even in the middle of an animation.
+        const m = new DOMMatrix(getComputedStyle(track.current).transform);
+        g.base = m.m41 + i * stage.current.clientWidth;
+      } else g.mode = "pull";
+    }
+    if (g.mode === "pan") {
+      view.current = {
+        s: g.from.s,
+        x: g.from.x + g.dx,
+        y: g.from.y + g.dy,
+      };
+      clampView();
+      paint(false);
+    } else if (g.mode === "swipe") {
+      const dx = g.base + g.dx;
+      const edge = (i === 0 && dx > 0) || (i === n - 1 && dx < 0);
+      slideTo(edge ? dx * 0.3 : dx, false);
+    } else if (g.mode === "pull") {
+      view.current = { s: 1, x: 0, y: g.dy };
+      paint(false);
+      dim(Math.max(0.35, 1 - Math.abs(g.dy) / 500), false);
+    }
+  };
+  const onUp = (e) => {
+    if (!pointers.current.delete(e.pointerId)) return;
+    const g = gesture.current;
+    if (!g) return;
+    if (g.mode === "pinch") {
+      const [rest] = [...pointers.current.values()];
+      if (view.current.s > 4) {
+        const { s, x, y } = view.current;
+        view.current = { s: 4, x: (x * 4) / s, y: (y * 4) / s };
+      }
+      settleView();
+      // The finger that stays down goes on moving the photo.
+      if (rest)
+        beginOne(
+          {
+            clientX: rest.x,
+            clientY: rest.y,
+            timeStamp: e.timeStamp,
+            target: null,
+          },
+          view.current.s > 1 ? "pan" : "done",
+        );
+      else gesture.current = null;
+      return;
+    }
+    gesture.current = null;
+    const cancelled = e.type === "pointercancel";
+    // A finger that rested before lifting is not a flick.
+    const still = e.timeStamp - g.lastT > 90;
+    if (g.mode === "swipe") {
+      const dx = g.base + g.dx;
+      const v = still ? 0 : g.vx;
+      const far = Math.abs(dx) > stage.current.clientWidth * 0.3;
+      const flick = Math.abs(v) > 0.35 && v * dx > 0;
+      if (!cancelled && (far || flick)) go(dx < 0 ? 1 : -1);
+      else slideTo(0, true);
+    } else if (g.mode === "pull") {
+      const flick = !still && Math.abs(g.vy) > 0.6 && g.vy * g.dy > 0;
+      if (!cancelled && (Math.abs(g.dy) > 110 || flick)) {
+        view.current = {
+          s: 1,
+          x: 0,
+          y: Math.sign(g.dy) * stage.current.clientHeight * 0.6,
+        };
+        paint(true);
+        close();
+      } else {
+        dim(1, true);
+        settleView();
+      }
+    } else if (g.mode === "wait" && !cancelled) {
+      const last = lastTap.current;
+      const twice =
+        last &&
+        e.timeStamp - last.t < 300 &&
+        Math.hypot(e.clientX - last.x, e.clientY - last.y) < 40;
+      lastTap.current = twice
+        ? null
+        : { t: e.timeStamp, x: e.clientX, y: e.clientY };
+      if (twice && g.onPhoto) {
+        if (view.current.s > 1) view.current = { s: 1, x: 0, y: 0 };
+        else zoomAt(2.5, e.clientX, e.clientY);
+        settleView();
+      } else if (!g.onPhoto) close();
+    }
+  };
+  const onWheel = (e) => {
+    const s = Math.max(
+      1,
+      Math.min(4, view.current.s * (e.deltaY < 0 ? 1.2 : 1 / 1.2)),
+    );
+    zoomAt(s, e.clientX, e.clientY);
+    settleView();
+  };
+  const mark = (url, v) =>
+    setStatus((m) => (m[url] === v ? m : { ...m, [url]: v }));
+  const chrome = `transition-opacity duration-200 ${shown && !zoomed ? "opacity-100" : "opacity-0 pointer-events-none"}`;
+  const round =
+    "absolute w-10 h-10 rounded-full bg-black/45 ring-1 ring-white/25 text-white grid place-items-center";
+
   return createPortal(
     <div
-      className="fixed inset-0 z-[80] bg-slate-950/95 flex items-center justify-center"
-      onClick={onClose}
-      onTouchStart={(e) => (touchX.current = e.touches[0].clientX)}
-      onTouchEnd={(e) => {
-        if (touchX.current == null || n < 2) return;
-        const dx = e.changedTouches[0].clientX - touchX.current;
-        touchX.current = null;
-        if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1);
-      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Photo viewer"
+      data-own-exit=""
+      className={`fixed inset-0 z-[80] overflow-hidden bg-slate-950/95 transition-[opacity,background-color] duration-200 ease-out ${shown ? "opacity-100" : "opacity-0"}`}
+      style={{ touchAction: "manipulation" }}
     >
+      <div
+        ref={stage}
+        className="absolute inset-0 select-none"
+        style={{
+          touchAction: "none",
+          transform: shown ? "scale(1)" : "scale(.94)",
+          transition: calm() ? "none" : `transform 260ms ${EASE}`,
+        }}
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+        onWheel={onWheel}
+      >
+        <div
+          ref={track}
+          className="flex h-full w-full"
+          style={{ willChange: "transform" }}
+        >
+          {images.map((im, k) => {
+            const near = Math.abs(k - i) <= 1; // neighbours load ahead
+            const st = !im.url
+              ? "error"
+              : status[im.url] || (AIR_IMG_LOADED.has(im.url) ? "ok" : "");
+            return (
+              <div
+                key={im.id || k}
+                className="relative grid h-full w-full shrink-0 place-items-center"
+              >
+                {near && st === "error" && (
+                  <div className="text-center text-white/70 text-sm">
+                    <Icons.ImageOff className="mx-auto mb-2" size={32} />
+                    Image unavailable
+                  </div>
+                )}
+                {near && !st && (
+                  <div className="absolute left-1/2 top-1/2 h-[70vw] max-h-[60vh] w-[86vw] max-w-md -translate-x-1/2 -translate-y-1/2 animate-pulse rounded-2xl bg-white/10" />
+                )}
+                {near && st !== "error" && (
+                  <img
+                    ref={(el) => {
+                      imgs.current[k] = el;
+                    }}
+                    src={im.url}
+                    alt={im.category || ""}
+                    draggable={false}
+                    decoding="async"
+                    onLoad={() => {
+                      AIR_IMG_LOADED.add(im.url);
+                      mark(im.url, "ok");
+                    }}
+                    onError={() => mark(im.url, "error")}
+                    className="object-contain"
+                    style={{
+                      maxWidth: "100vw",
+                      maxHeight: "76vh",
+                      opacity: st === "ok" ? 1 : 0,
+                    }}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
       <button
         type="button"
         aria-label="Close"
-        onClick={onClose}
-        className="absolute right-4 w-10 h-10 rounded-full bg-white/15 text-white grid place-items-center"
+        onClick={close}
+        className={`${round} right-4`}
         style={{ top: "calc(env(safe-area-inset-top, 0px) + 16px)" }}
       >
         <Icons.X size={20} />
       </button>
-      {failed || !images[i].url ? (
-        <div className="text-center text-white/70 text-sm">
-          <Icons.ImageOff className="mx-auto mb-2" size={32} />
-          Image unavailable
-        </div>
-      ) : (
-        <img
-          src={images[i].url}
-          alt=""
-          onClick={(e) => e.stopPropagation()}
-          onError={() => setFailed(true)}
-          className="object-contain select-none"
-          style={{ maxWidth: "100vw", maxHeight: "70vh" }}
-          draggable={false}
-        />
-      )}
       {n > 1 && (
-        <>
-          <button
-            type="button"
-            aria-label="Previous"
-            onClick={(e) => {
-              e.stopPropagation();
-              go(-1);
-            }}
-            className="absolute left-3 w-10 h-10 rounded-full bg-white/15 text-white grid place-items-center"
-          >
-            <Icons.ChevronLeft size={22} />
-          </button>
-          <button
-            type="button"
-            aria-label="Next"
-            onClick={(e) => {
-              e.stopPropagation();
-              go(1);
-            }}
-            className="absolute right-3 w-10 h-10 rounded-full bg-white/15 text-white grid place-items-center"
-          >
-            <Icons.ChevronRight size={22} />
-          </button>
+        <div className={chrome}>
+          {i > 0 && (
+            <button
+              type="button"
+              aria-label="Previous"
+              onClick={() => go(-1)}
+              className={`${round} left-3 top-1/2 -translate-y-1/2`}
+            >
+              <Icons.ChevronLeft size={22} />
+            </button>
+          )}
+          {i < n - 1 && (
+            <button
+              type="button"
+              aria-label="Next"
+              onClick={() => go(1)}
+              className={`${round} right-3 top-1/2 -translate-y-1/2`}
+            >
+              <Icons.ChevronRight size={22} />
+            </button>
+          )}
           <span
-            className="absolute left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-white/15 text-white text-xs font-semibold"
+            className="absolute left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-black/45 ring-1 ring-white/25 text-white text-xs font-semibold"
             style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 20px)" }}
           >
             {i + 1} / {n}
           </span>
-        </>
+        </div>
       )}
     </div>,
     document.body,
@@ -77955,9 +78389,24 @@ async function loadCnImages(cnOrderId) {
 // RLS (cargo_photos_customer_rls.sql). Never throws.
 // Signed URLs are cached per TK and re-used while the photo set is unchanged,
 // so opening a shipment never reloads (flickers) images that were already shown.
-const TK_PHOTO_CACHE = new Map(); // tk -> { at, rows }
-const TK_COVER_CACHE = new Map(); // tk -> { at, path, count, url }
-const TK_PHOTO_TTL = 45 * 60 * 1000; // signed URLs live 60 min
+// The caches survive an app reload (same URL = the phone shows its saved copy)
+// and are cleared on sign-out.
+const TK_PHOTO_CACHE = airCacheLoad("cb_tk_photos"); // tk -> { at, rows }
+const TK_COVER_CACHE = airCacheLoad("cb_tk_covers"); // tk -> { at, path, count, url }
+const TK_PHOTO_TTL = 23 * 60 * 60 * 1000; // signed URLs live 24 h
+if (typeof window !== "undefined" && supabase) {
+  supabase.auth.onAuthStateChange((evt) => {
+    if (evt !== "SIGNED_OUT") return;
+    TK_PHOTO_CACHE.clear();
+    TK_COVER_CACHE.clear();
+    try {
+      localStorage.removeItem("cb_tk_photos");
+      localStorage.removeItem("cb_tk_covers");
+    } catch {
+      /* ignore */
+    }
+  });
+}
 
 async function signCargoPhotoPaths(paths) {
   const out = {};
@@ -77965,19 +78414,13 @@ async function signCargoPhotoPaths(paths) {
   try {
     const { data } = await supabase.storage
       .from("cargo-photos")
-      .createSignedUrls(paths, 3600);
+      .createSignedUrls(paths, 24 * 60 * 60);
     (data || []).forEach((r) => {
       if (r?.signedUrl && r.path) out[r.path] = r.signedUrl;
     });
   } catch {
-    // fall through to public URLs below (public bucket)
+    /* photos are optional — never break the page */
   }
-  paths.forEach((p) => {
-    if (!out[p])
-      out[p] = supabase.storage
-        .from("cargo-photos")
-        .getPublicUrl(p).data.publicUrl;
-  });
   return out;
 }
 
@@ -78000,6 +78443,7 @@ async function loadCustomerTkPhotos(tk) {
     if (error) return peekCustomerTkPhotos(tk) || [];
     if (!data?.length) {
       TK_PHOTO_CACHE.delete(tk);
+      airCacheSave("cb_tk_photos", TK_PHOTO_CACHE);
       return [];
     }
     const hit = TK_PHOTO_CACHE.get(tk);
@@ -78014,7 +78458,11 @@ async function loadCustomerTkPhotos(tk) {
     if (same) return hit.rows; // identical set → keep the same URLs
     const urls = await signCargoPhotoPaths(data.map((r) => r.storage_path));
     const rows = data.map((r) => ({ ...r, url: urls[r.storage_path] || "" }));
-    TK_PHOTO_CACHE.set(tk, { at: Date.now(), rows });
+    // Only remember a complete answer: a failed link is asked for again.
+    if (rows.every((r) => r.url)) {
+      TK_PHOTO_CACHE.set(tk, { at: Date.now(), rows });
+      airCacheSave("cb_tk_photos", TK_PHOTO_CACHE);
+    }
     return rows;
   } catch {
     return peekCustomerTkPhotos(tk) || [];
@@ -78032,15 +78480,27 @@ function peekCustomerTkCovers(tks) {
 
 // One cover photo + count per TK for the shipment list (1 query + 1 sign).
 async function loadCustomerTkCovers(tks) {
-  const list = [...new Set((tks || []).filter(Boolean))].slice(0, 100);
-  if (!supabase || !list.length) return {};
+  const all = [...new Set((tks || []).filter(Boolean))];
+  if (!supabase || !all.length) return {};
+  for (let i = 0; i < all.length; i += 100)
+    await loadCustomerTkCoverBatch(all.slice(i, i + 100));
+  airCacheSave("cb_tk_covers", TK_COVER_CACHE);
+  return peekCustomerTkCovers(all);
+}
+async function loadCustomerTkCoverBatch(list) {
+  // No answer (offline, error): stop the skeleton, ask again next time.
+  const giveUp = () =>
+    list.forEach((k) => {
+      if (!tkCacheFresh(TK_COVER_CACHE.get(k)))
+        TK_COVER_CACHE.set(k, { at: Date.now(), path: "", count: 0, url: "" });
+    });
   try {
     const { data, error } = await supabase
       .from("cargo_photos")
       .select("tk,storage_path,created_at")
       .in("tk", list)
       .order("created_at", { ascending: true });
-    if (error) return peekCustomerTkCovers(list);
+    if (error) return giveUp();
     const first = {};
     const count = {};
     (data || []).forEach((r) => {
@@ -78050,7 +78510,12 @@ async function loadCustomerTkCovers(tks) {
     // Re-use cached URLs for TKs whose cover/count did not change.
     const need = Object.keys(first).filter((k) => {
       const e = TK_COVER_CACHE.get(k);
-      return !(tkCacheFresh(e) && e.path === first[k] && e.count === count[k]);
+      return !(
+        tkCacheFresh(e) &&
+        e.url &&
+        e.path === first[k] &&
+        e.count === count[k]
+      );
     });
     const urls = await signCargoPhotoPaths(need.map((k) => first[k]));
     need.forEach((k) =>
@@ -78061,79 +78526,109 @@ async function loadCustomerTkCovers(tks) {
         url: urls[first[k]] || "",
       }),
     );
+    // No photo yet: remember that too, so the box icon shows without a skeleton.
     list.forEach((k) => {
-      if (!first[k]) TK_COVER_CACHE.delete(k);
+      if (!first[k])
+        TK_COVER_CACHE.set(k, { at: Date.now(), path: "", count: 0, url: "" });
     });
-    return peekCustomerTkCovers(list);
   } catch {
-    return peekCustomerTkCovers(list);
+    giveUp();
   }
 }
 
-// Customer card on Shipment Detail: product photos uploaded by staff. View only.
-function ShipmentPhotosCard({ tk, tr, Card }) {
-  const [images, setImages] = useState(() => peekCustomerTkPhotos(tk)); // null = unknown
-  const [viewer, setViewer] = useState(false);
-  const [start, setStart] = useState(0);
-  useEffect(() => {
-    let alive = true;
-    setImages(peekCustomerTkPhotos(tk));
-    loadCustomerTkPhotos(tk).then((r) => alive && setImages(r));
-    return () => {
-      alive = false;
-    };
-  }, [tk]);
-  if (images && images.length === 0) return null; // nothing uploaded yet
-  // Still loading and we don't know whether there are photos: render nothing
-  // (no skeleton → no pop-in/flash). Use the list's cached count as a hint.
-  const hint = TK_COVER_CACHE.get(tk)?.count || 0;
-  if (images === null && !hint) return null;
-  const open = (i) => {
-    setStart(i);
-    setViewer(true);
-  };
+// Customer: grid of photos taken by the warehouse; tap one to see it large.
+// images = null while loading.
+function CustomerPhotosCard({ images, tk = "", hint = 0, tr, Card }) {
+  const [viewer, setViewer] = useState(null); // index of the opened photo
+  const n = images ? images.length : hint;
   return (
     <Card className="p-5">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="font-bold">{tr("Product Photos", "រូបភាពទំនិញ")}</h2>
-        <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700">
-          {images ? images.length : hint}
-        </span>
+        <h2 className="font-bold inline-flex items-center gap-2">
+          <Icons.Image size={18} className="text-blue-600" />
+          <span>{tr("Product Photos", "រូបភាពទំនិញ")}</span>
+        </h2>
+        {n > 0 && (
+          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700">
+            {n}
+          </span>
+        )}
       </div>
-      <div className="mt-3 grid grid-cols-3 gap-2.5">
-        {images === null
-          ? Array.from({ length: Math.min(hint, 3) }).map((_, i) => (
-              <div
-                key={i}
-                className="aspect-square rounded-xl bg-slate-200/70 animate-pulse"
-              />
-            ))
-          : images.map((im, i) => (
-              <div key={im.id} className="min-w-0">
+      {tk && <p className="mt-0.5 text-xs text-slate-500">TK {tk}</p>}
+      {images && !images.length ? (
+        <p className="mt-2 text-sm text-slate-500">
+          {tr(
+            "Photos will appear here once our warehouse has received your goods.",
+            "រូបភាពនឹងបង្ហាញនៅទីនេះ បន្ទាប់ពីឃ្លាំងយើងទទួលទំនិញរបស់អ្នក។",
+          )}
+        </p>
+      ) : (
+        <div className="mt-3 grid grid-cols-3 gap-2.5">
+          {images === null
+            ? Array.from({ length: Math.min(hint || 1, 3) }).map((_, i) => (
+                <div
+                  key={i}
+                  className="aspect-square rounded-xl bg-slate-200/70 animate-pulse"
+                />
+              ))
+            : images.map((im, i) => (
                 <AirImg
+                  key={im.id}
                   src={im.url}
                   alt={im.category || "Product"}
-                  onClick={() => open(i)}
+                  onClick={() => setViewer(i)}
                   className="w-full aspect-square rounded-xl"
                   fallbackSize={22}
                   FallbackIcon={Package}
                 />
-                {im.category && (
-                  <p className="mt-1 text-[10px] text-slate-500 truncate">
-                    {im.category}
-                  </p>
-                )}
-              </div>
-            ))}
-      </div>
-      {viewer && images && (
+              ))}
+        </div>
+      )}
+      {viewer !== null && images?.length > 0 && (
         <AirImageViewerFull
           images={images}
-          start={start}
-          onClose={() => setViewer(false)}
+          start={viewer}
+          onClose={() => setViewer(null)}
         />
       )}
     </Card>
+  );
+}
+
+// Photos staff took when the TK entered the warehouse (China or Indonesia).
+// hideEmpty: show nothing unless there are photos (Parse Link parcels).
+function ShipmentPhotosCard({
+  tk,
+  showTk = false,
+  hideEmpty = false,
+  tr,
+  Card,
+}) {
+  const [images, setImages] = useState(() => peekCustomerTkPhotos(tk)); // null = unknown
+  const load = () => loadCustomerTkPhotos(tk);
+  useEffect(() => {
+    let alive = true;
+    setImages(peekCustomerTkPhotos(tk));
+    load().then((r) => alive && setImages(r));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tk]);
+  useRealtimeRefresh(
+    ["cargo_photos"],
+    async () => setImages(await load()),
+    800,
+  );
+  if (hideEmpty && !images?.length) return null;
+  return (
+    <CustomerPhotosCard
+      images={images}
+      tk={showTk ? tk : ""}
+      hint={TK_COVER_CACHE.get(tk)?.count || 0}
+      tr={tr}
+      Card={Card}
+    />
   );
 }
 
@@ -101072,6 +101567,439 @@ function CashHandoverPage() {
   );
 }
 
+// ---- Customer categories (sql/part64) ---------------------------------------
+// Staff put each customer in one category; the list is managed in Business
+// Overview → Customer Categories.
+let CUST_CATEGORIES = [];
+let CUST_CATEGORIES_REQ = null; // running load, shared by every reader
+function loadCustomerCategories() {
+  if (!supabase) return Promise.resolve();
+  if (!CUST_CATEGORIES_REQ)
+    CUST_CATEGORIES_REQ = (async () => {
+      const { data, error } = await supabase
+        .from("customer_categories")
+        .select("id, name")
+        .order("id");
+      CUST_CATEGORIES_REQ = null;
+      if (error) console.error("[Customer Categories] load failed", error);
+      else CUST_CATEGORIES = data || [];
+    })();
+  return CUST_CATEGORIES_REQ;
+}
+function useCustomerCategories(enabled = true) {
+  const [rows, setRows] = useState(CUST_CATEGORIES);
+  const alive = useRef(false);
+  const load = async () => {
+    if (!enabled) return;
+    await loadCustomerCategories();
+    if (alive.current) setRows(CUST_CATEGORIES);
+  };
+  useEffect(() => {
+    alive.current = true;
+    load();
+    return () => {
+      alive.current = false;
+    };
+  }, [enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+  useRealtimeRefresh(["customer_categories"], load, 400);
+  return rows;
+}
+function CustomerCategoryTag({ id }) {
+  const [, redraw] = useState(0);
+  const missing = id != null && !CUST_CATEGORIES.some((c) => c.id === id);
+  useEffect(() => {
+    if (!missing) return undefined;
+    let alive = true;
+    loadCustomerCategories().then(() => alive && redraw((n) => n + 1));
+    return () => {
+      alive = false;
+    };
+  }, [missing]);
+  const name = CUST_CATEGORIES.find((c) => c.id === id)?.name;
+  if (!name) return <span className="text-slate-500">—</span>;
+  return (
+    <span className="inline-flex items-center whitespace-nowrap rounded-full border border-slate-300 bg-white px-2.5 py-0.5 text-[13px] font-semibold text-slate-800">
+      {name}
+    </span>
+  );
+}
+
+// Update Customer: name, email, phone, address, category. The phone is the
+// customer's login, so the RPC moves the login together with it.
+function CustomerUpdateModal({ row, onClose, onSaved }) {
+  const { user } = useAuth();
+  const canPhone = hasPermission(user, "customer.phone_change");
+  const categories = useCustomerCategories();
+  const [f, setF] = useState({
+    name: row.name || "",
+    email: row.email || "",
+    phone: row.phone || "",
+    address: row.address || "",
+    category: row.category_id ?? null,
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [needCategory, setNeedCategory] = useState(false);
+  const set = (k) => (e) => {
+    const v = e.target.value;
+    setF((p) => ({ ...p, [k]: v }));
+  };
+  const phoneChanged =
+    f.phone.replace(/\D/g, "") !== String(row.phone || "").replace(/\D/g, "");
+  async function submit(e) {
+    e?.preventDefault?.();
+    if (busy) return;
+    if (!f.name.trim()) return setError("Name is required.");
+    if (categories.length && f.category == null) {
+      setNeedCategory(true);
+      return;
+    }
+    if (!supabase) return setError("Supabase is not configured.");
+    setBusy(true);
+    setError("");
+    const { error: err } = await supabase.rpc("update_customer_info", {
+      p_code: String(row.id),
+      p_name: f.name.trim(),
+      p_email: f.email.trim(),
+      p_phone: f.phone.trim(),
+      p_address: f.address.trim(),
+      p_category: f.category,
+    });
+    setBusy(false);
+    if (err)
+      return setError(
+        /schema cache/i.test(err.message || "")
+          ? "Run sql/part64_update_customer_categories.sql in Supabase first."
+          : err.message || "Something went wrong. Please try again.",
+      );
+    emitCBToast("ok", "Customer updated", f.name.trim());
+    onSaved?.({
+      name: f.name.trim(),
+      email: f.email.trim() || null,
+      phone: f.phone.trim() || null,
+      address: f.address.trim() || null,
+      category_id: f.category,
+    });
+    onClose();
+  }
+  const label = (id, text, required) => (
+    <div className="flex items-center justify-between gap-2">
+      <label htmlFor={id} className={FIN_LABEL}>
+        {text} {required && <span className="text-red-500">*</span>}
+      </label>
+      {!required && <span className="text-sm text-slate-500">Optional</span>}
+    </div>
+  );
+  const section =
+    "text-[13px] font-bold uppercase tracking-wide text-slate-600";
+  const input = `${FIN_FIELD} mt-2 disabled:bg-slate-50 disabled:text-slate-500`;
+  return (
+    <AppModal
+      title="Update Customer"
+      className="cbx-modal-fin cbx-modal-fin-lg"
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel="Update"
+      error={error}
+      busy={busy}
+    >
+      <div className="space-y-6">
+        <div className="flex items-center gap-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
+          <span className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-white text-sm font-semibold text-slate-700 ring-1 ring-slate-200">
+            <UserAvatar
+              url={row.avatar_url}
+              initials={nameInitials(row.name)}
+            />
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-base font-bold text-slate-900">
+              {row.name || "—"}
+            </div>
+            <div className="mt-0.5 text-sm font-medium text-slate-600">
+              <span>Customer ID</span> {fmtCustomerId(row.id)}
+            </div>
+          </div>
+        </div>
+
+        <h4 className={section}>Basic Info</h4>
+        <div className="grid gap-6 sm:grid-cols-2">
+          <div>
+            {label("cu-name", "Name", true)}
+            <input
+              id="cu-name"
+              className={input}
+              style={WTU_NO_RING}
+              value={f.name}
+              maxLength={120}
+              onChange={set("name")}
+            />
+          </div>
+          <div>
+            {label("cu-email", "Email")}
+            <input
+              id="cu-email"
+              inputMode="email"
+              className={input}
+              style={WTU_NO_RING}
+              placeholder="name@example.com"
+              value={f.email}
+              maxLength={160}
+              onChange={set("email")}
+            />
+          </div>
+          <div>
+            {label("cu-phone", "Phone Number", true)}
+            <input
+              id="cu-phone"
+              type="tel"
+              className={input}
+              style={WTU_NO_RING}
+              value={f.phone}
+              maxLength={24}
+              disabled={!canPhone}
+              onChange={set("phone")}
+            />
+            <p
+              className={`mt-1.5 text-sm font-medium ${phoneChanged ? "text-amber-700" : "text-slate-600"}`}
+            >
+              {!canPhone
+                ? "You need the Change Customer Phone Number permission."
+                : phoneChanged
+                  ? "The customer must sign in with the new number. The password stays the same."
+                  : "The customer signs in with this number."}
+            </p>
+          </div>
+          <div>
+            {label("cu-address", "Address")}
+            <input
+              id="cu-address"
+              className={input}
+              style={WTU_NO_RING}
+              value={f.address}
+              maxLength={300}
+              onChange={set("address")}
+            />
+          </div>
+        </div>
+
+        {categories.length > 0 && (
+          <>
+            <h4 className={section}>Classification</h4>
+            <div role="radiogroup" aria-label="Category">
+              <div className={FIN_LABEL}>
+                Category <span className="text-red-500">*</span>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2.5">
+                {categories.map((c) => {
+                  const on = f.category === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => {
+                        setF((p) => ({ ...p, category: c.id }));
+                        setNeedCategory(false);
+                      }}
+                      className={`h-10 rounded-full border px-5 text-sm font-semibold transition ${on ? "border-blue-600 bg-blue-600 text-white" : "border-slate-300 bg-white text-slate-800 hover:border-slate-500"}`}
+                    >
+                      {c.name}
+                    </button>
+                  );
+                })}
+              </div>
+              {needCategory && (
+                <p
+                  role="alert"
+                  className="mt-2 text-sm font-semibold text-red-600"
+                >
+                  Please choose a category.
+                </p>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </AppModal>
+  );
+}
+
+function CustomerCategoryModal({ row, onClose, onSaved }) {
+  const [name, setName] = useState(row?.name || "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(e) {
+    e?.preventDefault?.();
+    if (busy) return;
+    if (!name.trim()) return setError("Category name is required.");
+    setBusy(true);
+    setError("");
+    const { error: err } = await supabase.rpc("save_customer_category", {
+      p_id: row?.id ?? null,
+      p_name: name.trim(),
+    });
+    setBusy(false);
+    if (err)
+      return setError(err.message || "Something went wrong. Please try again.");
+    emitCBToast(
+      "ok",
+      row ? "Category updated" : "Category created",
+      name.trim(),
+    );
+    onSaved();
+    onClose();
+  }
+  return (
+    <AppModal
+      title={row ? "Update Category" : "Create Category"}
+      className="cbx-modal-fin"
+      onClose={onClose}
+      onSubmit={submit}
+      submitLabel={row ? "Update" : "Create"}
+      error={error}
+      busy={busy}
+    >
+      <label htmlFor="cc-name" className={FIN_LABEL}>
+        Category name <span className="text-red-500">*</span>
+      </label>
+      <input
+        id="cc-name"
+        autoFocus
+        className={`${FIN_FIELD} mt-2`}
+        style={WTU_NO_RING}
+        value={name}
+        maxLength={40}
+        onChange={(e) => setName(e.target.value)}
+      />
+    </AppModal>
+  );
+}
+
+// Business Overview → Customer Categories.
+function CustomerCategoriesReport({ nonce, refreshing }) {
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState("");
+  const [edit, setEdit] = useState(null); // { row } — row null = create
+  const load = async () => {
+    if (!supabase) return setError("Supabase is not configured.");
+    const { data, error: err } = await supabase.rpc("customer_category_list");
+    if (err) return setError(err.message || "Could not load the categories.");
+    setError("");
+    setRows(data || []);
+  };
+  useEffect(() => {
+    load();
+  }, [nonce]); // eslint-disable-line react-hooks/exhaustive-deps
+  useRealtimeRefresh(["customer_categories", "customers"], load, 700);
+  async function remove(r) {
+    const n = Number(r.customers) || 0;
+    const ok = await confirmDialog({
+      title: `Delete category "${r.name}"?`,
+      message: n
+        ? `Customers in this category: ${n}. They stay in the system but will have no category.`
+        : "No customer is in this category.",
+      confirmText: "Delete",
+      cancelText: "Cancel",
+    });
+    if (!ok) return;
+    const { error: err } = await supabase.rpc("delete_customer_category", {
+      p_id: r.id,
+    });
+    if (err) return emitCBToast("err", "Delete failed", err.message || "");
+    emitCBToast("ok", "Category deleted", r.name);
+    load();
+  }
+  return (
+    <div className="cb-surface cb-card">
+      <div className="flex items-center justify-end border-b border-mist-200 px-4 py-4 lg:px-5">
+        <button
+          type="button"
+          onClick={() => setEdit({ row: null })}
+          className="inline-flex h-11 items-center gap-2 whitespace-nowrap rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"
+        >
+          <Icons.Plus size={16} />
+          <span>Create Category</span>
+        </button>
+      </div>
+      {error && (
+        <div
+          role="alert"
+          className="m-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm font-semibold text-red-700"
+        >
+          {error}
+        </div>
+      )}
+      <DataTable
+        caption="Customer Categories"
+        columns={[
+          {
+            key: "name",
+            label: "Category",
+            render: (r) => (
+              <span className="font-semibold text-slate-900">{r.name}</span>
+            ),
+          },
+          {
+            key: "customers",
+            label: "Customers",
+            render: (r) => (
+              <span className="font-medium text-slate-900">{r.customers}</span>
+            ),
+          },
+          {
+            key: "updated_at",
+            label: "Updated",
+            render: (r) => (
+              <div className="leading-tight">
+                <div className="font-medium text-slate-900">
+                  {cdDate(r.updated_at)}
+                </div>
+                {r.updated_by && (
+                  <div className="mt-1 text-xs text-slate-600">
+                    {r.updated_by}
+                  </div>
+                )}
+              </div>
+            ),
+          },
+        ]}
+        rows={rows || []}
+        rowKey={(r) => r.id}
+        loading={refreshing || (!rows && !error)}
+        skeletonRows={5}
+        emptyTitle="No categories yet. Click Create Category."
+        rowActions={(r) => (
+          <RowActionMenu
+            subject={r.name}
+            items={[
+              {
+                label: "Update",
+                icon: "SquarePen",
+                onClick: () => setEdit({ row: r }),
+              },
+              {
+                label: "Delete",
+                icon: "Trash2",
+                tone: "danger",
+                onClick: () => remove(r),
+              },
+            ]}
+          />
+        )}
+      />
+      {edit && (
+        <CustomerCategoryModal
+          key={edit.row?.id ?? "new"}
+          row={edit.row}
+          onClose={() => setEdit(null)}
+          onSaved={load}
+        />
+      )}
+    </div>
+  );
+}
+
 // Business Overview landing page: one card per report. A card opens that
 // report (?report=key) with a back link; the data is only fetched on open.
 const BO_REPORTS = [
@@ -101170,6 +102098,14 @@ const BO_REPORTS = [
     icon: "History",
     tone: "#475569",
     desc: "Actions per staff member and the most common actions.",
+  },
+  {
+    key: "categories",
+    group: "Manage",
+    title: "Customer Categories",
+    icon: "Tag",
+    tone: "#334155",
+    desc: "Create, rename or delete the categories customers are put in.",
   },
 ];
 function BoHub({ reports, onOpen }) {
@@ -101385,6 +102321,7 @@ function BoHeadline({ from, to, onOpen }) {
 
 // Each report card has its own permission ("report.view" only opens the page).
 const BO_REPORT_PERM = {
+  categories: "customer_category.manage",
   finance: "report.finance",
   orders: "order_completed.view",
   sales: "report.sales",
@@ -101448,7 +102385,13 @@ function BusinessOverviewPage() {
 
   // Show cached numbers instantly; go back to the server only when something changed.
   useEffect(() => {
-    if (!tab || tab === "orders" || BO_LIST_KINDS.includes(tab)) return;
+    if (
+      !tab ||
+      tab === "orders" ||
+      tab === "categories" ||
+      BO_LIST_KINDS.includes(tab)
+    )
+      return;
     const cached = BO_CACHE.get(rangeKey);
     if (cached) {
       setData(cached);
@@ -101465,7 +102408,11 @@ function BusinessOverviewPage() {
 
   const rSpin = skel;
   const rClick = async () => {
-    if (tab === "orders" || BO_LIST_KINDS.includes(tab)) {
+    if (
+      tab === "orders" ||
+      tab === "categories" ||
+      BO_LIST_KINDS.includes(tab)
+    ) {
       setOcNonce((v) => v + 1);
       setSkel(true);
       await new Promise((r) => setTimeout(r, 650));
@@ -101481,7 +102428,7 @@ function BusinessOverviewPage() {
   useRealtimeRefresh(
     BO_TABLES,
     () => {
-      if (!tab) return;
+      if (!tab || tab === "categories") return;
       if (tab === "orders" || BO_LIST_KINDS.includes(tab)) {
         setOcNonce((v) => v + 1);
         return;
@@ -101536,7 +102483,7 @@ function BusinessOverviewPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {!["unpaid", "stock"].includes(tab) && (
+            {!["unpaid", "stock", "categories"].includes(tab) && (
               <DateRangeFilter
                 label="Period"
                 value={range}
@@ -101584,6 +102531,8 @@ function BusinessOverviewPage() {
         </>
       ) : tab === "orders" ? (
         <OrderCompletedTab from={from} to={to} nonce={ocNonce} />
+      ) : tab === "categories" ? (
+        <CustomerCategoriesReport nonce={ocNonce} refreshing={skel} />
       ) : tab === "sales" ? (
         <BoSalesReport from={from} to={to} nonce={ocNonce} />
       ) : BO_LIST_KINDS.includes(tab) ? (
@@ -107264,6 +108213,8 @@ function CustomerDetailPage() {
   const [resetPinOpen, setResetPinOpen] = useState(false);
   const canResetPassword = hasPermission(user, "customer.reset_password");
   const [resetPwOpen, setResetPwOpen] = useState(false);
+  const canUpdateCustomer = hasPermission(user, "customer.edit");
+  const [updateOpen, setUpdateOpen] = useState(false);
   const [custMenuOpen, setCustMenuOpen] = useState(false);
   const canCreateAddresses = hasPermission(user, "customer_address.create");
   const canEditAddresses = hasPermission(user, "customer_address.edit");
@@ -108230,12 +109181,10 @@ function CustomerDetailPage() {
       key: "order_reference",
       label: "Order ID",
       search: (r) =>
-        `${r.order_id || ""} ${r.tk || ""} ${r.tracking_number || ""} ${r._tks || ""}`,
+        `${(r._orderKind === "cn" ? r.order_id : r.order_no) || ""} ${r.tk || ""} ${r.tracking_number || ""} ${r._tks || ""}`,
       render: (r) => {
-        const v =
-          r._orderKind === "cn"
-            ? r.order_id || "—"
-            : r.tk || r.tracking_number || "—";
+        // Shipment: packages.order_no is the Order ID (order_id is a row key).
+        const v = (r._orderKind === "cn" ? r.order_id : r.order_no) || "—";
         return (
           <div className="group/oid flex items-center gap-1.5">
             <Link
@@ -108449,7 +109398,7 @@ function CustomerDetailPage() {
         .select("*")
         .eq("customer_id", cust.id)
         .is("cn_order_id", null)
-        .or(`order_no.ilike.%${safe}%,order_id.ilike.%${safe}%`)
+        .ilike("order_no", `%${safe}%`)
         .order("created_at", { ascending: false })
         .limit(200);
       if (r2.error) throw r2.error;
@@ -108615,6 +109564,13 @@ function CustomerDetailPage() {
           />
         )}
 
+        {updateOpen && canUpdateCustomer && (
+          <CustomerUpdateModal
+            row={{ ...cust, id: cust.customer_code }}
+            onClose={() => setUpdateOpen(false)}
+            onSaved={() => setReload((n) => n + 1)}
+          />
+        )}
         {resetPinOpen && canResetPin && (
           <CustomerResetPinModal
             code={cust.customer_code}
@@ -108697,17 +109653,14 @@ function CustomerDetailPage() {
                     <span>{fmtCustomerId(cust.customer_code)}</span>
                   </HoverCopy>
                 </span>
-                {cust.phone && (
+                {cust.address && (
                   <span className="inline-flex items-center gap-1">
-                    <Icons.Phone size={12} className="text-slate-400" />
-                    {cust.phone}
+                    <Icons.MapPin size={12} className="text-slate-400" />
+                    {cust.address}
                   </span>
                 )}
-                {cust.created_at && (
-                  <span className="inline-flex items-center gap-1">
-                    <Icons.CalendarDays size={12} className="text-slate-400" />
-                    Joined {cdDate(cust.created_at)}
-                  </span>
+                {cust.category_id != null && (
+                  <CustomerCategoryTag id={cust.category_id} />
                 )}
               </div>
             </div>
@@ -108721,7 +109674,7 @@ function CustomerDetailPage() {
                   <Icons.Plus size={15} /> Top up
                 </button>
               )}
-              {(canResetPin || canResetPassword) && (
+              {(canUpdateCustomer || canResetPin || canResetPassword) && (
                 <div className="relative">
                   <button
                     type="button"
@@ -108742,6 +109695,23 @@ function CustomerDetailPage() {
                         role="menu"
                         className="absolute right-0 top-12 z-40 w-max min-w-[15rem] rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
                       >
+                        {canUpdateCustomer && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setCustMenuOpen(false);
+                              setUpdateOpen(true);
+                            }}
+                            className="flex w-full items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Icons.SquarePen
+                              size={16}
+                              className="text-slate-900"
+                            />
+                            Update Customer
+                          </button>
+                        )}
                         {canResetPin && (
                           <button
                             type="button"
