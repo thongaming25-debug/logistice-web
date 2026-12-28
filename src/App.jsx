@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.47";
+const APP_VERSION = "1.0.50";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -6894,11 +6894,18 @@ const NAV_SECTIONS = [
         path: "/outbound-origin",
       },
       { label: "Order Auditing", icon: "BadgeCheck", path: "/order-auditing" },
-      { label: "AIR Orders", icon: "Plane", path: "/air-shipments" },
+      // `flag`: origin country shown after the label (ID = Indonesia, CN = China).
       {
-        label: "Parse Link Orders",
+        label: "AIR Orders ID",
+        icon: "Plane",
+        path: "/air-shipments",
+        flag: "ID",
+      },
+      {
+        label: "Parse Link Orders CN",
         icon: "ShoppingCart",
         path: "/cn-orders",
+        flag: "CN",
       },
       {
         label: "Shipment Lookup",
@@ -8277,6 +8284,17 @@ function OriginFlag({ indo = false, size = 16, className = "" }) {
     </svg>
   );
 }
+// Origin flag of a menu line (NAV_SECTIONS item.flag); nothing without a flag.
+function NavFlag({ code, className = "" }) {
+  if (!code) return null;
+  return (
+    <span
+      className={`cbx-nav-flag inline-flex shrink-0 align-middle ${className}`}
+    >
+      <OriginFlag indo={code === "ID"} size={22} />
+    </span>
+  );
+}
 const isIndoType = (t) => t === PKG_TYPE.INDO || t === PKG_TYPE.AIR;
 
 function PkgTypeTag({ row }) {
@@ -8315,23 +8333,50 @@ function userNumberMap(rows) {
   return new Map(order.map((o, n) => [o.r, o.r.user_no ?? n + 1]));
 }
 
-// classic-style Users table (declared before MODULES, which reads it at load).
+// Role chip: the role's own colour (Role Management) as a dot, neutral chip.
+function UserRoleChip({ role }) {
+  if (!role) return <span className="text-slate-400">—</span>;
+  const color =
+    findRole(role)?.color || ROLE_TIER_STYLE[roleTierOf({ role })].stops[1];
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700">
+      <span
+        aria-hidden="true"
+        className="shrink-0"
+        style={{ width: 8, height: 8, borderRadius: 8, background: color }}
+      />
+      {role}
+    </span>
+  );
+}
+
+// Users table (declared before MODULES, which reads it at load). Username is
+// shown only when it is not simply the email again.
 const USERS_TABLE_COLUMNS = [
   {
     key: "name",
-    label: "Name",
+    label: "User",
     render: (r) => (
-      <div className="flex items-center gap-3 min-w-[200px]">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-mist-200 bg-white text-signal-blue">
-          <Icons.User size={18} />
+      <div className="flex min-w-[200px] items-center gap-3">
+        <span
+          className="relative grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-full text-sm font-bold text-white"
+          style={{
+            background: r.avatar_url
+              ? "transparent"
+              : (findRole(r.role)?.color
+                  ? roleStyleFromHex(findRole(r.role).color)
+                  : ROLE_TIER_STYLE[roleTierOf(r)]
+                ).bg,
+          }}
+        >
+          <UserAvatar url={r.avatar_url} initials={nameInitials(r.name)} />
         </span>
-        <div className="leading-tight min-w-0">
-          <div className="font-medium text-ink-900 truncate">
+        <div className="min-w-0 leading-tight">
+          <div className="truncate font-semibold text-slate-900">
             {r.name || "—"}
           </div>
           <div
-            className="text-ink-600/55 mt-0.5 whitespace-nowrap"
-            style={{ fontSize: 12 }}
+            className="mt-1 whitespace-nowrap text-xs text-slate-500"
             title={`System ID: ${r.id}`}
           >
             System ID: {r.user_no ?? r.id}
@@ -8341,45 +8386,36 @@ const USERS_TABLE_COLUMNS = [
     ),
   },
   {
-    key: "username",
-    label: "Username",
-    render: (r) => r.username || r.email || "—",
+    key: "email",
+    label: "Login & Contact",
+    render: (r) => (
+      <div className="leading-tight">
+        <div className="whitespace-nowrap text-slate-800">{r.email || "—"}</div>
+        {(r.phone || (r.username && r.username !== r.email)) && (
+          <div className="mt-1 whitespace-nowrap text-xs text-slate-500">
+            {[r.username !== r.email && r.username, r.phone]
+              .filter(Boolean)
+              .join(" · ")}
+          </div>
+        )}
+      </div>
+    ),
   },
   {
     key: "role",
-    label: "Roles",
-    render: (r) =>
-      r.role ? (
-        <span className="inline-flex items-center rounded-md border border-mist-200 bg-mist-50 px-2 py-0.5 text-[13px] text-ink-800 whitespace-nowrap">
-          {r.role}
-        </span>
-      ) : (
-        <span className="text-ink-600/40">—</span>
-      ),
+    label: "Role",
+    render: (r) => <UserRoleChip role={r.role} />,
   },
   {
-    key: "referral",
-    label: "Referral",
-    render: (r) =>
-      r.referral_code || r.referral ? (
-        <span className="font-mono text-[13px] text-signal-blue">
-          {r.referral_code || r.referral}
-        </span>
-      ) : (
-        <span className="text-signal-blue">—</span>
-      ),
-  },
-  {
-    key: "phone",
-    label: "Phone Number",
-    render: (r) => r.phone || r.phone_number || "—",
+    key: "department",
+    label: "Department",
+    render: (r) => r.department || <span className="text-slate-400">—</span>,
   },
   {
     key: "warehouse_code",
-    label: "Warehouses",
+    label: "Warehouse",
     render: (r) => <UserWarehouseCell code={r.warehouse_code} />,
   },
-  { key: "email", label: "Email" },
   { key: "status", label: "Status", status: true },
 ];
 
@@ -18025,6 +18061,97 @@ function UserWarehouseCell({ code }) {
   );
 }
 
+// Users page: headline numbers. The first three also filter the list by status.
+function UsersSummary({ rows, loading, status, onStatus }) {
+  const off = rows.filter((r) => isStaffDisabled(r.status));
+  const offStatus = off[0]?.status || "Suspended";
+  const tiles = [
+    {
+      label: "Total users",
+      icon: "Users",
+      tone: "blue",
+      value: rows.length,
+      filter: "",
+    },
+    {
+      label: "Active",
+      icon: "UserCheck",
+      tone: "emerald",
+      value: rows.length - off.length,
+      filter: "Active",
+    },
+    {
+      label: "Disabled",
+      icon: "UserX",
+      tone: "amber",
+      value: off.length,
+      filter: offStatus,
+    },
+    {
+      label: "Roles in use",
+      icon: "ShieldCheck",
+      tone: "violet",
+      value: new Set(rows.map((r) => r.role).filter(Boolean)).size,
+    },
+  ];
+  const box =
+    "flex w-full items-center gap-3 rounded-2xl border bg-white px-3 py-4 text-left shadow-sm sm:px-4";
+  if (loading)
+    return (
+      <SkeletonRegion className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {tiles.map((x, i) => (
+          <div key={x.label} className={`${box} border-slate-200`}>
+            <Skeleton
+              className="h-11 w-11 shrink-0 rounded-xl"
+              delay={i * 70}
+            />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-5 w-10" delay={i * 70} />
+              <Skeleton className="h-3 w-20" delay={i * 70 + 40} />
+            </div>
+          </div>
+        ))}
+      </SkeletonRegion>
+    );
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {tiles.map((x) => {
+        const Ic = Icons[x.icon];
+        const can = x.filter !== undefined;
+        const on = can && status === x.filter;
+        const Tag = can ? "button" : "div";
+        return (
+          <Tag
+            key={x.label}
+            {...(can
+              ? {
+                  type: "button",
+                  "aria-pressed": on,
+                  onClick: () => onStatus(x.filter),
+                }
+              : {})}
+            className={`${box} transition-colors ${on ? "border-blue-500" : "border-slate-200"} ${can && !on ? "hover:border-slate-300" : ""}`}
+          >
+            <span
+              className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${CD_TONES[x.tone]}`}
+            >
+              <Ic size={20} />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-2xl font-extrabold leading-none text-slate-900">
+                {x.value}
+              </span>
+              <span className="mt-1.5 block text-xs font-semibold text-slate-500">
+                {x.label}
+              </span>
+            </span>
+          </Tag>
+        );
+      })}
+    </div>
+  );
+}
+
 function UsersFilterBar({
   field,
   setField,
@@ -18059,7 +18186,7 @@ function UsersFilterBar({
   };
   return (
     <div className="flex items-center gap-3 px-4 lg:px-5 py-4 border-b border-mist-200 flex-wrap">
-      <div className="flex items-center rounded-[10px] border border-mist-200 bg-white h-11 focus-within:border-signal-blue">
+      <div className="flex h-11 w-full min-w-0 items-center rounded-[10px] border border-mist-200 bg-white focus-within:border-signal-blue sm:w-[340px]">
         <select
           value={field}
           onChange={(e) => setField(e.target.value)}
@@ -18075,9 +18202,9 @@ function UsersFilterBar({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder={`Search ${field === "name" ? "Name" : field === "email" ? "Email" : "System ID"}`}
-          className="h-full w-52 bg-transparent px-3 text-sm outline-none placeholder:text-ink-600/40"
+          className="h-full w-full min-w-0 flex-1 bg-transparent px-3 text-sm outline-none placeholder:text-ink-600/40"
         />
-        <Search size={15} className="mr-3 text-ink-600/40" />
+        <Search size={15} className="mr-3 shrink-0 text-ink-600/40" />
       </div>
 
       <select
@@ -18085,7 +18212,7 @@ function UsersFilterBar({
         onChange={(e) => setRole(e.target.value)}
         aria-label="Role"
         className={selBase + (role ? " is-active" : "")}
-        style={chev}
+        style={{ ...chev, maxWidth: 170 }}
       >
         <option value="">Role</option>
         {roles.map((r) => (
@@ -18095,40 +18222,42 @@ function UsersFilterBar({
         ))}
       </select>
 
-      {status ? (
-        <button
-          type="button"
-          onClick={() => setStatus("")}
-          className="cbx-chip is-active"
-          title="Clear status filter"
-        >
-          <Icons.CircleDot size={15} />
-          Status: {status}
-          <Icons.X size={14} />
-        </button>
-      ) : (
-        <select
-          value=""
-          onChange={(e) => setStatus(e.target.value)}
-          aria-label="Status"
-          className={selBase}
-          style={chev}
-        >
-          <option value="">Status</option>
-          {statuses.map((x) => (
-            <option key={x} value={x}>
-              {x}
-            </option>
-          ))}
-        </select>
-      )}
+      {/* The cards above filter Active / Disabled; this is only for extra statuses. */}
+      {statuses.length > 2 &&
+        (status ? (
+          <button
+            type="button"
+            onClick={() => setStatus("")}
+            className="cbx-chip is-active"
+            title="Clear status filter"
+          >
+            <Icons.CircleDot size={15} />
+            Status: {status}
+            <Icons.X size={14} />
+          </button>
+        ) : (
+          <select
+            value=""
+            onChange={(e) => setStatus(e.target.value)}
+            aria-label="Status"
+            className={selBase}
+            style={chev}
+          >
+            <option value="">Status</option>
+            {statuses.map((x) => (
+              <option key={x} value={x}>
+                {x}
+              </option>
+            ))}
+          </select>
+        ))}
 
       <select
         value={wh}
         onChange={(e) => setWh(e.target.value)}
         aria-label="Warehouse"
         className={selBase + (wh ? " is-active" : "")}
-        style={chev}
+        style={{ ...chev, maxWidth: 190 }}
       >
         <option value="">Warehouse</option>
         {whs.map((w) => (
@@ -18149,36 +18278,36 @@ function UsersFilterBar({
         </button>
       )}
 
-      <div className="flex-1" />
-
-      {canCreate && (
+      <div className="ml-auto flex shrink-0 items-center gap-3">
         <button
           type="button"
-          onClick={onCreate}
-          className="inline-flex items-center gap-1.5 h-11 px-4 rounded-[10px] bg-signal-blue text-white text-sm font-medium hover:bg-signal-blue/90 transition-colors"
+          aria-label="Refresh"
+          onClick={async () => {
+            setSpin(true);
+            try {
+              await Promise.all([
+                onRefresh?.(),
+                new Promise((r) => setTimeout(r, 700)),
+              ]);
+            } finally {
+              setSpin(false);
+            }
+          }}
+          className="cbx-chip !px-0 w-11 justify-center"
         >
-          <Plus size={16} />
-          Create
+          <Icons.RefreshCw size={16} className={spin ? "animate-spin" : ""} />
         </button>
-      )}
-      <button
-        type="button"
-        aria-label="Refresh"
-        onClick={async () => {
-          setSpin(true);
-          try {
-            await Promise.all([
-              onRefresh?.(),
-              new Promise((r) => setTimeout(r, 700)),
-            ]);
-          } finally {
-            setSpin(false);
-          }
-        }}
-        className="cbx-chip !px-0 w-11 justify-center"
-      >
-        <Icons.RefreshCw size={16} className={spin ? "animate-spin" : ""} />
-      </button>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={onCreate}
+            className="inline-flex items-center gap-1.5 h-11 px-4 rounded-[10px] bg-signal-blue text-white text-sm font-medium hover:bg-signal-blue/90 transition-colors"
+          >
+            <Plus size={16} />
+            Create
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -24461,6 +24590,7 @@ const ADMIN_KM_EXTRA = {
   "New Parse Link Order": "ការបញ្ជាទិញចិនថ្មី",
   "New Parse Link Order": "ការបញ្ជាទិញពីចិនថ្មី",
   "Parse Link Orders": "ការបញ្ជាទិញចិន",
+  "Parse Link Orders CN": "ការបញ្ជាទិញចិន CN",
   "Tracking Number List": "បញ្ជីលេខ Tracking",
   "Purchase & Finance": "ការទិញ និងហិរញ្ញវត្ថុ",
   "Parse Link purchase workspace": "កន្លែងការងារទិញពីចិន",
@@ -25626,6 +25756,22 @@ const ADMIN_KM_EXTRA = {
   "AIR Tracking History": "ប្រវត្តិ Tracking អាកាស",
   "AIR Shipments": "ការដឹកជញ្ជូនអាកាស",
   "AIR Orders": "ការបញ្ជាទិញអាកាស",
+  "AIR Orders ID": "ការបញ្ជាទិញអាកាស ID",
+  "All staff and admins in the system":
+    "បុគ្គលិក និង Admin ទាំងអស់ក្នុងប្រព័ន្ធ",
+  "Search Name": "ស្វែងរកឈ្មោះ",
+  User: "អ្នកប្រើប្រាស់",
+  "Login & Contact": "គណនីចូល និងទំនាក់ទំនង",
+  "Total users": "អ្នកប្រើសរុប",
+  "Roles in use": "តួនាទីកំពុងប្រើ",
+  "Name and department": "ឈ្មោះ និងផ្នែក",
+  "Work Access": "សិទ្ធិការងារ",
+  "What this person can do, and where": "អ្វីដែលអ្នកនេះអាចធ្វើ និងនៅកន្លែងណា",
+  "Login Account": "គណនីចូលប្រើ",
+  "Used to sign in to the system": "ប្រើសម្រាប់ចូលប្រព័ន្ធ",
+  "Last updated": "កែចុងក្រោយ",
+  "Role Permissions": "សិទ្ធិតាមតួនាទី",
+  "No role": "គ្មានតួនាទី",
   "New AIR Order": "ការបញ្ជាទិញអាកាសថ្មី",
   "All AIR Status": "គ្រប់ស្ថានភាពអាកាស",
   "No AIR shipments found.": "រកមិនឃើញការដឹកជញ្ជូនអាកាសទេ។",
@@ -26178,6 +26324,23 @@ const ADMIN_ZH_ALL = {
     "订单、关联TK物流跟踪和采购成本，集中在一个工作台。",
   "New Parse Link Order": "新建中国订单",
   "New Parse Link Order": "新建中国采购订单",
+  "AIR Orders ID": "空运订单 ID",
+  "Login & Contact": "登录与联系",
+  "Total users": "用户总数",
+  "Roles in use": "使用中的角色",
+  "Name and department": "姓名与部门",
+  "Work Access": "工作权限",
+  "What this person can do, and where": "此人的权限与所在仓库",
+  "Login Account": "登录账号",
+  "Used to sign in to the system": "用于登录系统",
+  "Last updated": "最近更新",
+  "Role Permissions": "角色权限",
+  Permissions: "权限",
+  "Full access": "全部权限",
+  "No role": "无角色",
+  Department: "部门",
+  Level: "级别",
+  "Parse Link Orders CN": "中国采购订单 CN",
   "Parse Link Orders": "中国订单",
   "Tracking Number List": "Tracking Number 列表",
   "Purchase & Finance": "采购与财务",
@@ -27437,6 +27600,7 @@ function Sidebar({ open, onClose, collapsed = false, onToggleCollapse }) {
                           className="shrink-0"
                         />
                         <span className="cbx-label truncate">{label}</span>
+                        <NavFlag code={item.flag} />
                         {item.path === "/customer-chat" && <ChatNavBadge />}
                         {ADMIN_TODO_NAV[item.path] && (
                           <NavCountBadge n={todo[ADMIN_TODO_NAV[item.path]]} />
@@ -28502,6 +28666,7 @@ function Topbar({ title, onMenuClick }) {
                         </span>
                         <span className="min-w-0 flex-1 text-[15px] font-medium truncate">
                           {t(item.label)}
+                          <NavFlag code={item.flag} className="ml-2" />
                         </span>
                         <span className="text-[12px] text-ink-600/45 truncate max-w-[220px]">
                           {item.path}
@@ -28610,6 +28775,7 @@ function Topbar({ title, onMenuClick }) {
                             </span>
                             <span className="min-w-0 flex-1 text-[15px] font-medium truncate">
                               {t(item.label)}
+                              <NavFlag code={item.flag} className="ml-2" />
                             </span>
                             <span className="text-[12px] text-ink-600/45 truncate max-w-[220px]">
                               {item.path}
@@ -33738,6 +33904,14 @@ function ListPage({
             />
           )}
         </div>
+      )}
+      {isUsersModule && !(tableError && !displayRows.length) && (
+        <UsersSummary
+          rows={displayRows}
+          loading={listLoading}
+          status={statusFilter}
+          onStatus={resetToFirstPage(setStatusFilter)}
+        />
       )}
 
       <div className="cb-surface cb-card">
@@ -65224,8 +65398,8 @@ function TelegramBotsPage() {
               className={input}
             />
             <span className="mt-1 block text-xs text-slate-400">
-              Used by the “Review Customer Information.” button. Must be a
-              public https address (Telegram rejects localhost).
+              Used by the “View Customer” button. Must be a public https address
+              (Telegram rejects localhost).
             </span>
           </label>
         </div>
@@ -105479,8 +105653,10 @@ function useShipPayRequest(pkg, stage) {
     return () => {
       alive = false;
     };
+    // pkg.status: moving to Outbound Origin requests the payment by itself
+    // (DB trigger, sql/part68), so read the flag again after a status change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pkg?.tk, tick]);
+  }, [pkg?.tk, pkg?.status, tick]);
   useEffect(() => {
     const h = () => setTick((t) => t + 1);
     window.addEventListener(SHIP_PAY_EVENT, h);
@@ -105970,7 +106146,7 @@ function PayShippingCard({ pkg, stage }) {
     return () => {
       alive = false;
     };
-  }, [pkg?.tk, tick]);
+  }, [pkg?.tk, pkg?.status, tick]);
   useEffect(() => {
     const h = () => setTick((t) => t + 1);
     window.addEventListener(SHIP_PAY_EVENT, h);
@@ -107274,19 +107450,93 @@ async function setStaffDisabled(row, updateRow) {
   }
 }
 
-function StaffField({ label, children }) {
-  return (
-    <div>
-      <div className="text-xs font-semibold text-slate-500 mb-1.5">{label}</div>
-      <div className="min-h-[42px] flex items-center rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2 text-sm text-slate-800">
-        {children || <span className="text-slate-400">—</span>}
+// Same frame as StaffDetailPage, so nothing jumps when the data arrives.
+function StaffDetailSkeleton() {
+  const card = "rounded-2xl border border-slate-200 bg-white shadow-sm";
+  const head = (d) => (
+    <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3">
+      <Skeleton className="h-9 w-9 shrink-0 rounded-xl" delay={d} />
+      <div className="space-y-2">
+        <Skeleton className="h-3.5 w-36" delay={d} />
+        <Skeleton className="h-2.5 w-48" delay={d + 40} />
       </div>
+    </div>
+  );
+  return (
+    <SkeletonRegion className="w-full min-w-0 space-y-5" label="Loading user…">
+      {/* A page <h1> hides the top bar's fallback title ("Dashboard"). */}
+      <h1 className="sr-only">User</h1>
+      <Skeleton className="h-4 w-28" />
+      <div className={`${card} flex flex-wrap items-center gap-5 p-5`}>
+        <Skeleton
+          className="h-16 w-16 shrink-0"
+          style={{ borderRadius: 999 }}
+        />
+        <div className="space-y-3">
+          <Skeleton className="h-6 w-48" delay={60} />
+          <Skeleton className="h-4 w-64 max-w-full" delay={100} />
+        </div>
+        <div className="ml-auto flex gap-2">
+          <Skeleton className="h-10 w-24 rounded-xl" delay={120} />
+          <Skeleton className="h-10 w-28 rounded-xl" delay={160} />
+        </div>
+      </div>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="space-y-5">
+          {[0, 1].map((i) => (
+            <div key={i} className={card}>
+              {head(i * 120)}
+              <div className="grid gap-5 p-5 md:grid-cols-2">
+                {[0, 1].map((k) => (
+                  <div key={k} className="space-y-2">
+                    <Skeleton className="h-3 w-20" delay={i * 120 + k * 60} />
+                    <Skeleton
+                      className="h-[42px] w-full rounded-xl"
+                      delay={i * 120 + k * 60}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="space-y-5">
+          {[0, 1].map((i) => (
+            <div key={i} className={card}>
+              {head(80 + i * 120)}
+              <div className="p-4">
+                <SkeletonLines lines={4} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </SkeletonRegion>
+  );
+}
+
+function StaffLabel({ children }) {
+  return (
+    <div className="mb-1.5 text-xs font-semibold text-slate-500">
+      {children}
     </div>
   );
 }
 
 const STAFF_INPUT =
   "h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50 disabled:text-slate-500";
+
+const staffWhen = (v) =>
+  v
+    ? new Date(v).toLocaleString("en-GB", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      })
+    : "";
 
 function StaffDetailPage() {
   const { id } = useParams();
@@ -107307,6 +107557,7 @@ function StaffDetailPage() {
     role: "",
   });
   const [saving, setSaving] = useState(false);
+  useRoles(); // role colour / permission count follow Role Management live
   const nameRef = useRef(null);
 
   const isSuper = user?.role === SUPER_ADMIN;
@@ -107350,16 +107601,10 @@ function StaffDetailPage() {
       });
   }, [row]);
 
-  if (loading)
-    return (
-      <div className="max-w-5xl mx-auto p-6">
-        <Skeleton className="h-28 w-full rounded-2xl" />
-        <Skeleton className="h-64 w-full rounded-2xl mt-4" />
-      </div>
-    );
+  if (loading) return <StaffDetailSkeleton />;
   if (missing || !row)
     return (
-      <div className="max-w-5xl mx-auto p-6">
+      <div className="w-full min-w-0">
         <Link
           to="/users"
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700"
@@ -107420,13 +107665,14 @@ function StaffDetailPage() {
     }
   }
 
-  const fmt = (v) => (v ? new Date(v).toLocaleString() : "");
+  const roleInfo = findRole(row.role);
+  const isMaster = row.role === SUPER_ADMIN;
   const menuItem =
     "flex w-full items-center gap-2.5 px-3 py-2 text-left text-sm font-semibold rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent";
   const selfNote = isSelf ? "Cannot be done on your own account" : undefined;
 
   return (
-    <div className="max-w-5xl mx-auto p-4 lg:p-6">
+    <div className="cb-fade-in w-full min-w-0 space-y-5">
       <Link
         to="/users"
         className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-500 hover:text-blue-700"
@@ -107435,25 +107681,25 @@ function StaffDetailPage() {
       </Link>
 
       {/* Header */}
-      <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
-        <div className="flex items-center gap-4 min-w-0">
-          <div className="w-14 h-14 shrink-0 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 text-white grid place-items-center text-xl font-bold">
-            {String(row.name || "?")
-              .trim()
-              .charAt(0)
-              .toUpperCase()}
-          </div>
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-wrap items-center justify-between gap-4 shadow-sm">
+        <div className="flex min-w-0 items-center gap-5">
+          <PremiumAvatar
+            url={row.avatar_url}
+            name={row.name}
+            tier={roleTierOf(row)}
+            color={roleColorOf(row)}
+            size={64}
+          />
           <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-2xl font-bold text-slate-900 truncate">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="truncate text-2xl font-bold text-slate-900">
                 {row.name}
               </h1>
               <StatusBadge label={row.status || "Active"} />
             </div>
-            <div className="mt-1 text-sm text-slate-500 flex items-center gap-x-3 gap-y-1 flex-wrap">
-              <span className="font-semibold text-slate-700">{row.role}</span>
-              <span>{row.email}</span>
-              {row.warehouse_code && <span>· {row.warehouse_code}</span>}
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-slate-500">
+              <UserRoleChip role={row.role} />
+              {row.user_no != null && <span>System ID: {row.user_no}</span>}
             </div>
           </div>
         </div>
@@ -107582,29 +107828,23 @@ function StaffDetailPage() {
       </div>
 
       {disabled && (
-        <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           This account is disabled — the Staff member cannot sign in until it is
-          re-enabled .
+          re-enabled.
         </div>
       )}
 
-      {/* General */}
-      <div className="mt-4 rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="px-6 pt-4 border-b border-slate-200">
-          <span className="inline-block pb-3 text-sm font-bold text-blue-700 border-b-2 border-blue-600">
-            General
-          </span>
-        </div>
-        <div className="p-6 space-y-7">
-          <section>
-            <h2 className="text-sm font-bold text-slate-900 mb-4">
-              General Information
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="min-w-0 space-y-5 [&>section]:overflow-visible">
+          <CdCard
+            title="General Information"
+            sub="Name and department"
+            icon="UserRound"
+            tone="blue"
+          >
+            <div className="grid grid-cols-1 gap-5 p-5 md:grid-cols-2">
               <label className="block">
-                <div className="text-xs font-semibold text-slate-500 mb-1.5">
-                  Name
-                </div>
+                <StaffLabel>Name</StaffLabel>
                 <input
                   ref={nameRef}
                   value={form.name}
@@ -107613,10 +107853,8 @@ function StaffDetailPage() {
                   className={STAFF_INPUT}
                 />
               </label>
-              <div className="block">
-                <div className="text-xs font-semibold text-slate-500 mb-1.5">
-                  Department
-                </div>
+              <div>
+                <StaffLabel>Department</StaffLabel>
                 <CbSelect
                   compact
                   value={form.department}
@@ -107628,10 +107866,27 @@ function StaffDetailPage() {
                   onChange={(v) => setForm({ ...form, department: v })}
                 />
               </div>
-              <div className="block">
-                <div className="text-xs font-semibold text-slate-500 mb-1.5">
-                  Warehouse
-                </div>
+            </div>
+          </CdCard>
+          <CdCard
+            title="Work Access"
+            sub="What this person can do, and where"
+            icon="ShieldCheck"
+            tone="violet"
+          >
+            <div className="grid grid-cols-1 gap-5 p-5 md:grid-cols-2">
+              <div>
+                <StaffLabel>Role</StaffLabel>
+                <CbSelect
+                  compact
+                  value={form.role}
+                  disabled={!canEdit}
+                  options={roleOptions.map((r) => ({ value: r, label: r }))}
+                  onChange={(v) => setForm({ ...form, role: v })}
+                />
+              </div>
+              <div>
+                <StaffLabel>Warehouse</StaffLabel>
                 <CbSelect
                   compact
                   value={form.warehouse_code}
@@ -107647,33 +107902,72 @@ function StaffDetailPage() {
                 />
               </div>
             </div>
-          </section>
-          <section className="pt-6 border-t border-slate-100">
-            <h2 className="text-sm font-bold text-slate-900 mb-4">
-              Account &amp; Access
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <StaffField label="Login Account (Email)">{row.email}</StaffField>
-              <div className="block">
-                <div className="text-xs font-semibold text-slate-500 mb-1.5">
-                  Role
-                </div>
-                <CbSelect
-                  compact
-                  value={form.role}
-                  disabled={!canEdit}
-                  options={roleOptions.map((r) => ({ value: r, label: r }))}
-                  onChange={(v) => setForm({ ...form, role: v })}
+          </CdCard>
+        </div>
+
+        <div className="min-w-0 space-y-5">
+          <CdCard
+            title="Login Account"
+            sub="Used to sign in to the system"
+            icon="KeyRound"
+            tone="amber"
+          >
+            <div className="divide-y divide-slate-100 px-4">
+              <CdContactRow icon="Mail" label="Email" value={row.email} />
+              {row.username && row.username !== row.email && (
+                <CdContactRow
+                  icon="User"
+                  label="Username"
+                  value={row.username}
+                />
+              )}
+              {row.phone && (
+                <CdContactRow icon="Phone" label="Phone" value={row.phone} />
+              )}
+              <div className="py-2">
+                <CdRow
+                  icon="CalendarDays"
+                  label="Created"
+                  value={staffWhen(row.created_at)}
+                />
+                <CdRow
+                  icon="Clock"
+                  label="Last updated"
+                  value={staffWhen(row.updated_at)}
                 />
               </div>
-              <StaffField label="Account Status">
-                <StatusBadge label={row.status || "Active"} />
-              </StaffField>
-              {row.created_at && (
-                <StaffField label="Created">{fmt(row.created_at)}</StaffField>
-              )}
             </div>
-          </section>
+          </CdCard>
+          <CdCard
+            title="Role Permissions"
+            sub={row.role || "No role"}
+            icon="Lock"
+            tone="emerald"
+          >
+            <div className="grid grid-cols-2 gap-3 p-4">
+              <CdTile label="Level" icon="Crown">
+                {roleInfo?.level ?? "—"}
+              </CdTile>
+              <CdTile label="Permissions" icon="BadgeCheck">
+                {isMaster ? (
+                  <span>Full access</span>
+                ) : roleInfo ? (
+                  (roleInfo.permissions || []).length
+                ) : (
+                  "—"
+                )}
+              </CdTile>
+            </div>
+            {hasPermission(user, "role.view") && (
+              <Link
+                to="/roles"
+                className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-sm font-semibold text-blue-700 hover:bg-slate-50"
+              >
+                <span>User Role Management</span>
+                <Icons.ChevronRight size={16} />
+              </Link>
+            )}
+          </CdCard>
         </div>
       </div>
 
@@ -129710,7 +130004,7 @@ html.cb-admin-dark .cb-app :is(.cb-card,.cb-surface,.cbx-card){background:var(--
  --jz-font-xs:13px;--jz-font-section:20px;--jz-font-page:30px;
  font-size:16px;line-height:1.6;
 }
-.cb-app{--cbx-side-w:288px;}
+.cb-app{--cbx-side-w:292px;}
 .cb-app .cbx-sidebar{--cbx-side-text:#334155;--cbx-side-group:#52627a;--cbx-side-sub:#52627a;}
 .cb-app .cbx-nav-link{font-size:16px;font-weight:500;line-height:1.5;min-height:48px;gap:12px;}
 .cb-app .cbx-nav-link.is-active{font-weight:600;}
@@ -130089,6 +130383,15 @@ html body .jz-customer.cb-cust-dark .jz-pf-sec{color:#FFD43B;}
 .cb-app .cbx-sidebar .cbx-nav-link{font-size:15.5px;font-weight:600;min-height:44px;padding-top:9px;padding-bottom:9px;gap:14px;}
 .cb-app .cbx-sidebar .cbx-nav-link svg{width:22px;height:22px;stroke-width:1.9;}
 .cb-app .cbx-sidebar:not(.is-collapsed) .cbx-nav-link{padding-left:14px;padding-right:12px;}
+/* Menu flags: keep the flag shape (the rule above makes every menu svg square). */
+.cb-app .cbx-sidebar .cbx-nav-link .cbx-nav-flag svg{width:21px;height:14px;border-radius:3px;}
+.cb-app .cbx-sidebar .cbx-nav-link .cbx-label{margin-bottom:0;}
+.cb-app .cbx-sidebar:not(.is-collapsed) .cbx-nav-flag{margin:0 -8px;}
+@media(min-width:1024px){
+ .cb-app .cbx-sidebar.is-collapsed .cbx-nav-flag{position:absolute;right:8px;bottom:5px;}
+ .cb-app .cbx-sidebar.is-collapsed .cbx-nav-link>.ml-auto{position:absolute;top:1px;right:1px;}
+ .cb-app .cbx-sidebar.is-collapsed .cbx-nav-link .cbx-nav-flag svg{width:15px;height:10px;border-radius:2px;}
+}
 .cb-app .cbx-sidebar .cbx-side-group{font-size:13px;font-weight:500;}
 /* Big KPI numbers: medium weight like the Finance dashboard, not bold */
 .cb-app .cbx-kpi-cell .tabular-nums:is(.font-bold,.font-extrabold,.font-semibold),
