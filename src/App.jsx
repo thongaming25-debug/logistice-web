@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.65";
+const APP_VERSION = "1.0.69";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -268,6 +268,7 @@ const Icons = {
   ShieldAlert: LucideAll.ShieldAlert,
   ShieldCheck: LucideAll.ShieldCheck,
   Ship: LucideAll.Ship,
+  ShoppingBag: LucideAll.ShoppingBag,
   ShoppingCart: LucideAll.ShoppingCart,
   SlidersHorizontal: LucideAll.SlidersHorizontal,
   Smartphone: LucideAll.Smartphone,
@@ -3457,6 +3458,7 @@ function JzChatThread({
   onOpenRef, // customer: open an attached shipment
   quickReplies = null, // staff: [{ id, title, body }]
   quickQuestions = null, // customer: ["question", ...] one-tap buttons
+  draft = "", // text already in the message box (e.g. a product link)
 }) {
   const [picker, setPicker] = useState(null); // "ship" | "quick"
   const [replyTo, setReplyTo] = useState(null); // message being answered
@@ -3470,7 +3472,7 @@ function JzChatThread({
   const [confirmDel, setConfirmDel] = useState(false);
   const [editId, setEditId] = useState(null);
   const [editText, setEditText] = useState("");
-  const [text, setText] = useState("");
+  const [text, setText] = useState(draft);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const listRef = useRef(null);
@@ -38281,10 +38283,13 @@ function adminTodoFetch() {
     head("cn_orders")
       .eq("status", "Order Processing")
       .eq("payment_status", "Paid"),
-    // AIR: Order Processing and not waiting for the customer's payment
+    // AIR: Order Processing and not waiting for the customer's payment, plus
+    // Shopee orders whose stock staff must check
     head("air_orders")
       .eq("status", "Order Processing")
-      .or("payment_status.is.null,payment_status.not.in.(Unpaid,Partial)"),
+      .or(
+        "payment_status.is.null,payment_status.not.in.(Unpaid,Partial),stock_check.eq.checking",
+      ),
     // AIR: arrived in Cambodia, waiting to be handed over / completed
     head("air_orders").in("status", [
       "Received at Cambodia Warehouse",
@@ -43407,6 +43412,41 @@ function DetailSummaryCard({ rows, title = "Summary" }) {
 const DETAIL_DASH = <span className="text-slate-400">—</span>;
 
 // Header: type pill + TK pill, then the Order ID as the big title.
+// Product name that opens the shop's page: staff buy the goods from this link.
+function DetailProductTitle({ name, url, more = 0 }) {
+  const safe = /^https?:\/\//i.test(url || "") ? url : "";
+  if (!name && !safe) return null;
+  const text = (
+    <>
+      {name || "Product link"}
+      {more > 0 && (
+        <span className="font-medium text-slate-500"> +{more} more</span>
+      )}
+    </>
+  );
+  return (
+    <p className="mt-2 max-w-3xl text-lg font-bold leading-snug text-slate-900 break-words">
+      {safe ? (
+        <a
+          href={safe}
+          target="_blank"
+          rel="noreferrer"
+          title="Open the product page"
+          className="hover:text-blue-700 hover:underline"
+        >
+          {text}
+          <Icons.ExternalLink
+            size={18}
+            aria-hidden="true"
+            className="ml-2 inline align-[-2px] text-blue-600"
+          />
+        </a>
+      ) : (
+        text
+      )}
+    </p>
+  );
+}
 function DetailOrderHeading({ type, tks = [], orderId, onCopy, children }) {
   const list = tks.filter(Boolean);
   return (
@@ -48710,6 +48750,13 @@ const CUSTOMER_FEATURES = [
     desc: "AIR tab: customer view of AIR orders from Indonesia and their status.",
   },
   {
+    group: "Home dashboard",
+    key: "indo_shop",
+    label: "Shopee Indonesia shop",
+    kh: "ហាង Shopee ឥណ្ឌូនេស៊ី",
+    desc: "Customers browse Shopee Indonesia, choose an option and place an AIR order. The stock check finishes by itself, then the customer pays from the wallet. Needs AIR Indonesia Orders.",
+  },
+  {
     group: "Bottom navigation",
     key: "tab_address",
     label: "My Addresses",
@@ -49390,6 +49437,8 @@ const CustomerApp = (() => {
   // Clean look of the whole Customer Portal: flat white cards on a neutral
   // page, medium weights, darker secondary text, thin row dividers.
   const CUST_CLEAN_CSS = String.raw`
+.jz-customer .jz-shop-action-bar>button.jz-shop-cta{background:#111;color:#FFD43B;}
+.jz-customer.cb-cust-dark .jz-shop-action-bar>button.jz-shop-cta{background:#FFD43B;color:#111;}
 html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181b;--jz-c-muted:#5b616b;--jz-c-border:#ececee;color:#18181b;}
 .jz-customer .bg-white.rounded-2xl{border-radius:16px;}
 .jz-customer .bg-white.rounded-2xl:not([class*="ring-["]){box-shadow:none;}
@@ -50106,10 +50155,12 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     "Complete Order": "ការបញ្ជាទិញបានបញ្ចប់",
     "Refund Order": "សងប្រាក់វិញ",
     "Waiting Order Payment": "រង់ចាំការបង់ប្រាក់",
+    "Checking Stock": "កំពុងពិនិត្យស្តុក",
     Cancelled: "បានបោះបង់",
   };
   const airTx = (lang, st) => {
     const c = canonicalAirStatus(st);
+    if (lang === "zh" && c === AIR_CHECKING_STOCK) return "正在核对库存";
     return lang === "km" ? AIR_KM[c] || c : lang === "zh" ? zhOf(c) : c;
   };
   const TAB_TX = {
@@ -50606,7 +50657,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       const { data, error } = await supabase
         .from("air_orders")
         .select(
-          "id,order_id,customer_id,customer,shop_name,product_name,variant,quantity,items,tk,status,unit_price,total_due_usd,amount_paid_usd,payment_status,weight_kg,ship_fee_usd,ship_paid_usd,ship_pay_requested_at,service_fee_pct,service_fee_free,service_fee_usd,service_fee_fixed,created_at,updated_at",
+          "id,order_id,customer_id,customer,shop_name,product_name,variant,quantity,items,tk,status,unit_price,total_due_usd,amount_paid_usd,payment_status,weight_kg,ship_fee_usd,ship_paid_usd,ship_pay_requested_at,service_fee_pct,service_fee_free,service_fee_usd,service_fee_fixed,stock_check,created_at,updated_at",
         )
         .order("created_at", { ascending: false });
       if (!error) {
@@ -53391,6 +53442,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     // China warehouse, change password / PIN) are detail pages too: no dock.
     const hideNav =
       /\/(shipments|cn-orders|air-shipments)\/[^/]+\/?$/.test(pathname) ||
+      /\/indo-shop(\/|$)/.test(pathname) ||
       /\/(wallet(\/[^/]+)?|points|addresses|notifications(\/[^/]+){0,2}|warehouse|change-password|change-pin|biometric|search-tracking|chat|profile\/(settings|help))\/?$/.test(
         pathname,
       );
@@ -54354,6 +54406,31 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                   )}
                 </Card>
               )}
+              {feat("indo_shop") && feat("tab_air") && (
+                <Card
+                  onClick={() => nav(P("/indo-shop"))}
+                  className="p-4 flex items-center gap-3 cursor-pointer"
+                >
+                  <Icon i={Icons.ShoppingBag} c="bg-[#FFD43B] text-black" />
+                  <div className="flex-1">
+                    <b className="text-[15px]">
+                      {tr(
+                        "Buy from Shopee Indonesia",
+                        "ទិញពី Shopee ឥណ្ឌូនេស៊ី",
+                        "印尼 Shopee 代购",
+                      )}
+                    </b>
+                    <p className="text-xs text-slate-500">
+                      {tr(
+                        "Choose the goods here, we buy and ship them to Cambodia",
+                        "ជ្រើសទំនិញនៅទីនេះ យើងទិញ និងដឹកមកកម្ពុជាជូន",
+                        "在这里选购，我们代买并运到柬埔寨",
+                      )}
+                    </p>
+                  </div>
+                  <ChevronRight size={18} className="text-slate-300" />
+                </Card>
+              )}
               {feat("warehouse") && (
                 <Card
                   onClick={() => nav(P("/warehouse"))}
@@ -54752,7 +54829,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     );
   }
   // "Chat with us" button for the sticky bar of an Order Detail page.
-  function OrderChatBtn({ alone = false }) {
+  function OrderChatBtn({ alone = false, draft = "" }) {
     const { tr } = useApp();
     const feat = useCustomerFeatures();
     const nav = useNavigate();
@@ -54761,7 +54838,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       <button
         type="button"
         data-haptic
-        onClick={() => nav(P("/chat"))}
+        onClick={() =>
+          nav(P("/chat"), draft ? { state: { draft } } : undefined)
+        }
         style={alone ? undefined : { width: "auto", flex: "0 0 auto" }}
         className={`${alone ? "w-full" : ""} h-[52px] px-4 rounded-2xl bg-white border border-slate-200 text-slate-800 font-semibold text-[15px] flex items-center justify-center gap-2`}
       >
@@ -55065,7 +55144,1347 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
   }
 
   // ---------- AIR Shipments (customer: separate menu) ----------
+  // ---------- Shopee Indonesia shop ----------
+  // Products come from the Edge Function "shopee-indo" (cached on the server).
+  // Prices are USD only: Rupiah and the exchange rate never reach the customer.
+  // Order: quote + place RPCs (part70) → "Checking Stock" → staff confirm →
+  // the normal AIR order (pay with Wallet).
+  const SHOP_CATS = [
+    ["tas wanita", "Bags", "កាបូប", "包包"],
+    ["baju wanita", "Women", "សម្លៀកបំពាក់នារី", "女装"],
+    ["baju pria", "Men", "សម្លៀកបំពាក់បុរស", "男装"],
+    ["sepatu pria", "Shoes", "ស្បែកជើង", "鞋子"],
+    ["skincare", "Skincare", "ថែរក្សាស្បែក", "护肤"],
+    ["jam tangan", "Watches", "នាឡិកា", "手表"],
+    ["mainan anak", "Toys", "ប្រដាប់ក្មេងលេង", "玩具"],
+    ["aksesoris hp", "Phone accessories", "គ្រឿងទូរស័ព្ទ", "手机配件"],
+  ];
+  // Shopee Indonesia does not understand Khmer: common words are translated.
+  const SHOP_KM_WORDS = {
+    សម្លៀកបំពាក់: "baju",
+    ខោអាវ: "baju",
+    កាបូបស្ពាយ: "tas ransel",
+    កាបូប: "tas",
+    កាបូបលុយ: "dompet",
+    ស្បែកជើង: "sepatu",
+    នាឡិកា: "jam tangan",
+    ទូរស័ព្ទ: "hp",
+    អាវយឺត: "kaos",
+    អាវធំ: "jaket",
+    អាវ: "baju",
+    ខោខូវប៊យ: "celana jeans",
+    ខោ: "celana",
+    រ៉ូប: "dress",
+    សំពត់: "rok",
+    មួក: "topi",
+    វ៉ែនតា: "kacamata",
+    ក្រវ៉ាត់: "ikat pinggang",
+    ខ្សែក្រវ៉ាត់: "ikat pinggang",
+    ខ្សែក: "kalung",
+    ខ្សែដៃ: "gelang",
+    ចិញ្ចៀន: "cincin",
+    ក្រវិល: "anting",
+    ទឹកអប់: "parfum",
+    ក្រែមលាបមុខ: "krim wajah",
+    ក្រែម: "krim",
+    ក្រេម: "krim",
+    សាប៊ូ: "sabun",
+    សាប៊ូកក់សក់: "shampo",
+    ម៉ាស់: "masker",
+    ក្រែមលាបមាត់: "lipstik",
+    គ្រឿងសម្អាង: "makeup",
+    ប្រដាប់ក្មេងលេង: "mainan anak",
+    តុក្កតា: "boneka",
+    កាស: "headset",
+    ឆ្នាំងសាក: "charger",
+    ស្រោមទូរស័ព្ទ: "casing hp",
+    ចាន: "piring",
+    កែវ: "gelas",
+    ឆ្នាំង: "panci",
+    កាំបិត: "pisau",
+    អំពូល: "lampu",
+    កង្ហារ: "kipas angin",
+    កាហ្វេ: "kopi",
+    តែ: "teh",
+    នំ: "kue",
+    នារី: "wanita",
+    ស្រី: "wanita",
+    បុរស: "pria",
+    ប្រុស: "pria",
+    កុមារ: "anak",
+    ក្មេង: "anak",
+    ទារក: "bayi",
+    ខ្មៅ: "hitam",
+    ស: "putih",
+    ក្រហម: "merah",
+  };
+  const shopKhmer = (s) => {
+    if (!/[\u1780-\u17ff]/.test(s)) return s;
+    let left = s.replace(/[\u200b\u200c]/g, "");
+    const out = [];
+    Object.keys(SHOP_KM_WORDS)
+      .sort((a, b) => b.length - a.length)
+      .forEach((k) => {
+        // Short words only count when they stand alone.
+        const re =
+          k.length < 4 ? new RegExp(`(^|\\s)${k}(?=\\s|$)`) : new RegExp(k);
+        const m = re.exec(left);
+        if (!m) return;
+        out.push([m.index, SHOP_KM_WORDS[k]]);
+        left = left.replace(re, (x) => " ".repeat(x.length));
+      });
+    if (!out.length) return "";
+    const rest = left.replace(/[\u1780-\u17ff]+/g, " ").trim();
+    return [...out.sort((a, b) => a[0] - b[0]).map((x) => x[1]), rest]
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\s+/g, " ");
+  };
+  const shopErr = (code, tr) => {
+    const c = String(code || "");
+    if (/shop_closed/.test(c))
+      return tr(
+        "The shop is closed right now.",
+        "ហាងកំពុងបិទបណ្តោះអាសន្ន។",
+        "商店暂时关闭。",
+      );
+    if (/budget/.test(c))
+      return tr(
+        "New products cannot be loaded right now. Please try again later or chat with us.",
+        "ពេលនេះមិនអាចទាញទំនិញថ្មីបានទេ។ សូមព្យាយាមពេលក្រោយ ឬ Chat មកយើង។",
+        "暂时无法加载新商品，请稍后再试或联系我们。",
+      );
+    if (/daily_limit/.test(c))
+      return tr(
+        "You opened many new products today. Please try again tomorrow or chat with us.",
+        "ថ្ងៃនេះអ្នកបានបើកទំនិញថ្មីច្រើនហើយ។ សូមសាកម្តងទៀតថ្ងៃស្អែក ឬ Chat មកយើង។",
+        "您今天打开的新商品已达上限，请明天再试或联系我们。",
+      );
+    if (/bad_link/.test(c))
+      return tr(
+        "This is not a Shopee Indonesia product link.",
+        "Link នេះមិនមែនជាទំនិញ Shopee Indonesia ទេ។",
+        "这不是 Shopee 印尼的商品链接。",
+      );
+    if (/out_of_stock/.test(c))
+      return tr(
+        "One item is out of stock. Please choose another option.",
+        "មានទំនិញមួយអស់ស្តុក។ សូមជ្រើសរើសប្រភេទផ្សេង។",
+        "有商品缺货，请选择其他款式。",
+      );
+    if (/variant_missing|product_missing/.test(c))
+      return tr(
+        "One item is no longer sold. Please remove it.",
+        "មានទំនិញមួយឈប់លក់ហើយ។ សូមដកវាចេញ។",
+        "有商品已下架，请移除。",
+      );
+    if (/price_changed|price_old/.test(c))
+      return tr(
+        "The price was updated. Please check the total and place the order again.",
+        "តម្លៃត្រូវបានធ្វើបច្ចុប្បន្នភាព។ សូមពិនិត្យតម្លៃសរុប ហើយដាក់ Order ម្តងទៀត។",
+        "价格已更新，请核对总价后重新下单。",
+      );
+    if (/too_many_open/.test(c))
+      return tr(
+        "You have many unpaid orders. Please pay them first.",
+        "អ្នកមាន Order មិនទាន់បង់ច្រើន។ សូមបង់ Order ចាស់ជាមុនសិន។",
+        "您有多个未付款订单，请先付款。",
+      );
+    return tr(
+      "Something went wrong. Please try again.",
+      "មានបញ្ហា។ សូមព្យាយាមម្តងទៀត។",
+      "出现问题，请重试。",
+    );
+  };
+  async function shopCall(body) {
+    const { data, error } = await supabase.functions.invoke("shopee-indo", {
+      body,
+    });
+    if (!error) return data;
+    let msg = "network";
+    try {
+      msg = (await error.context?.json?.())?.error || msg;
+    } catch (_e) {
+      /* keep */
+    }
+    throw new Error(msg);
+  }
+  // Calls again every few seconds until done(result). stop() ends it.
+  function shopPoll(body, onData, onError, done) {
+    let alive = true,
+      timer = null,
+      misses = 0;
+    const t0 = Date.now();
+    const run = async (poll) => {
+      try {
+        const d = await shopCall(poll ? { ...body, poll: true } : body);
+        misses = 0;
+        if (!alive) return;
+        onData(d);
+        if (done(d)) return;
+        if (Date.now() - t0 > 6 * 60000) return onError("failed");
+      } catch (e) {
+        if (!alive) return;
+        if (!poll || ++misses > 4) return onError(e.message);
+      }
+      timer = setTimeout(() => run(true), 2500);
+    };
+    run(false);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }
+  const shopListCache = new Map(); // query -> items (kept for Back)
+  const shopItemCache = new Map(); // "shop.item" -> detail
+  const shopKey = (x) => `${x.shop}.${x.item}`;
+  const shopPath = (x) => P(`/indo-shop/p/${x.shop}/${x.item}`);
+
+  // Cart: kept on this phone, one per customer.
+  const shopCartKey = (me) => `bt_indo_cart_${me?.id || ""}`;
+  const shopCartRead = (me) => {
+    try {
+      const v = JSON.parse(localStorage.getItem(shopCartKey(me)) || "[]");
+      return Array.isArray(v) ? v : [];
+    } catch (_e) {
+      return [];
+    }
+  };
+  function useShopCart() {
+    const { me } = useApp();
+    const [cart, setCart] = useState(() => shopCartRead(me));
+    useEffect(() => {
+      const on = () => setCart(shopCartRead(me));
+      on();
+      window.addEventListener("bt-indo-cart", on);
+      return () => window.removeEventListener("bt-indo-cart", on);
+    }, [me?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    const save = (next) => {
+      try {
+        localStorage.setItem(
+          shopCartKey(me),
+          JSON.stringify(next.slice(0, 20)),
+        );
+      } catch (_e) {
+        /* private mode: the cart lives until the page closes */
+      }
+      window.dispatchEvent(new Event("bt-indo-cart"));
+    };
+    return [cart, save];
+  }
+  const shopSame = (a, b) =>
+    a.shop === b.shop && a.item === b.item && a.variant === b.variant;
+
+  const ShopImg = ({ src, small, className = "", alt = "" }) => {
+    const [step, setStep] = useState(0); // 0 thumbnail, 1 full size, 2 icon
+    useEffect(() => setStep(0), [src]);
+    const thumb = small && /susercontent\.com\/file\/[^/?]+$/.test(src || "");
+    if (!src || step > 1)
+      return (
+        <span
+          className={`grid place-items-center bg-slate-100 text-slate-300 ${className}`}
+        >
+          <Icons.ShoppingBag size={26} />
+        </span>
+      );
+    return (
+      <img
+        src={thumb && step === 0 ? `${src}_tn` : src}
+        alt={alt}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setStep(thumb && step === 0 ? 1 : 2)}
+        className={`object-cover bg-slate-100 ${className}`}
+      />
+    );
+  };
+  const ShopBack = ({ to }) => {
+    const nav = useNavigate();
+    return (
+      <button
+        type="button"
+        aria-label="Back"
+        onClick={() =>
+          to || !window.history.state?.idx
+            ? nav(to || P("/indo-shop"))
+            : nav(-1)
+        }
+        className="w-11 h-11 rounded-xl bg-white border border-slate-100 grid place-items-center shrink-0 text-slate-900"
+      >
+        <ChevronLeft size={20} />
+      </button>
+    );
+  };
+  const ShopCartBtn = () => {
+    const [cart] = useShopCart();
+    const { tr } = useApp();
+    const nav = useNavigate();
+    return (
+      <button
+        type="button"
+        aria-label={tr("Cart", "កន្ត្រក", "购物车")}
+        onClick={() => nav(P("/indo-shop/cart"))}
+        className="relative w-11 h-11 rounded-xl bg-white border border-slate-100 grid place-items-center shrink-0 text-slate-900"
+      >
+        <Icons.ShoppingCart size={19} />
+        {cart.length > 0 && (
+          <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-red-500 text-white text-[11px] font-bold grid place-items-center">
+            {cart.length}
+          </span>
+        )}
+      </button>
+    );
+  };
+  const ShopHead = ({ title, sub, to, right }) => (
+    <div className="flex items-center gap-3">
+      <ShopBack to={to} />
+      <div className="min-w-0 flex-1">
+        <h1 className="font-bold text-lg truncate">{title}</h1>
+        {sub && <p className="text-xs text-slate-500">{sub}</p>}
+      </div>
+      {right}
+    </div>
+  );
+  const ShopNote = ({ children, action, onAction }) => (
+    <Card className="p-6 text-center">
+      <span className="mx-auto w-14 h-14 rounded-full bg-[#FFD43B] text-black grid place-items-center">
+        <Icons.ShoppingBag size={24} />
+      </span>
+      <p className="mt-4 text-[15px] text-slate-700 leading-relaxed">
+        {children}
+      </p>
+      {action && (
+        <button
+          type="button"
+          onClick={onAction}
+          className="mt-5 w-full h-12 rounded-xl bg-[#111] text-[#FFD43B] font-bold"
+        >
+          {action}
+        </button>
+      )}
+    </Card>
+  );
+  const ShopQty = ({ value, onChange, min = 1 }) => {
+    const { tr } = useApp();
+    return (
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          aria-label={tr("Less", "បន្ថយ", "减少")}
+          disabled={value <= min}
+          onClick={() => onChange(value - 1)}
+          className="w-11 h-11 rounded-xl bg-slate-100 text-slate-900 grid place-items-center disabled:opacity-40"
+        >
+          <Icons.Minus size={16} />
+        </button>
+        <b className="w-8 text-center tabular-nums text-slate-900">{value}</b>
+        <button
+          type="button"
+          aria-label={tr("More", "បន្ថែម", "增加")}
+          disabled={value >= 99}
+          onClick={() => onChange(value + 1)}
+          className="w-11 h-11 rounded-xl bg-[#FFD43B] text-black grid place-items-center disabled:opacity-40"
+        >
+          <Icons.Plus size={16} />
+        </button>
+      </div>
+    );
+  };
+
+  // ----- 1. product list -----
+  function IndoShop() {
+    const { tr, lang } = useApp();
+    const nav = useNavigate();
+    const [sp, setSp] = useSearchParams();
+    const query = sp.get("q") || SHOP_CATS[0][0];
+    const typed = sp.get("t") || ""; // what the customer typed (may be Khmer)
+    const [text, setText] = useState(typed);
+    const [items, setItems] = useState(() => shopListCache.get(query) || null);
+    const [err, setErr] = useState("");
+    const [hint, setHint] = useState("");
+    const [again, setAgain] = useState(0);
+    const [linkBusy, setLinkBusy] = useState(false);
+    useEffect(() => {
+      setText(typed);
+    }, [typed]);
+    useEffect(() => {
+      const had = shopListCache.get(query);
+      setItems(had || null);
+      setErr("");
+      return shopPoll(
+        { action: "search", q: query },
+        (d) => {
+          if (d.items?.length) {
+            shopListCache.set(query, d.items);
+            setItems(d.items);
+          } else if (d.state !== "running")
+            setErr(d.state === "budget" ? "budget" : "failed");
+        },
+        (e) => !had && setErr(e),
+        (d) => d.items?.length > 0 || d.state !== "running",
+      );
+    }, [query, again]);
+    const submit = async (e) => {
+      e.preventDefault();
+      const v = text.trim();
+      setHint("");
+      if (!v) return setSp({}, { replace: true });
+      if (/https?:\/\//i.test(v)) {
+        setLinkBusy(true);
+        try {
+          const d = await shopCall({ action: "link", url: v });
+          nav(shopPath(d));
+        } catch (x) {
+          setHint(shopErr(x.message, tr));
+        }
+        setLinkBusy(false);
+        return;
+      }
+      const q = shopKhmer(v);
+      if (q.length < 2)
+        return setHint(
+          tr(
+            "Please search in English or Indonesian, for example: shoes, bag.",
+            "សូមស្វែងរកជាភាសាអង់គ្លេស ឬឥណ្ឌូនេស៊ី ឧទាហរណ៍៖ shoes, bag។",
+            "请用英文或印尼文搜索，例如：shoes, bag。",
+          ),
+        );
+      document.activeElement?.blur?.();
+      setSp({ q: q.toLowerCase(), t: v });
+    };
+    return (
+      <div className="px-4 pt-5 pb-8 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <ShopBack to={P()} />
+          <form
+            onSubmit={submit}
+            className="flex-1 min-w-0"
+            style={{ margin: 0 }}
+            role="search"
+          >
+            <label className="flex h-11 items-center gap-2 rounded-xl bg-white border border-slate-200 px-3 focus-within:border-[#FFD43B]">
+              {linkBusy ? (
+                <AuthSpinner size={17} />
+              ) : (
+                <Icons.Search size={17} className="shrink-0 text-slate-400" />
+              )}
+              <input
+                type="search"
+                enterKeyHint="search"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder={tr(
+                  "Search or paste a Shopee link",
+                  "ស្វែងរក ឬបិទ Link Shopee",
+                  "搜索或粘贴 Shopee 链接",
+                )}
+                aria-label={tr("Search products", "ស្វែងរកទំនិញ", "搜索商品")}
+                className="cb-field-input flex-1 min-w-0 h-full text-[16px] text-slate-900 placeholder:text-slate-400"
+              />
+            </label>
+          </form>
+          <ShopCartBtn />
+        </div>
+        {hint && (
+          <p
+            role="alert"
+            className="rounded-xl bg-amber-50 text-amber-800 text-sm px-3 py-2.5"
+          >
+            {hint}
+          </p>
+        )}
+        <div
+          data-haptic-tabs
+          className="jz-chip-row flex gap-2 overflow-x-auto overflow-y-hidden pb-1"
+        >
+          {SHOP_CATS.map(([q, en, km, zh]) => (
+            <button
+              key={q}
+              type="button"
+              aria-pressed={query === q}
+              onClick={() => {
+                setHint("");
+                setSp({ q }, { replace: true });
+              }}
+              className={`shrink-0 px-4 h-9 rounded-full text-[13px] font-semibold whitespace-nowrap ${query === q ? "bg-[#111] text-[#FFD43B]" : "bg-white text-slate-600"}`}
+            >
+              {lang === "km" ? km : lang === "zh" ? zh : en}
+            </button>
+          ))}
+        </div>
+        {err ? (
+          <ShopNote
+            action={tr("Try again", "ព្យាយាមម្តងទៀត", "重试")}
+            onAction={() => setAgain((n) => n + 1)}
+          >
+            {err === "failed"
+              ? tr(
+                  "No products were found. Try another word or try again.",
+                  "រកមិនឃើញទំនិញទេ។ សូមសាកពាក្យផ្សេង ឬព្យាយាមម្តងទៀត។",
+                  "没有找到商品，请换个词或重试。",
+                )
+              : shopErr(err, tr)}
+          </ShopNote>
+        ) : !items ? (
+          <>
+            <p className="flex items-center gap-2 text-sm text-slate-500">
+              <AuthSpinner size={15} />
+              {tr(
+                "Getting products from Shopee. The first search can take 1 to 2 minutes.",
+                "កំពុងទាញទំនិញពី Shopee។ ការស្វែងរកលើកដំបូងអាចប្រើពេល 1 ទៅ 2 នាទី។",
+                "正在从 Shopee 获取商品，首次搜索可能需要 1 到 2 分钟。",
+              )}
+            </p>
+            <div className="jz-shop-grid grid grid-cols-2 gap-3">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <Card key={i} className="overflow-hidden">
+                  <Skeleton
+                    className="block w-full aspect-square"
+                    delay={i * 80}
+                  />
+                  <div className="p-3 space-y-2">
+                    <Skeleton
+                      className="block h-3.5 w-4/5 rounded"
+                      delay={i * 80}
+                    />
+                    <Skeleton
+                      className="block h-4 w-1/3 rounded"
+                      delay={i * 80}
+                    />
+                  </div>
+                </Card>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="jz-shop-grid grid grid-cols-2 gap-3">
+            {items.map((x) => (
+              <Card
+                key={shopKey(x)}
+                role="link"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === "Enter" && nav(shopPath(x))}
+                onClick={() => {
+                  if (!shopItemCache.has(shopKey(x)))
+                    shopItemCache.set(shopKey(x), {
+                      ...x,
+                      images: x.image ? [x.image] : [],
+                      from: x.price,
+                      tiers: [],
+                      variants: [],
+                      detail: "running",
+                      price: "running",
+                    });
+                  nav(shopPath(x));
+                }}
+                className="overflow-hidden cursor-pointer active:opacity-80"
+              >
+                <ShopImg
+                  src={x.image}
+                  alt=""
+                  className="block w-full aspect-square"
+                />
+                <div className="p-3">
+                  <p className="text-[13px] leading-5 text-slate-700 line-clamp-2 min-h-[40px]">
+                    {x.title}
+                  </p>
+                  <p className="mt-1.5 text-[16px] font-bold text-slate-900">
+                    <span className="text-xs font-medium text-slate-500">
+                      {tr("From", "ចាប់ពី", "起价")}{" "}
+                    </span>
+                    {money(x.price)}
+                  </p>
+                </div>
+              </Card>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ----- 2. product detail -----
+  function IndoShopItem() {
+    const { shop, item } = useParams();
+    const { tr } = useApp();
+    const feat = useCustomerFeatures();
+    const nav = useNavigate();
+    const key = `${shop}.${item}`;
+    const [d, setD] = useState(() => shopItemCache.get(key) || null);
+    const [err, setErr] = useState("");
+    const [again, setAgain] = useState(0);
+    const [sel, setSel] = useState([]);
+    const [qty, setQty] = useState(1);
+    const [photo, setPhoto] = useState(0);
+    const [askPick, setAskPick] = useState(false);
+    const [cart, saveCart] = useShopCart();
+    const galRef = useRef(null);
+    const optRef = useRef(null);
+    useEffect(() => {
+      setErr("");
+      return shopPoll(
+        { action: "item", shop: Number(shop), item: Number(item) },
+        (x) => {
+          shopItemCache.set(key, x);
+          setD(x);
+        },
+        setErr,
+        (x) => x.detail !== "running" && x.price !== "running",
+      );
+    }, [key, again]); // eslint-disable-line react-hooks/exhaustive-deps
+    const variants = d?.variants || [];
+    // Options in the shop's order; a product whose names do not match its
+    // options is shown as one plain list instead.
+    const tiers = React.useMemo(() => {
+      const t = (d?.tiers || []).filter((x) => x.options?.length);
+      const names = new Set((d?.variants || []).map((v) => v.name));
+      const fits =
+        t.length &&
+        t
+          .reduce(
+            (l, x) => l.flatMap((a) => x.options.map((o) => [...a, o])),
+            [[]],
+          )
+          .some((c) => names.has(c.join(",")));
+      if (fits) return t;
+      return names.size > 1
+        ? [{ name: "", options: [...names], images: [] }]
+        : [];
+    }, [d]);
+    const nameOf = (s) => s.join(",");
+    const buyable = (v) => v.in_stock && (d.price !== "ok" || v.price > 0);
+    const chosen =
+      variants.length === 1 && !tiers.length
+        ? variants[0]
+        : sel.filter(Boolean).length === tiers.length
+          ? variants.find((v) => v.name === nameOf(sel))
+          : null;
+    const optionOn = (ti, opt) =>
+      variants.some((v) => {
+        if (!buyable(v)) return false;
+        if (tiers.length === 1) return v.name === opt;
+        const want = tiers.map((_, j) => (j === ti ? opt : sel[j]));
+        if (want.every(Boolean)) return v.name === nameOf(want);
+        // Not everything chosen yet: any stock with this option is enough.
+        return ti === 0
+          ? v.name.startsWith(opt + ",")
+          : v.name.endsWith("," + opt) || v.name.includes("," + opt + ",");
+      });
+    const pick = (ti, opt) => {
+      setAskPick(false);
+      setSel((s) =>
+        tiers.map((_, j) =>
+          j === ti ? (s[j] === opt ? undefined : opt) : s[j],
+        ),
+      );
+      const im = tiers[ti].images?.[tiers[ti].options.indexOf(opt)];
+      const at = im ? (d.images || []).indexOf(im) : -1;
+      if (at >= 0 && galRef.current)
+        galRef.current.scrollTo({
+          left: at * galRef.current.clientWidth,
+          behavior: "smooth",
+        });
+    };
+    const pickedImg =
+      tiers[0]?.images?.[tiers[0].options.indexOf(sel[0])] || "";
+    const images = d?.images?.length ? d.images : [];
+    const gallery =
+      pickedImg && !images.includes(pickedImg)
+        ? [pickedImg, ...images]
+        : images;
+    const priced = d?.price === "ok";
+    const range = priced
+      ? variants.filter((v) => v.price > 0).map((v) => v.price)
+      : [];
+    const lo = Math.min(...range),
+      hi = Math.max(...range);
+    const waiting =
+      !!d && (d.price === "running" || d.detail === "running") && !err;
+    const broken = !!d && !waiting && (!priced || !variants.length);
+    const soldOut = priced && variants.length > 0 && !variants.some(buyable);
+    const can = priced && !soldOut && !broken;
+    const line = () => ({
+      shop: Number(shop),
+      item: Number(item),
+      variant: chosen.id,
+      name: chosen.name,
+      title: d.title,
+      image: pickedImg || images[0] || "",
+      price: chosen.price,
+      qty,
+    });
+    const need = () => {
+      if (chosen && buyable(chosen)) return false;
+      setAskPick(true);
+      optRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return true;
+    };
+    const add = () => {
+      if (need()) return;
+      const l = line();
+      const had = cart.find((x) => shopSame(x, l));
+      if (!had && cart.length >= 20)
+        return emitCBToast(
+          "err",
+          tr("Cart is full", "កន្ត្រកពេញហើយ", "购物车已满"),
+          tr(
+            "20 items at most.",
+            "ដាក់បានច្រើនបំផុត 20 មុខ។",
+            "最多 20 种商品。",
+          ),
+        );
+      saveCart(
+        had
+          ? cart.map((x) =>
+              shopSame(x, l) ? { ...l, qty: Math.min(99, x.qty + qty) } : x,
+            )
+          : [l, ...cart],
+      );
+      emitCBToast(
+        "ok",
+        tr("Added to cart", "បានដាក់ក្នុងកន្ត្រក", "已加入购物车"),
+        d.title,
+      );
+    };
+    const buy = () => {
+      if (need()) return;
+      nav(P("/indo-shop/checkout"), { state: { lines: [line()] } });
+    };
+    const chat = () =>
+      nav(P("/chat"), {
+        state: {
+          draft: `${tr("I want to ask about this product:", "ខ្ញុំចង់សួរអំពីទំនិញនេះ៖", "我想咨询这个商品：")}\n${d?.title || ""}\nhttps://shopee.co.id/product/${shop}/${item}`,
+        },
+      });
+    if (!d)
+      return (
+        <div className="px-4 pt-5 pb-8 space-y-4">
+          <ShopHead title={tr("Product", "ទំនិញ", "商品")} />
+          {err ? (
+            <ShopNote
+              action={tr("Try again", "ព្យាយាមម្តងទៀត", "重试")}
+              onAction={() => setAgain((n) => n + 1)}
+            >
+              {shopErr(err, tr)}
+            </ShopNote>
+          ) : (
+            <Skeleton className="block w-full aspect-square rounded-2xl" />
+          )}
+        </div>
+      );
+    return (
+      <div className="pb-4">
+        <div className="relative">
+          <div
+            ref={galRef}
+            onScroll={(e) =>
+              setPhoto(
+                Math.round(
+                  e.currentTarget.scrollLeft /
+                    Math.max(1, e.currentTarget.clientWidth),
+                ),
+              )
+            }
+            className="flex overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] bg-white"
+          >
+            {(gallery.length ? gallery : [""]).map((src, i) => (
+              <ShopImg
+                key={src + i}
+                src={src}
+                alt={i === 0 ? d.title || "" : ""}
+                className="block w-full shrink-0 snap-center aspect-square"
+              />
+            ))}
+          </div>
+          <div className="absolute inset-x-4 top-5 flex justify-between">
+            <ShopBack />
+            <ShopCartBtn />
+          </div>
+          {gallery.length > 1 && (
+            <span className="absolute bottom-3 right-3 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white">
+              {Math.min(photo + 1, gallery.length)}/{gallery.length}
+            </span>
+          )}
+        </div>
+        <div className="px-4 mt-4 space-y-4">
+          <Card className="p-5">
+            {priced && range.length ? (
+              <p className="text-[24px] font-bold text-slate-900 leading-tight">
+                {chosen?.price > 0
+                  ? money(chosen.price)
+                  : lo === hi
+                    ? money(lo)
+                    : `${money(lo)} – ${money(hi)}`}
+              </p>
+            ) : waiting ? (
+              <div className="flex items-start gap-2.5" role="status">
+                <AuthSpinner size={18} />
+                <div>
+                  <p className="font-semibold text-slate-900">
+                    {tr(
+                      "Getting the real price…",
+                      "កំពុងយកតម្លៃពិត…",
+                      "正在获取真实价格…",
+                    )}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {tr(
+                      "Usually 1 to 2 minutes, sometimes up to 5, only the first time. You can choose the option now.",
+                      "ជាធម្មតា 1 ទៅ 2 នាទី ជួនកាលដល់ 5 នាទី តែលើកដំបូងប៉ុណ្ណោះ។ អ្នកអាចជ្រើសប្រភេទមុនបាន។",
+                      "首次通常需要 1 到 2 分钟，有时长达 5 分钟，您可以先选择款式。",
+                    )}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <p className="text-sm text-slate-700">
+                  {err || d.price === "budget"
+                    ? shopErr(err || d.price, tr)
+                    : tr(
+                        "We could not get the price of this product.",
+                        "យើងយកតម្លៃទំនិញនេះមិនបានទេ។",
+                        "无法获取该商品的价格。",
+                      )}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setAgain((n) => n + 1)}
+                  className="mt-3 h-11 px-5 rounded-xl bg-[#111] text-[#FFD43B] text-sm font-bold"
+                >
+                  {tr("Try again", "ព្យាយាមម្តងទៀត", "重试")}
+                </button>
+              </div>
+            )}
+            <h1 className="mt-2.5 text-[16px] font-semibold leading-snug text-slate-900 break-words">
+              {d.title || tr("Product", "ទំនិញ", "商品")}
+            </h1>
+            {d.shop_name && (
+              <p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-500">
+                <Icons.Store size={13} /> {d.shop_name}
+              </p>
+            )}
+            {soldOut && (
+              <p className="mt-3 rounded-xl bg-red-50 text-red-700 text-sm font-semibold px-3 py-2.5">
+                {tr("Out of stock", "អស់ស្តុក", "缺货")}
+              </p>
+            )}
+            <div ref={optRef}>
+              {tiers.map((t, ti) => (
+                <div key={ti} className="mt-4">
+                  <p className="text-[13px] text-slate-500 mb-2">
+                    {t.name || tr("Option", "ប្រភេទ", "款式")}
+                    {sel[ti] ? `: ${sel[ti]}` : ""}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {t.options.map((o, oi) => {
+                      const on = sel[ti] === o,
+                        ok = optionOn(ti, o);
+                      return (
+                        <button
+                          key={o + oi}
+                          type="button"
+                          aria-pressed={on}
+                          disabled={!ok && !on}
+                          onClick={() => pick(ti, o)}
+                          style={
+                            on
+                              ? {
+                                  borderColor: "#E0AC00",
+                                  background: "rgba(255,212,59,.22)",
+                                }
+                              : undefined
+                          }
+                          className={`min-h-[44px] max-w-full rounded-xl border px-3 text-left text-[13px] font-medium inline-flex items-center gap-2 ${ok || on ? "border-slate-200 text-slate-900" : "border-slate-100 bg-slate-100 text-slate-400 line-through"}`}
+                        >
+                          {t.images?.[oi] && (
+                            <ShopImg
+                              small
+                              src={t.images[oi]}
+                              className="w-8 h-8 rounded-lg shrink-0 -ml-1"
+                            />
+                          )}
+                          <span className="break-words min-w-0">{o}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+              {askPick && (
+                <p
+                  role="alert"
+                  className="mt-3 text-sm font-semibold text-red-600"
+                >
+                  {tr(
+                    "Please choose an option first.",
+                    "សូមជ្រើសរើសប្រភេទជាមុនសិន។",
+                    "请先选择款式。",
+                  )}
+                </p>
+              )}
+            </div>
+            <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between">
+              <span className="text-slate-700">
+                {tr("Quantity", "ចំនួន", "数量")}
+              </span>
+              <ShopQty value={qty} onChange={setQty} />
+            </div>
+          </Card>
+          {d.description?.trim() && (
+            <Card className="p-5">
+              <CustSecHead icon={Icons.FileText}>
+                {tr("Product details", "ព័ត៌មានលម្អិត", "商品详情")}
+              </CustSecHead>
+              <details>
+                <summary className="cursor-pointer min-h-[44px] flex items-center text-sm font-semibold text-slate-700">
+                  {tr(
+                    "Read the shop's description",
+                    "អានការពណ៌នារបស់ហាង",
+                    "查看店铺描述",
+                  )}
+                </summary>
+                <p className="mt-1 text-sm leading-relaxed text-slate-600 whitespace-pre-wrap break-words">
+                  {d.description.trim()}
+                </p>
+              </details>
+            </Card>
+          )}
+        </div>
+        <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex gap-2.5 items-stretch">
+          {feat("chat") && (
+            <button
+              type="button"
+              aria-label={tr("Chat with us", "ជជែកជាមួយយើង", "联系我们")}
+              onClick={chat}
+              style={{ width: 52, flex: "0 0 52px", padding: 0 }}
+              className="bg-white border border-slate-200 text-slate-900 grid place-items-center"
+            >
+              <Icons.MessageCircle size={20} />
+            </button>
+          )}
+          <button
+            type="button"
+            data-haptic
+            disabled={!can}
+            onClick={add}
+            className="bg-white border border-slate-300 text-slate-900 disabled:opacity-40"
+          >
+            {tr("Add to cart", "ដាក់កន្ត្រក", "加入购物车")}
+          </button>
+          <button
+            type="button"
+            data-haptic
+            disabled={!can}
+            onClick={buy}
+            className="jz-shop-cta disabled:opacity-40"
+          >
+            {tr("Buy now", "ទិញឥឡូវ", "立即购买")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ----- cart -----
+  const ShopLine = ({ x, children }) => (
+    <div className="flex gap-3">
+      <ShopImg small src={x.image} className="w-16 h-16 rounded-xl shrink-0" />
+      <div className="min-w-0 flex-1">
+        <p className="text-[14px] font-medium text-slate-900 line-clamp-2">
+          {x.title}
+        </p>
+        {x.name && (
+          <span className="mt-1 inline-block max-w-full rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-600 break-words">
+            {x.name.replace(/,/g, " / ")}
+          </span>
+        )}
+        {children}
+      </div>
+    </div>
+  );
+  function IndoShopCart() {
+    const { tr } = useApp();
+    const nav = useNavigate();
+    const [cart, saveCart] = useShopCart();
+    const total = cart.reduce((n, x) => n + (Number(x.price) || 0) * x.qty, 0);
+    return (
+      <div className="px-4 pt-5 pb-8 space-y-4">
+        <ShopHead
+          title={tr("Cart", "កន្ត្រក", "购物车")}
+          sub={`${cart.length} ${tr("items", "មុខទំនិញ", "件商品")}`}
+        />
+        {!cart.length ? (
+          <ShopNote
+            action={tr("Go to the shop", "ទៅហាង", "去逛逛")}
+            onAction={() => nav(P("/indo-shop"))}
+          >
+            {tr(
+              "Your cart is empty.",
+              "កន្ត្រករបស់អ្នកនៅទទេ។",
+              "购物车是空的。",
+            )}
+          </ShopNote>
+        ) : (
+          cart.map((x) => (
+            <Card key={shopKey(x) + x.variant} className="p-4">
+              <div className="cursor-pointer" onClick={() => nav(shopPath(x))}>
+                <ShopLine x={x}>
+                  <p className="mt-1 font-bold text-slate-900">
+                    {money(x.price)}
+                  </p>
+                </ShopLine>
+              </div>
+              <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => saveCart(cart.filter((y) => !shopSame(x, y)))}
+                  className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-semibold text-red-600"
+                >
+                  <Icons.Trash2 size={16} /> {tr("Remove", "ដកចេញ", "移除")}
+                </button>
+                <ShopQty
+                  value={x.qty}
+                  onChange={(n) =>
+                    saveCart(
+                      cart.map((y) => (shopSame(x, y) ? { ...y, qty: n } : y)),
+                    )
+                  }
+                />
+              </div>
+            </Card>
+          ))
+        )}
+        {cart.length > 0 && (
+          <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex">
+            <button
+              type="button"
+              data-haptic
+              onClick={() =>
+                nav(P("/indo-shop/checkout"), {
+                  state: { lines: cart, fromCart: true },
+                })
+              }
+              className="jz-shop-cta"
+            >
+              {tr("Check out", "បន្តទៅ Order", "去结算")} · {money(total)}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ----- 3. place order -----
+  function IndoShopCheckout() {
+    const { tr, me, branches, loadAirShips } = useApp();
+    const nav = useNavigate();
+    const loc = useLocation();
+    const lines = loc.state?.lines || [];
+    const fromCart = !!loc.state?.fromCart;
+    const [, saveCart] = useShopCart();
+    const [quote, setQuote] = useState(null);
+    const [err, setErr] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [again, setAgain] = useState(0);
+    const [branch, setBranch] = useState(null);
+    const orderKey = useRef(null);
+    if (!orderKey.current)
+      orderKey.current = crypto.randomUUID
+        ? crypto.randomUUID()
+        : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) =>
+            (
+              c ^
+              (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))
+            ).toString(16),
+          );
+    const body = lines.map((x) => ({
+      shop: x.shop,
+      item: x.item,
+      variant: x.variant,
+      qty: x.qty,
+    }));
+    // The server must hold a price from the last 24 hours for every product;
+    // only then it can give the final total.
+    useEffect(() => {
+      if (!lines.length) return undefined;
+      let alive = true;
+      const stops = [];
+      setErr("");
+      setQuote(null);
+      const refresh = (x) =>
+        new Promise((ok, no) => {
+          stops.push(
+            shopPoll(
+              { action: "item", shop: x.shop, item: x.item },
+              (d) => {
+                if (d.price === "ok") ok();
+                else if (d.price !== "running") no(new Error(d.price));
+              },
+              (e) => no(new Error(e)),
+              (d) => d.price !== "running",
+            ),
+          );
+        });
+      (async () => {
+        try {
+          const uniq = [...new Map(lines.map((x) => [shopKey(x), x])).values()];
+          await Promise.all(uniq.map(refresh));
+          const { data, error } = await supabase.rpc("shop_indo_quote", {
+            p_lines: body,
+          });
+          if (error) throw new Error(error.message);
+          if (alive) setQuote(data);
+        } catch (e) {
+          if (alive) setErr(e.message);
+        }
+      })();
+      return () => {
+        alive = false;
+        stops.forEach((f) => f());
+      };
+    }, [again]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => {
+      if (!me?.id) return;
+      let alive = true;
+      supabase
+        .from("customer_addresses")
+        .select("kh_branch_code,is_default")
+        .eq("customer_id", me.id)
+        .not("kh_branch_code", "is", null)
+        .order("is_default", { ascending: false })
+        .order("created_at", { ascending: true })
+        .limit(1)
+        .then(
+          ({ data }) =>
+            alive &&
+            setBranch(data?.[0]?.kh_branch_code || me.default_kh_branch || ""),
+        );
+      return () => {
+        alive = false;
+      };
+    }, [me?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    const place = async () => {
+      if (busy || !quote) return;
+      setBusy(true);
+      setErr("");
+      const { data, error } = await supabase.rpc("place_indo_shop_order", {
+        p_lines: body,
+        p_total: quote.total,
+        p_key: orderKey.current,
+      });
+      setBusy(false);
+      if (error) {
+        setErr(error.message);
+        if (/price_changed|price_old/.test(error.message)) {
+          emitCBToast(
+            "err",
+            tr("Price updated", "តម្លៃបានប្តូរ", "价格已更新"),
+            shopErr(error.message, tr),
+          );
+          setAgain((n) => n + 1);
+        }
+        return;
+      }
+      if (fromCart) saveCart([]);
+      loadAirShips?.();
+      nav(P("/air-shipments/" + encodeURIComponent(data.order_id)), {
+        replace: true,
+      });
+    };
+    const shown = quote
+      ? quote.items.map((i, n) => ({
+          ...lines[n],
+          title: i.product_name,
+          name: i.variant || "",
+          image: i.image_url,
+          qty: i.quantity,
+          line: i.line_total_usd,
+        }))
+      : lines.map((x) => ({ ...x, line: null }));
+    return (
+      <div className="px-4 pt-5 pb-8 space-y-4">
+        <ShopHead
+          title={tr("Review order", "ពិនិត្យ Order", "确认订单")}
+          sub={`${lines.length} ${tr("items", "មុខទំនិញ", "件商品")}`}
+        />
+        {!lines.length ? (
+          <ShopNote
+            action={tr("Go to the shop", "ទៅហាង", "去逛逛")}
+            onAction={() => nav(P("/indo-shop"), { replace: true })}
+          >
+            {tr(
+              "Nothing to order yet.",
+              "មិនទាន់មានទំនិញសម្រាប់ Order ទេ។",
+              "还没有选择商品。",
+            )}
+          </ShopNote>
+        ) : (
+          <>
+            <CustomerWarehouseCard
+              code={branch}
+              branches={branches}
+              tr={tr}
+              Card={Card}
+              showEmpty
+              shipMethod="Air"
+            />
+            <Card className="p-5">
+              <CustSecHead icon={Icons.ShoppingCart}>
+                {tr("Products", "ទំនិញ", "商品")}
+              </CustSecHead>
+              <div className="space-y-4">
+                {shown.map((x, i) => (
+                  <ShopLine key={i} x={x}>
+                    <div className="mt-1 flex items-center justify-between text-sm">
+                      <span className="text-slate-500">
+                        {tr("Qty", "ចំនួន", "数量")}: {x.qty}
+                      </span>
+                      <b className="text-slate-900">
+                        {x.line != null ? money(x.line) : "…"}
+                      </b>
+                    </div>
+                  </ShopLine>
+                ))}
+              </div>
+            </Card>
+            <Card className="p-5">
+              <CustSecHead icon={Icons.ReceiptText}>
+                {tr("Price", "តម្លៃ", "价格")}
+              </CustSecHead>
+              {quote ? (
+                <>
+                  <div className="jz-rows">
+                    <CnPriceRow
+                      label={tr("Product price", "តម្លៃទំនិញ")}
+                      value={money(quote.goods)}
+                    />
+                    <CnPriceRow
+                      label={tr("Service fee", "ថ្លៃសេវា")}
+                      value={money(quote.fee)}
+                    />
+                  </div>
+                  <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
+                    <span className="font-bold text-slate-900">
+                      {tr("Total", "សរុប", "总计")}
+                    </span>
+                    <span className="text-lg font-extrabold text-slate-900">
+                      {money(quote.total)}
+                    </span>
+                  </div>
+                </>
+              ) : !err ? (
+                <p
+                  role="status"
+                  className="flex items-center gap-2 text-sm text-slate-500"
+                >
+                  <AuthSpinner size={16} />
+                  {tr(
+                    "Checking the latest price…",
+                    "កំពុងពិនិត្យតម្លៃចុងក្រោយ…",
+                    "正在核对最新价格…",
+                  )}
+                </p>
+              ) : null}
+              {err && (
+                <div>
+                  <p
+                    role="alert"
+                    className="text-sm font-semibold text-red-600"
+                  >
+                    {shopErr(err, tr)}
+                  </p>
+                  {!quote && (
+                    <button
+                      type="button"
+                      onClick={() => setAgain((n) => n + 1)}
+                      className="mt-3 h-11 px-5 rounded-xl bg-[#111] text-[#FFD43B] text-sm font-bold"
+                    >
+                      {tr("Try again", "ព្យាយាមម្តងទៀត", "重试")}
+                    </button>
+                  )}
+                </div>
+              )}
+              <p className="mt-4 text-xs leading-relaxed text-slate-500">
+                {tr(
+                  "You can pay about a minute after you place the order. The shipping fee to Cambodia is by KG and is paid later.",
+                  "អ្នកអាចបង់លុយបាន ប្រហែលមួយនាទីក្រោយដាក់ Order។ ថ្លៃដឹកមកកម្ពុជាគិតតាម KG ហើយបង់ពេលក្រោយ។",
+                  "下单约一分钟后即可付款。到柬埔寨的运费按公斤计算，稍后支付。",
+                )}
+              </p>
+            </Card>
+            <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex">
+              <button
+                type="button"
+                data-haptic
+                disabled={!quote || busy}
+                onClick={place}
+                className="jz-shop-cta disabled:opacity-40 flex items-center justify-center gap-2"
+              >
+                {busy && <AuthSpinner size={18} />}
+                {tr("Place order", "ដាក់ Order", "提交订单")}
+                {quote ? ` · ${money(quote.total)}` : ""}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
+  // The first part of a shop order: placed → checking stock → pay → bought.
+  function ShopOrderHero({ row }) {
+    const { tr } = useApp();
+    const pay = airNeedsPayment(row);
+    const steps = [
+      tr("Ordered", "ដាក់ Order", "已下单"),
+      tr("Check stock", "ពិនិត្យស្តុក", "核对库存"),
+      tr("Pay", "បង់លុយ", "付款"),
+      tr("Bought", "ទិញរួច", "已购买"),
+    ];
+    const at = pay ? 2 : 1;
+    return (
+      <div className="rounded-2xl bg-gradient-to-br from-[#111] to-[#2a2a2a] text-white p-4">
+        <p className="text-xs text-white/60">
+          {tr("Current status", "ស្ថានភាពបច្ចុប្បន្ន")}
+        </p>
+        <p className="text-[19px] font-bold text-[#FFD43B] mt-0.5 leading-snug">
+          {pay
+            ? tr("Waiting Payment", "រង់ចាំបង់ប្រាក់", "等待付款")
+            : tr("Checking stock", "កំពុងពិនិត្យស្តុក", "正在核对库存")}
+        </p>
+        <p className="text-xs text-white/75 mt-1">
+          {pay
+            ? tr(
+                "We buy it right after you pay.",
+                "យើងទិញភ្លាម ក្រោយអ្នកបង់រួច។",
+                "付款后我们立即购买。",
+              )
+            : tr(
+                "This takes about a minute. Then you can pay.",
+                "ប្រហែលមួយនាទី រួចអ្នកអាចបង់ប្រាក់បាន។",
+                "大约一分钟，之后即可付款。",
+              )}
+        </p>
+        <div className="mt-3 grid grid-cols-4 gap-1.5">
+          {steps.map((s, i) => (
+            <div key={s}>
+              <span
+                className={`block h-1 rounded-full ${i <= at ? "bg-[#FFD43B]" : "bg-white/20"}`}
+              />
+              <span
+                className={`mt-1.5 block text-[11px] leading-tight ${i === at ? "text-[#FFD43B] font-semibold" : "text-white/60"}`}
+              >
+                {s}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   function CustomerAirShipments() {
+    const feat = useCustomerFeatures();
     const { airShips, loading, tr, lang, loadAirShips, refreshMoney } =
       useApp();
     useQuietRefreshOnOpen(refreshMoney);
@@ -55077,6 +56496,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     // finished / refunded ones only show under their own tab.
     const tabs = [
       ["All", null],
+      ["Checking Stock", AIR_CHECKING_STOCK],
       ["Waiting Payment", AIR_WAITING_PAYMENT],
       ["Processing", "Order Processing"],
       ["In Transit", "In Transit"],
@@ -55131,7 +56551,8 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     // Waiting payment + the 6 AIR stages = 7 steps.
     const airStep = (r) => {
       const shown = airDisplayStatus(r);
-      if (shown === AIR_WAITING_PAYMENT) return 0;
+      if (shown === AIR_WAITING_PAYMENT || shown === AIR_CHECKING_STOCK)
+        return 0;
       const i = AIR_ORDER_STATUS_FLOW.indexOf(canonicalAirStatus(r.status));
       return shown === AIR_CANCELLED || i < 0 ? -1 : i + 1;
     };
@@ -55147,7 +56568,21 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     const tabLabel = (k) => (TAB_TX[k] ? tr(...TAB_TX[k]) : airTx(lang, k));
     return (
       <>
-        <Top title={tr("AIR Orders", "AIR Order")} />
+        <Top
+          title={tr("AIR Orders", "AIR Order")}
+          right={
+            feat("indo_shop") && (
+              <button
+                type="button"
+                onClick={() => nav(P("/indo-shop"))}
+                className="h-11 px-4 rounded-full bg-[#111] text-[#FFD43B] text-[13px] font-bold inline-flex items-center gap-1.5"
+              >
+                <Icons.ShoppingBag size={16} />
+                {tr("Shop", "ហាង", "商店")}
+              </button>
+            )
+          }
+        />
         <div className="px-4 pt-4 space-y-3">
           <OrdSearch
             value={q}
@@ -55256,9 +56691,11 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                           <OrderCard
                             orderId={r.order_id}
                             date={r.created_at ? fmtDate(r.created_at) : ""}
-                            img={r.cover_url}
+                            img={r.cover_url || lines[0]?.image_url}
                             imgCount={r.image_count || 0}
-                            imgLoading={!!r.cover_loading}
+                            imgLoading={
+                              !!r.cover_loading && !lines[0]?.image_url
+                            }
                             FallbackIcon={Icons.Plane}
                             title={
                               ordClean(first)
@@ -56831,6 +58268,29 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         alive = false;
       };
     }, [orderId, payNonce]);
+    // The stock check finished (or staff changed the order) while this page is open.
+    const listRow = airShips.find((x) => x.order_id === orderId);
+    const liveKey = listRow
+      ? `${listRow.updated_at}|${listRow.stock_check || ""}|${listRow.status}`
+      : "";
+    const liveSeen = useRef(liveKey);
+    useEffect(() => {
+      if (!liveKey || liveSeen.current === liveKey) return;
+      const first = !liveSeen.current;
+      liveSeen.current = liveKey;
+      if (!first) setPayNonce((n) => n + 1);
+    }, [liveKey]);
+    // Checking Stock ends by itself in about a minute: keep asking, in case
+    // the live update does not arrive.
+    const stillChecking = airStockChecking(row);
+    useEffect(() => {
+      if (!stillChecking) return undefined;
+      const t = setInterval(
+        () => !document.hidden && setPayNonce((n) => n + 1),
+        15000,
+      );
+      return () => clearInterval(t);
+    }, [stillChecking]);
     // Receiving branch: same fallback as Parse Link orders (customer's
     // default / first saved address, then the customer's default branch).
     useEffect(() => {
@@ -56901,6 +58361,8 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         </>
       );
     const waiting = airNeedsPayment(row);
+    const checking = airStockChecking(row);
+    const shopDraft = row.stock_check ? `Order ${row.order_id}: ` : "";
     const outstanding = airOutstanding(row);
     const walletCanPay = Number(wallet?.balance || 0) + 0.005 >= outstanding;
     const shipDue = airShipDue(row);
@@ -56940,7 +58402,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       platform: row.shop_order_id ? `#${row.shop_order_id}` : null,
       cn_order_items: lines.map((it) => ({
         product_name: it.product_name,
-        product_url: it.product_url,
+        // The Shopee page shows Rupiah: customers only see our USD price.
+        product_url: it.source === "shopee" ? null : it.product_url,
+        image_url: it.image_url,
         variant: it.variant,
         quantity: Number(it.quantity) || 1,
         unit_price_usd: it.unit_price_usd,
@@ -56966,33 +58430,46 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
             </div>
           </div>
 
-          {(() => {
-            const shown = airDisplayStatus(row);
-            const fi = AIR_ORDER_STATUS_FLOW.indexOf(
-              canonicalAirStatus(row.status),
-            );
-            const st =
-              shown === AIR_WAITING_PAYMENT
-                ? 0
-                : shown === AIR_CANCELLED || fi < 0
-                  ? -1
-                  : fi + 1;
-            return (
-              <OrderStatusHero
-                label={airTx(lang, shown)}
-                step={st}
-                total={7}
-                finished={canonicalAirStatus(row.status) === "Complete Order"}
-                note={
-                  waiting
-                    ? tr("Waiting for your payment", "រង់ចាំការបង់ប្រាក់ពីអ្នក")
-                    : shipDue > 0.005 && !refunded && shipPayable
-                      ? tr("Please pay the shipping fee", "សូមបង់ថ្លៃដឹក")
-                      : ""
-                }
-              />
-            );
-          })()}
+          {(checking || (waiting && row.stock_check === "ok")) && (
+            <ShopOrderHero row={row} />
+          )}
+          {!(checking || (waiting && row.stock_check === "ok")) &&
+            (() => {
+              const shown = airDisplayStatus(row);
+              const fi = AIR_ORDER_STATUS_FLOW.indexOf(
+                canonicalAirStatus(row.status),
+              );
+              const st =
+                shown === AIR_WAITING_PAYMENT
+                  ? 0
+                  : shown === AIR_CANCELLED || fi < 0
+                    ? -1
+                    : fi + 1;
+              return (
+                <OrderStatusHero
+                  label={airTx(lang, shown)}
+                  step={st}
+                  total={7}
+                  finished={canonicalAirStatus(row.status) === "Complete Order"}
+                  note={
+                    row.stock_check === "out"
+                      ? tr(
+                          "The item is out of stock. You were not charged.",
+                          "ទំនិញអស់ស្តុក។ អ្នកមិនត្រូវបានកាត់ប្រាក់ទេ។",
+                          "商品缺货，未扣款。",
+                        )
+                      : waiting
+                        ? tr(
+                            "Waiting for your payment",
+                            "រង់ចាំការបង់ប្រាក់ពីអ្នក",
+                          )
+                        : shipDue > 0.005 && !refunded && shipPayable
+                          ? tr("Please pay the shipping fee", "សូមបង់ថ្លៃដឹក")
+                          : ""
+                  }
+                />
+              );
+            })()}
 
           <CustomerWarehouseCard
             code={khBranch}
@@ -57199,7 +58676,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           </Card>
 
           {/* Like Parse Link: the status timeline shows once the order is paid. */}
-          {!waiting && (
+          {!waiting && !checking && (
             <Card className="p-5">
               <CustSecHead icon={Icons.Truck}>
                 {tr("Order status", "ស្ថានភាពការបញ្ជាទិញ")}
@@ -57220,7 +58697,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
             </Card>
           )}
 
-          {row.payment_status && (
+          {row.payment_status && !checking && (
             <Card className="p-5">
               <CustSecHead icon={Icons.Wallet}>
                 {tr("Order Payment", "ការបង់ប្រាក់ Order")}
@@ -57323,7 +58800,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
             </Card>
           )}
           {!waiting && !(shipDue > 0.005 && !refunded) && (
-            <OrderChatBtn alone />
+            <OrderChatBtn alone draft={shopDraft} />
           )}
         </div>
         {!waiting && shipDue > 0.005 && !refunded && !shipPayable && (
@@ -57370,7 +58847,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         )}
         {waiting && (
           <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex gap-2.5 items-stretch">
-            <OrderChatBtn />
+            <OrderChatBtn draft={shopDraft} />
             <Btn
               data-haptic
               loading={payBusy}
@@ -63262,6 +64739,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
   // /customer/chat — talk to BT Logistics staff: text, links, photos, files,
   // voice messages. Staff answer from Admin → Customer Chat.
   function CustomerChat() {
+    const chatDraft = String(useLocation().state?.draft || "");
     const { me, tr, ships, airShips, cnOrders } = useApp();
     const feat = useCustomerFeatures();
     const nav = useNavigate();
@@ -63408,6 +64886,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           }
           shipments={shipments}
           onOpenRef={openRef}
+          draft={chatDraft}
           emptyHint={tr(
             "Ask us anything: send a message, a link, a photo, a file or a voice message. Our team will reply here.",
             "សួរយើងបានគ្រប់យ៉ាង៖ ផ្ញើសារ link រូបភាព ឯកសារ ឬសារសំឡេង។ ក្រុមការងាររបស់យើងនឹងឆ្លើយតបនៅទីនេះ។",
@@ -65214,6 +66693,24 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                 </Gate>
               }
             />
+            {[
+              ["indo-shop", IndoShop],
+              ["indo-shop/p/:shop/:item", IndoShopItem],
+              ["indo-shop/cart", IndoShopCart],
+              ["indo-shop/checkout", IndoShopCheckout],
+            ].map(([path, Page]) => (
+              <Route
+                key={path}
+                path={path}
+                element={
+                  <Gate k="tab_air">
+                    <Gate k="indo_shop">
+                      <Page />
+                    </Gate>
+                  </Gate>
+                }
+              />
+            ))}
             <Route
               path="cn-orders"
               element={
@@ -71628,6 +73125,7 @@ function airStatusTone(status) {
   status = canonicalAirStatus(status);
   if (status === AIR_WAITING_PAYMENT)
     return cnStatusTone("Waiting Order Payment");
+  if (status === AIR_CHECKING_STOCK) return cnStatusTone("Order Processing");
   if (status === "Order Processing") return cnStatusTone("Order Processing");
   if (status === "In Transit") return cnStatusTone("Intransit");
   if (status === "Received at Indonesia Warehouse")
@@ -71663,9 +73161,19 @@ function airOutstanding(r) {
     (Number(r?.total_due_usd) || 0) - (Number(r?.amount_paid_usd) || 0),
   );
 }
+// A Shopee order placed by the customer in the app: staff check the stock
+// first (air_stock_result); nothing can be paid until then (the DB refuses it).
+const AIR_CHECKING_STOCK = "Checking Stock";
+function airStockChecking(r) {
+  return (
+    r?.stock_check === "checking" &&
+    canonicalAirStatus(r.status) === "Order Processing"
+  );
+}
 function airNeedsPayment(r) {
   return (
     !!r &&
+    !airStockChecking(r) &&
     ["Unpaid", "Partial"].includes(r.payment_status) &&
     canonicalAirStatus(r.status) === "Order Processing" &&
     airOutstanding(r) > 0.005
@@ -71975,6 +73483,7 @@ function airIsCancelled(r) {
 }
 function airDisplayStatus(r) {
   if (airIsCancelled(r)) return AIR_CANCELLED;
+  if (airStockChecking(r)) return AIR_CHECKING_STOCK;
   return airNeedsPayment(r)
     ? AIR_WAITING_PAYMENT
     : canonicalAirStatus(r?.status);
@@ -72023,7 +73532,7 @@ function AirStatusTimeline({
   const isRefunded = normalizedStatus === AIR_ORDER_TERMINAL;
   const isComplete = normalizedStatus === "Complete Order";
   const payTracked = !!row?.payment_status;
-  const waiting = payTracked && airNeedsPayment(row);
+  const waiting = payTracked && (airNeedsPayment(row) || airStockChecking(row));
   // Cancelled before payment: only "Waiting Order Payment" -> Cancelled.
   const flow = isCancelled
     ? [AIR_WAITING_PAYMENT]
@@ -73949,6 +75458,8 @@ function airItemsToForm(row) {
         quantity: String(it.quantity ?? 1),
         unit_price_usd:
           it.unit_price_usd == null ? "" : String(it.unit_price_usd),
+        source: it.source,
+        image_url: it.image_url,
         files: [],
       }))
     : [airEmptyItem()];
@@ -73977,6 +75488,8 @@ function airBuildItems(formItems) {
       quantity: q,
       unit_price_usd: unit,
       line_total_usd: Math.round(q * unit * 100) / 100,
+      ...(f.source ? { source: f.source } : {}),
+      ...(f.image_url ? { image_url: f.image_url } : {}),
       ...(f.unit_price_idr !== undefined && f.unit_price_idr !== ""
         ? {
             unit_price_idr: Number(f.unit_price_idr) || 0,
@@ -76136,6 +77649,12 @@ function AirShipRollbackModal({ row, onClose, onSaved }) {
 // table filter (same pattern as Parse Link Orders).
 const AIR_QUICK_DEFS = [
   {
+    key: "checking",
+    label: "Checking Stock",
+    color: "text-amber-700",
+    test: (r) => airStockChecking(r),
+  },
+  {
     key: "need_payment",
     label: "Need Payment",
     color: "text-red-700",
@@ -76147,6 +77666,7 @@ const AIR_QUICK_DEFS = [
     color: "text-amber-700",
     test: (r) =>
       canonicalAirStatus(r.status) === "Order Processing" &&
+      !airStockChecking(r) &&
       !airNeedsPayment(r),
   },
   {
@@ -76175,6 +77695,7 @@ const AIR_QUICK_DEFS = [
 ];
 const AIR_STAT_ICONS = {
   "Total Orders": "Plane",
+  "Checking Stock": "PackageSearch",
   "Need Payment": "Wallet",
   "Order Processing": "Clock",
   "In Transit": "Truck",
@@ -76387,7 +77908,7 @@ function AirShipmentsPage() {
         <div className="flex items-center gap-3 text-ink-700">
           <div className="relative shrink-0">
             <AirImg
-              src={r.cover_url}
+              src={r.cover_url || r.items?.[0]?.image_url}
               alt={r.product_name || r.order_id}
               onClick={async (e) => {
                 e?.stopPropagation?.();
@@ -76675,6 +78196,7 @@ function AirShipmentsPage() {
             onChange={setStatus}
             allLabel="All Status"
             options={[
+              AIR_CHECKING_STOCK,
               AIR_WAITING_PAYMENT,
               ...AIR_ORDER_STATUS_FLOW,
               AIR_ORDER_TERMINAL,
@@ -76891,6 +78413,304 @@ function airLabelReady(r) {
   );
 }
 
+// Shopee order placed in the customer app: the links and real Rupiah prices for
+// buying, and the In stock / Out of stock decision while it is being checked.
+const shopRp = (n) =>
+  `Rp ${Math.round(Number(n) || 0).toLocaleString("en-US")}`;
+// "Hitam,M" is what the customer picked: one chip per option.
+function ShopOptionChips({ value }) {
+  const list = String(value || "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  if (!list.length) return null;
+  return (
+    <span className="mt-1.5 flex flex-wrap gap-1.5">
+      {list.map((x, i) => (
+        <span
+          key={i}
+          className="rounded-md bg-amber-50 px-2 py-0.5 text-sm font-semibold text-amber-900 ring-1 ring-amber-200"
+        >
+          {x}
+        </span>
+      ))}
+    </span>
+  );
+}
+// Real Rupiah price of each line. Staff may have edited the items since, so
+// lines are matched by product and option, never by position.
+function useAirShopCost(row) {
+  const [cost, setCost] = useState(null);
+  const id = row?.stock_check ? row.id : "";
+  useEffect(() => {
+    let alive = true;
+    setCost(null);
+    if (!supabase || !id) return undefined;
+    supabase
+      .from("air_order_shop_costs")
+      .select("idr_per_usd,lines")
+      .eq("air_order_id", id)
+      .maybeSingle()
+      .then(({ data }) => alive && setCost(data || null));
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+  return cost;
+}
+const airShopLine = (cost, item) =>
+  (cost?.lines || []).find(
+    (l) =>
+      l.product_name === item.product_name &&
+      (l.variant || "") === (item.variant || ""),
+  );
+const shopPhotosOf = (items) =>
+  items
+    .map((it, line) => ({
+      line,
+      id: `shop-${line}`,
+      url: it.image_url,
+      name: [it.product_name, it.variant].filter(Boolean).join(" · "),
+    }))
+    .filter((x) => x.url);
+function AirStockPanel({ row, cost, canConfirm, onDone }) {
+  const [photo, setPhoto] = useState(-1);
+  const [ask, setAsk] = useState(null); // "in" | "out"
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const checking = airStockChecking(row);
+  const items = airItemsOf(row);
+  const totalIdr = (cost?.lines || []).reduce(
+    (n, l) => n + (Number(l.unit_price_idr) || 0) * (Number(l.quantity) || 1),
+    0,
+  );
+  const state = checking
+    ? [
+        "Checking stock",
+        "Moves to Waiting Payment by itself in about a minute. If it stays here, open the link and check the option.",
+      ]
+    : row.stock_check === "ok"
+      ? [
+          airNeedsPayment(row) ? "Waiting Payment" : "Shopee order",
+          airNeedsPayment(row)
+            ? "Buy the items after the customer pays from the wallet."
+            : "Buy from the product link, with the option the customer chose.",
+        ]
+      : [
+          "Out of stock",
+          "The order was cancelled. The customer was not charged.",
+        ];
+  async function save() {
+    setBusy(true);
+    setErr("");
+    const { error } = await supabase.rpc("air_stock_result", {
+      p_air_id: row.id,
+      p_in_stock: ask === "in",
+      p_note: note.trim() || null,
+    });
+    setBusy(false);
+    if (error) return setErr(error.message);
+    emitCBToast(
+      "ok",
+      ask === "in" ? "Stock confirmed" : "Marked out of stock",
+      ask === "in"
+        ? `${row.order_id}: the customer can pay now.`
+        : `${row.order_id} was cancelled.`,
+    );
+    setAsk(null);
+    setNote("");
+    onDone();
+  }
+  return (
+    <section
+      className={`cb-surface my-4 overflow-hidden ${checking ? "ring-2 ring-amber-300" : ""}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-700">
+            <Icons.PackageSearch size={20} />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-slate-900">{state[0]}</h2>
+            <p className="text-sm text-slate-500">{state[1]}</p>
+          </div>
+        </div>
+        {checking && canConfirm && (
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setAsk("out")}
+              className="h-10 rounded-xl border border-red-200 bg-white px-4 text-sm font-bold text-red-600 hover:bg-red-50"
+            >
+              Out of stock
+            </button>
+            <button
+              type="button"
+              onClick={() => setAsk("in")}
+              className="h-10 rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-700"
+            >
+              In stock
+            </button>
+          </div>
+        )}
+      </div>
+      {/* Once confirmed, the same links and prices are in Order items below. */}
+      {checking && (
+        <div className="divide-y divide-slate-100 border-t border-slate-100">
+          {items.map((it, i) => {
+            const c = airShopLine(cost, it);
+            return (
+              <div
+                key={i}
+                className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 text-sm"
+              >
+                <AirImg
+                  src={it.image_url}
+                  onClick={() =>
+                    setPhoto(shopPhotosOf(items).findIndex((x) => x.line === i))
+                  }
+                  className="h-12 w-12 rounded-lg border border-slate-200"
+                  FallbackIcon={Icons.ShoppingCart}
+                  fallbackSize={18}
+                />
+                <div className="min-w-0 flex-1 basis-56">
+                  <p className="truncate font-semibold text-slate-900">
+                    {it.product_name}
+                  </p>
+                  <ShopOptionChips value={it.variant} />
+                  <p className="mt-1 text-slate-500">
+                    {[`Qty ${it.quantity}`, c?.shop_name]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+                {c && (
+                  <div className="text-right tabular-nums">
+                    <p className="font-semibold text-slate-900">
+                      {shopRp(c.unit_price_idr)}
+                    </p>
+                    <p className="text-slate-500">{money(it.unit_price_usd)}</p>
+                  </div>
+                )}
+                {it.product_url && (
+                  <a
+                    href={it.product_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 px-3 font-semibold text-blue-600 hover:bg-slate-50"
+                  >
+                    <Icons.ExternalLink size={15} /> Open on Shopee
+                  </a>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {cost && (
+        <p className="border-t border-slate-100 bg-slate-50 px-5 py-2.5 text-sm text-slate-600">
+          Shopee total {shopRp(totalIdr)} · rate{" "}
+          {Number(cost.idr_per_usd).toLocaleString("en-US")} per $1. Customers
+          do not see this.
+        </p>
+      )}
+      {photo >= 0 && (
+        <AirImageViewer
+          images={shopPhotosOf(items)}
+          start={photo}
+          onClose={() => setPhoto(-1)}
+        />
+      )}
+      {ask && (
+        <CnModalShell
+          title={
+            ask === "in" ? "The items are in stock" : "The item is out of stock"
+          }
+          onClose={() => !busy && setAsk(null)}
+          onSubmit={(e) => {
+            e?.preventDefault?.();
+            save();
+          }}
+          error={err}
+          busy={busy}
+          submitLabel={
+            ask === "in" ? "Let the customer pay" : "Cancel the order"
+          }
+          busyLabel="Saving…"
+          submitCls={ask === "in" ? "bg-emerald-600" : "bg-red-600"}
+        >
+          <p className="text-sm text-slate-600">
+            {ask === "in"
+              ? `The customer gets a notification and can pay ${money(row.total_due_usd)} from the wallet.`
+              : "The order is cancelled and the customer gets a notification. Nothing was charged. The note below is shown to the customer."}
+          </p>
+          <label className="mt-4 block text-sm font-semibold text-slate-700">
+            Note (optional)
+            <input
+              className={`${WIDE_FIELD_CLS} mt-1.5`}
+              value={note}
+              maxLength={200}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder={ask === "in" ? "" : "Out of stock"}
+            />
+          </label>
+        </CnModalShell>
+      )}
+    </section>
+  );
+}
+// Settings → Shipping & Pricing: how much of the Apify month is used.
+function ShopeeDataUsage() {
+  const [d, setD] = useState(null);
+  const [err, setErr] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    if (!supabase) return undefined;
+    supabase.functions
+      .invoke("shopee-indo", { body: { action: "usage" } })
+      .then(
+        ({ data, error }) =>
+          alive && (error || !data ? setErr(true) : setD(data)),
+        () => alive && setErr(true),
+      );
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (err)
+    return (
+      <p className="text-sm text-slate-500">
+        Usage is not available right now.
+      </p>
+    );
+  if (!d) return <Skeleton className="block h-10 w-64 rounded-lg" />;
+  const pct = d.max > 0 ? Math.min(100, (d.used / d.max) * 100) : 0;
+  return (
+    <div className="max-w-md">
+      <p className="text-sm text-slate-700">
+        <b className="text-lg text-slate-900">{money(d.used)}</b>
+        {d.max > 0
+          ? ` of ${money(d.max)} used this month`
+          : " used this month"}{" "}
+        · {d.products} products with a price
+      </p>
+      {d.max > 0 && (
+        <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
+          <div
+            className={`h-full rounded-full ${pct > 85 ? "bg-red-500" : "bg-emerald-500"}`}
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      )}
+      <p className="mt-2 text-sm text-slate-500">
+        When the limit is reached, customers still see products already loaded,
+        but no new ones.
+        {d.resets ? ` Resets ${formatDbTimestamp(d.resets)}.` : ""}
+      </p>
+    </div>
+  );
+}
 function AirShipmentDetailPage() {
   const { id } = useParams();
   const { user } = useAuth();
@@ -76908,6 +78728,8 @@ function AirShipmentDetailPage() {
         : null),
     [rowState, loading, id],
   );
+  const [shopPhoto, setShopPhoto] = useState(-1);
+  const shopCost = useAirShopCost(row);
   const canProcess = hasPermission(user, "air_order.process"),
     canRefund = hasPermission(user, "air_order.refund"),
     canDelete = hasPermission(user, "air_order.delete"),
@@ -77085,7 +78907,7 @@ function AirShipmentDetailPage() {
   const shownStatus = airDisplayStatus(row);
   const needsPay = airNeedsPayment(row);
   const terminal = AIR_ORDER_TERMINAL_STATUSES.has(status);
-  const next = needsPay ? null : airNextStatus(status);
+  const next = needsPay || airStockChecking(row) ? null : airNextStatus(status);
   // Complete Order only after the shipping fee is paid (DB enforces it too).
   const canParcel =
     (canProcess || canEdit) &&
@@ -77281,6 +79103,8 @@ function AirShipmentDetailPage() {
     load();
   }
   const airLines = airItemsOf(row);
+  // Shop photos of the items, for the same image viewer as uploaded photos.
+  const shopPhotos = shopPhotosOf(airLines);
   const airBranch =
     row.kh_branch_code || airLocation.address?.kh_branch_code || "";
   const airBranchWarn =
@@ -77349,7 +79173,13 @@ function AirShipmentDetailPage() {
               tks={[row.tk]}
               orderId={row.order_id}
               onCopy={copyDetailText}
-            />
+            >
+              <DetailProductTitle
+                name={airLines[0]?.product_name}
+                url={airLines[0]?.product_url}
+                more={airLines.length - 1}
+              />
+            </DetailOrderHeading>
             <DetailCustomerChip
               name={customerName}
               code={customerCode}
@@ -77583,6 +79413,14 @@ function AirShipmentDetailPage() {
             </div>
           </div>
         </header>
+        {row.stock_check && (
+          <AirStockPanel
+            row={row}
+            cost={shopCost}
+            canConfirm={canEdit || canProcess}
+            onDone={load}
+          />
+        )}
         <DetailTabs
           ariaLabel="Order information"
           idPrefix="air-tab"
@@ -77738,6 +79576,11 @@ function AirShipmentDetailPage() {
                   <tr className="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
                     <th className="px-5 py-3.5 text-left">Product / Variant</th>
                     <th className="px-4 py-3.5 text-right">Qty</th>
+                    {shopCost && (
+                      <th className="px-4 py-3.5 text-right">
+                        Shopee price (Rp)
+                      </th>
+                    )}
                     <th className="px-4 py-3.5 text-right">Unit price</th>
                     <th className="px-5 py-3.5 text-right">Total</th>
                   </tr>
@@ -77749,6 +79592,7 @@ function AirShipmentDetailPage() {
                         ? index === 0
                         : Number(im.item_no) === index + 1,
                     );
+                    const c = airShopLine(shopCost, item);
                     return (
                       <tr key={`air-item-${index}`} className="align-middle">
                         <td className="px-5 py-4">
@@ -77769,6 +79613,19 @@ function AirShipmentDetailPage() {
                                   </span>
                                 )}
                               </div>
+                            ) : item.image_url ? (
+                              <AirImg
+                                src={item.image_url}
+                                onClick={() =>
+                                  setShopPhoto(
+                                    shopPhotos.findIndex(
+                                      (x) => x.line === index,
+                                    ),
+                                  )
+                                }
+                                className="w-16 h-16 rounded-xl border border-slate-200 bg-white"
+                                FallbackIcon={Icons.ShoppingCart}
+                              />
                             ) : (
                               <div className="grid h-16 w-16 shrink-0 place-items-center rounded-xl border border-dashed border-slate-200 bg-slate-50 text-slate-300">
                                 <Icons.Image size={28} aria-hidden="true" />
@@ -77778,20 +79635,36 @@ function AirShipmentDetailPage() {
                               <b className="block text-base font-semibold leading-snug text-slate-900">
                                 {item.product_name || `Item ${index + 1}`}
                               </b>
-                              {item.variant && (
-                                <span className="mt-1 block text-sm text-slate-500">
-                                  {item.variant}
-                                </span>
+                              {item.source === "shopee" ? (
+                                <ShopOptionChips value={item.variant} />
+                              ) : (
+                                item.variant && (
+                                  <span className="mt-1 block text-sm text-slate-500">
+                                    {item.variant}
+                                  </span>
+                                )
                               )}
-                              {item.product_url && (
+                              {item.source === "shopee" && item.product_url ? (
                                 <a
                                   href={item.product_url}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="block max-w-md truncate text-xs text-blue-600 hover:underline"
+                                  className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-blue-600 hover:bg-slate-50"
                                 >
-                                  {item.product_url}
+                                  <Icons.ExternalLink size={14} /> Open on
+                                  Shopee
                                 </a>
+                              ) : (
+                                item.product_url && (
+                                  <a
+                                    href={item.product_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="block max-w-md truncate text-xs text-blue-600 hover:underline"
+                                  >
+                                    {item.product_url}
+                                  </a>
+                                )
                               )}
                             </div>
                           </div>
@@ -77799,6 +79672,21 @@ function AirShipmentDetailPage() {
                         <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
                           {item.quantity ?? "—"}
                         </td>
+                        {shopCost && (
+                          <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
+                            {c
+                              ? shopRp(
+                                  c.unit_price_idr *
+                                    (Number(item.quantity) || 1),
+                                )
+                              : "—"}
+                            {c && Number(item.quantity) > 1 && (
+                              <span className="block text-sm font-normal text-slate-500">
+                                {shopRp(c.unit_price_idr)} each
+                              </span>
+                            )}
+                          </td>
+                        )}
                         <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
                           {item.unit_price_usd != null
                             ? money(item.unit_price_usd)
@@ -77815,7 +79703,7 @@ function AirShipmentDetailPage() {
                   {!airLines.length && (
                     <tr>
                       <td
-                        colSpan={4}
+                        colSpan={shopCost ? 5 : 4}
                         className="px-5 py-6 text-center text-sm text-slate-400"
                       >
                         No items yet.
@@ -77917,6 +79805,13 @@ function AirShipmentDetailPage() {
           {detailTab === "package" && airFinancePanel}
         </div>
       </div>
+      {shopPhoto >= 0 && shopPhotos.length > 0 && (
+        <AirImageViewer
+          images={shopPhotos}
+          start={shopPhoto}
+          onClose={() => setShopPhoto(-1)}
+        />
+      )}
       {viewer >= 0 && (
         <AirImageViewer
           images={images}
@@ -79543,7 +81438,7 @@ function CnProductInfoCard({ row, images, loading, tr, Card }) {
                   <div className="w-20 h-20 rounded-xl bg-slate-200/70 animate-pulse" />
                 ) : (
                   <AirImg
-                    src={img?.url}
+                    src={img?.url || item.image_url}
                     alt={item.product_name || "Product"}
                     onClick={img ? () => open(images.indexOf(img)) : undefined}
                     className="w-20 h-20 rounded-xl"
@@ -87249,7 +89144,13 @@ function CnOrderDetailPage() {
               tks={parcels.map((p) => p.domestic_tracking)}
               orderId={row.order_id}
               onCopy={copyDetailText}
-            />
+            >
+              <DetailProductTitle
+                name={cnLines[0]?.product_name}
+                url={cnLines[0]?.product_url || row.product_url}
+                more={cnLines.length - 1}
+              />
+            </DetailOrderHeading>
             <DetailCustomerChip
               name={customerName}
               code={customerCode}
@@ -97133,6 +99034,12 @@ function SettingsPage() {
                   )}
                 </div>,
               )}
+              {AIR_ENABLED &&
+                section(
+                  "Shopee Indonesia shop — product data",
+                  "The customer shop reads Shopee products through Apify (your account). Each new product costs a little; a product opened again within 24 hours is free. Prices use the Rupiah rate and the AIR service fee on this page.",
+                  <ShopeeDataUsage />,
+                )}
               {[
                 ...(AIR_ENABLED
                   ? [
@@ -109377,13 +111284,13 @@ function CustomerDetailPage() {
       ? r.status === "Completed"
         ? "Complete Order"
         : INDO_STAGE_LABEL[r.status] || pkgDisplayStatus(r) || r.status || "—"
-      : airNeedsPayment(r)
-        ? AIR_WAITING_PAYMENT
+      : airStockChecking(r) || airNeedsPayment(r)
+        ? airDisplayStatus(r)
         : canonicalAirStatus(r.status);
   const airStatusGroups = [
     {
       name: "Order & Payment",
-      items: [AIR_WAITING_PAYMENT, "Order Processing"],
+      items: [AIR_CHECKING_STOCK, AIR_WAITING_PAYMENT, "Order Processing"],
     },
     {
       name: "Indonesia & Transit",
@@ -133390,8 +135297,14 @@ function StaffOrderDetail() {
         airStatusCanAdvance(row.status) &&
         !AIR_SCAN_STEP_PAGE[next] &&
         !airNeedsPayment(row) &&
+        !airStockChecking(row) &&
         !shipBlocked;
-      if (shipBlocked)
+      if (airStockChecking(row))
+        blockMsg = tr(
+          "Checking stock. It moves to Waiting Payment by itself.",
+          "កំពុងពិនិត្យស្តុក។ វានឹងប្តូរទៅរង់ចាំបង់ប្រាក់ដោយខ្លួនឯង។",
+        );
+      else if (shipBlocked)
         blockMsg = tr(
           "Collect the shipping fee before completing.",
           "សូមប្រមូលថ្លៃដឹកមុនបញ្ចប់។",
