@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.50";
+const APP_VERSION = "1.0.55";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -245,6 +245,7 @@ const Icons = {
   Printer: LucideAll.Printer,
   QrCode: LucideAll.QrCode,
   Receipt: LucideAll.Receipt,
+  ReceiptText: LucideAll.ReceiptText,
   RefreshCw: LucideAll.RefreshCw,
   Reply: LucideAll.Reply,
   RotateCcw: LucideAll.RotateCcw,
@@ -6056,7 +6057,7 @@ function ChatCustomerPanel({ customerId, tr }) {
         </div>
         <div className="text-xs text-slate-500">
           ID {c.customer_code || "—"}
-          {c.phone ? ` · ${c.phone}` : ""}
+          {c.phone ? ` · ${fmtPhone(c.phone)}` : ""}
         </div>
         <div className="mt-3 rounded-xl bg-[#14284b] p-3 text-white">
           <div className="text-[11px] text-white/60">
@@ -8918,7 +8919,10 @@ const MODULES = {
       }),
       col("name", "Name", { avatar: true }),
       col("email", "Email"),
-      col("phone", "Phone"),
+      col("phone", "Phone", {
+        render: (row) => fmtPhone(row.phone) || "—",
+        csv: (row) => fmtPhone(row.phone),
+      }),
       col("warehouse", "Default Warehouse"),
       col("status", "Status", { status: true }),
       createdCol("Registered"),
@@ -8950,8 +8954,8 @@ const MODULES = {
         render: (row) => (
           <div className="leading-tight">
             <div className="font-medium text-ink-900">
-              <HoverCopy value={row.phone || ""} label="Copy phone number">
-                <span>{row.phone || "—"}</span>
+              <HoverCopy value={fmtPhone(row.phone)} label="Copy phone number">
+                <span>{fmtPhone(row.phone) || "—"}</span>
               </HoverCopy>
             </div>
             <div className="text-xs text-ink-600/60 mt-1">
@@ -8979,7 +8983,10 @@ const MODULES = {
       col("id", "Customer ID", { strong: true }),
       col("name", "Name"),
       col("email", "Email"),
-      col("phone", "Phone"),
+      col("phone", "Phone", {
+        render: (row) => fmtPhone(row.phone) || "—",
+        csv: (row) => fmtPhone(row.phone),
+      }),
       col("status", "Status", { status: true }),
       createdCol("Registered"),
     ],
@@ -9013,7 +9020,7 @@ const MODULES = {
               {row.recipient_name || "—"}
             </div>
             <div className="text-xs text-slate-500 mt-1">
-              {row.phone || "—"}
+              {fmtPhone(row.phone) || "—"}
             </div>
           </div>
         ),
@@ -11369,7 +11376,7 @@ function CnCustomerCell({ value, phone: phoneProp }) {
   const code = m ? m[1] : "";
   const name = m ? m[2].trim() : "";
   const looked = useCustomerPhone(phoneProp ? "" : code);
-  const phone = phoneProp || looked;
+  const phone = fmtPhone(phoneProp || looked);
   if (!raw) return <span className="text-ink-600/40">—</span>;
   if (!m) return <span className="text-ink-800">{raw}</span>;
   return (
@@ -13696,7 +13703,7 @@ function useCustomerLookup(transferType, query) {
         if (transferType === "phone") {
           const digits = q.replace(/[^\d]/g, "");
           req = digits
-            ? req.ilike("phone", `%${digits}%`)
+            ? req.ilike("phone", `%${phoneLike(q)}%`)
             : req.eq("customer_code", "");
         } else if (transferType === "uid") {
           if (/^\d+$/.test(q)) {
@@ -13771,7 +13778,9 @@ function useCustomerSearch(query) {
         const { data, error } = await supabase
           .from("customers")
           .select("id, customer_code, name, phone")
-          .or(`name.ilike.%${q}%,customer_code.ilike.%${q}%,phone.ilike.%${q}%`)
+          .or(
+            `name.ilike.%${q}%,customer_code.ilike.%${q}%,phone.ilike.%${phoneLike(q)}%`,
+          )
           .limit(8);
         if (myRequestId !== requestId.current) return;
         setResults(error || !data ? [] : data);
@@ -13830,7 +13839,10 @@ function CustomerPicker({
                 <Check size={12} strokeWidth={3} />
                 {tr("Customer verified", "បានផ្ទៀងផ្ទាត់អតិថិជន")}
                 {value.phone ? (
-                  <span className="text-ink-600/50"> · {value.phone}</span>
+                  <span className="text-ink-600/50">
+                    {" "}
+                    · {fmtPhone(value.phone)}
+                  </span>
                 ) : null}
               </span>
             )}
@@ -16404,7 +16416,7 @@ function TransferAccountLookup({
           <>
             {row("Customer ID", matched.id)}
             {row("Name", matched.name)}
-            {row("Phone Number", matched.phone)}
+            {row("Phone Number", fmtPhone(matched.phone))}
           </>
         ) : (
           <p className="text-sm text-slate-500">
@@ -18875,7 +18887,7 @@ function WHArrivedListing({
       field === "order"
         ? r.order_no
         : field === "customer"
-          ? `${r.customer || ""} ${r.customer_phone || r.phone || ""}`
+          ? `${r.customer || ""} ${phoneKeys(r.customer_phone || r.phone)}`
           : r.tk;
     return String(hay || "")
       .toLowerCase()
@@ -18918,7 +18930,7 @@ function WHArrivedListing({
       label: "Customer",
       render: (r) => {
         const c = tkCustomerParts(r);
-        const phone = r.customer_phone || r.phone;
+        const phone = fmtPhone(r.customer_phone || r.phone);
         return (
           <div className="leading-tight">
             <div className="font-medium text-ink-900">
@@ -21746,7 +21758,7 @@ function WHReceivedPage() {
             ? `${r.order_no || ""} ${r.order_id || ""}`
             : field === "shelf"
               ? r.shelf_number
-              : `${c.name} ${r.customer_phone || r.phone || ""}`;
+              : `${c.name} ${phoneKeys(r.customer_phone || r.phone)}`;
     return String(hay || "")
       .toLowerCase()
       .includes(q);
@@ -22102,7 +22114,7 @@ function WHReceivedPage() {
       label: "Customer",
       render: (r) => {
         const c = tkCustomerParts(r);
-        const phone = r.customer_phone || r.phone;
+        const phone = fmtPhone(r.customer_phone || r.phone);
         return (
           <div className="leading-tight">
             <div className="font-medium text-ink-900">
@@ -22817,6 +22829,10 @@ const JZ_DIRTY = {};
 let JZ_RT_STARTED = false;
 // Tables published to Supabase Realtime (see sql/part41_realtime_publication.sql).
 // BT Logistics app mark (pin + box) for the customer header lockup.
+// Full BT Logistics logo (pin + wordmark), background removed. Made to sit on
+// the brand yellow #FDD903 (customer login page).
+const BT_LOGO_CLEAR =
+  "data:image/webp;base64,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";
 const BT_MARK_ICON =
   "data:image/jpeg;base64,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iFDrbtbmV1O4EDXRQAz+yoky+v5vNtgLbFcJDxMYPVpZjuWeDXblvvHQL0RWG48wdQ4pstbb6ynbNS1UZjkYeo7wehB0IPQhSzZLaSrol4qi3we6S6r6rl+XBstb20jd0nB8eR5nwTiRoIKueJX2PMFV+WuKKiz1nFJTn5SmqSNBPFrsfMciOh9y6lkgI2XVdhfUryhGvRlmMllMgNejKlNwksNHMXK2qZxEwklfb5QxpJK7nLrAdfmhimK203HHQw6SVdQBtFHryHtHkB7+QK+NRv6VjQlXrSxGKyxQoSrTUIrezPOz1lJJjq9sxDdIOKy0MvyMbxtUzD9rW8z3nQd6n3arcyigAA3PNdHgnCtFhu00lFR0zKempoxHFEwbNaP/ALn1JWWhcqbV7RVdavJVZboLdFdF9Xz+mCfWVpG1pKC48yoCoqkr51UWRdlU0RVBQFEVSqIAiIhUIiIAiIgCIiAIiIAiIgCIiAIiIUCIiAL5e0PaQeRX0iA0vndlJSZg4empSGw1kWstJU6bwyadfZPIj38wFAKrt1fYrlV2u4074KykkMUjHfRcP2jqD1BXrDNC2Zha4AgrUeYmQ9kx3WRVsoNNXRt4PTRtB429A4ddOhWy9iduHo+ba6y6b4eT+j5+e/qYnU9NV0u/D73zPPy22a5YpvFJZrXTumrKp/Axo2HiSegA3J6AL0DyZyposAYep6GFoklPylRUFujppSN3Hw6AdB71y5d5G2TAc0lTTsM9dKOB9RI0AhvPhaOg7+9bYiibEwNaNAF8ba7bPWWre2yqa+L+i5fn0xXTNOVqu9P7z+B9NYGtAHJV0VdU1Wt95lSipoqndEARV18FRUAREVQEREKhERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAEREAREQBERAf//Z";
 // Square brand mark (pin icon) for small square spots: header, label, favicon.
@@ -28064,7 +28080,7 @@ function Topbar({ title, onMenuClick }) {
     setRecLoading(true);
     const timer = setTimeout(async () => {
       const { data, error } = await supabase.rpc("global_search", {
-        p_q: q,
+        p_q: /^\s*(\+|00)855[\d\s-]{8,}$/.test(q) ? phoneNational(q) : q,
         p_limit: 5,
       });
       if (recQ.current !== q) return;
@@ -28087,7 +28103,7 @@ function Topbar({ title, onMenuClick }) {
           key: `c-${c.code}`,
           icon: "Users",
           title: c.name || `Customer ${c.code}`,
-          sub: `ID ${fmtCustomerId(c.code)}${c.phone ? ` · ${c.phone}` : ""}`,
+          sub: `ID ${fmtCustomerId(c.code)}${c.phone ? ` · ${fmtPhone(c.phone)}` : ""}`,
           tag: c.archived ? "Archived" : "",
           path: `/customers/${encodeURIComponent(c.code)}`,
         })),
@@ -29575,7 +29591,7 @@ function CreateCustomerAccountModal({ open, onClose, onCreated }) {
     e.preventDefault();
     if (saving) return;
     const name = (values.name || "").trim();
-    const phone = (values.phone || "").trim();
+    const phone = phoneLocal(values.phone); // 69..., 069..., +855... -> 069...
     const password = values.password || "";
     if (!name) return setError("Please enter a name");
     if (phone.replace(/\D/g, "").length < 6)
@@ -31548,7 +31564,7 @@ function CustomerResetPasswordModal({ row, onClose }) {
   return (
     <CrModalShell
       title="Reset Password"
-      subtitle={`${row.id} · ${row.name}${row.phone ? ` · ${row.phone}` : ""}`}
+      subtitle={`${row.id} · ${row.name}${row.phone ? ` · ${fmtPhone(row.phone)}` : ""}`}
       onClose={onClose}
       busy={busy}
       error={error}
@@ -32397,7 +32413,7 @@ async function fetchPackagesSearch({ status, field, term }) {
   } else {
     if (!safe) return [];
     const conds = [`name.ilike.%${safe}%`];
-    if (digits.length >= 3) conds.push(`phone.ilike.%${digits}%`);
+    if (digits.length >= 3) conds.push(`phone.ilike.%${phoneLike(digits)}%`);
     const cu = await supabase
       .from("customers")
       .select("id")
@@ -33480,7 +33496,7 @@ function ListPage({
       } else if (custField === "name") {
         if (safe) conds.push(`name.ilike.%${safe}%`);
       } else if (digits) {
-        conds.push(`phone.ilike.%${digits}%`);
+        conds.push(`phone.ilike.%${phoneLike(term)}%`);
         // Phone saved as 0xxxxxxxx or +855xxxxxxxx — match both forms.
         const noZero = digits.replace(/^0+/, "");
         if (noZero && noZero !== digits) conds.push(`phone.ilike.%${noZero}%`);
@@ -33616,7 +33632,7 @@ function ListPage({
                   ? row.id
                   : custField === "name"
                     ? row.name
-                    : row.phone,
+                    : phoneKeys(row.phone),
               ]
             : columns.map((c) => row[c.key])
       ).some((v) =>
@@ -38650,7 +38666,10 @@ function ShipmentLookup() {
             }
           } else {
             // name / phone keep partial matching
-            custReq = custReq.ilike(customerCol, `%${qa}%`);
+            custReq = custReq.ilike(
+              customerCol,
+              `%${fieldKey === "phone" ? phoneLike(qa) : qa}%`,
+            );
           }
           const { data: custs, error: custErr } = await custReq.limit(100);
           if (custErr) throw custErr;
@@ -38931,7 +38950,7 @@ function ShipmentLookup() {
             case "customer_name":
               return labelName(r.customer);
             case "phone":
-              return r.customer_phone || r.phone;
+              return fmtPhone(r.customer_phone || r.phone);
             case "tk":
               return r.tk;
             default:
@@ -39329,7 +39348,7 @@ function ShipmentLookup() {
                       >
                         Copy
                       </button>
-                      {c.phone && <span>· {c.phone}</span>}
+                      {c.phone && <span>· {fmtPhone(c.phone)}</span>}
                     </div>
                   </div>
                 </div>
@@ -41613,7 +41632,7 @@ function PrintLabelModal({
   useEffect(() => {
     if (!open || !pkg) return;
     let alive = true;
-    setPhone(pkg.phone || "—");
+    setPhone(fmtPhone(pkg.phone) || "—");
     setOrderDate(
       pkg.label_date
         ? formatIso(pkg.label_date)
@@ -41644,7 +41663,9 @@ function PrintLabelModal({
         .select("phone")
         .eq("id", pkg.customer_id)
         .maybeSingle()
-        .then(({ data }) => alive && data?.phone && setPhone(data.phone));
+        .then(
+          ({ data }) => alive && data?.phone && setPhone(fmtPhone(data.phone)),
+        );
     }
     return () => {
       alive = false;
@@ -42007,7 +42028,7 @@ function CustomerDetailsCard({ customerId }) {
         {info.phone && (
           <div className="flex items-center gap-2 text-sm text-ink-700">
             <Icons.Phone size={14} className="text-ink-600/40 shrink-0" />
-            {info.phone}
+            {fmtPhone(info.phone)}
           </div>
         )}
         {info.email && (
@@ -48867,7 +48888,7 @@ const CustomerApp = (() => {
     l.id = "cb-cust-font";
     l.rel = "stylesheet";
     l.href =
-      "https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&family=Kantumruy+Pro:wght@400;500;600;700&family=Noto+Sans+Khmer:wght@400;500;600;700&display=swap";
+      "https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400..800&family=Poppins:wght@400;500;600;700;800&family=Kantumruy+Pro:wght@400;500;600;700&family=Noto+Sans+Khmer:wght@400;500;600;700&display=swap";
     document.head.appendChild(l);
   }
   // Fonts are applied PER LANGUAGE by <Provider> (wrapper div below), so the
@@ -48876,13 +48897,52 @@ const CustomerApp = (() => {
   const FONTS = {
     zh: {
       fontFamily:
-        "'PingFang SC','Microsoft YaHei','Noto Sans SC','Noto Sans CJK SC','Hiragino Sans GB','Poppins',system-ui,sans-serif",
+        "'PingFang SC','Microsoft YaHei','Noto Sans SC','Noto Sans CJK SC','Hiragino Sans GB','Hanken Grotesk',system-ui,sans-serif",
     },
-    en: { fontFamily: "'Poppins','Inter',system-ui,sans-serif" },
+    // Latin and digits = Hanken Grotesk in both languages; it has no Khmer, so
+    // Khmer text falls through to Kantumruy Pro.
+    en: {
+      fontFamily:
+        "'Hanken Grotesk','Kantumruy Pro','Noto Sans Khmer',system-ui,sans-serif",
+    },
     km: {
-      fontFamily: "'Kantumruy Pro','Noto Sans Khmer',system-ui,sans-serif",
+      fontFamily:
+        "'Hanken Grotesk','Kantumruy Pro','Noto Sans Khmer',system-ui,sans-serif",
     },
   };
+
+  // Clean look of the whole Customer Portal: flat white cards on a neutral
+  // page, medium weights, darker secondary text, thin row dividers.
+  const CUST_CLEAN_CSS = String.raw`
+html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181b;--jz-c-muted:#5b616b;--jz-c-border:#ececee;color:#18181b;}
+.jz-customer .bg-white.rounded-2xl{border-radius:16px;}
+.jz-customer .bg-white.rounded-2xl:not([class*="ring-["]){box-shadow:none;}
+.jz-customer .bg-white.rounded-2xl[class*="ring-["]{box-shadow:0 0 0 1.5px #FFD43B;}
+.jz-customer .font-black,.jz-customer .font-extrabold{font-weight:700;}
+.jz-customer .font-bold,.jz-customer b,.jz-customer strong{font-weight:600;}
+.jz-customer .font-semibold{font-weight:500;}
+.jz-customer .font-mono{font-family:inherit;}
+.jz-customer .text-\[10\.5px\],.jz-customer .text-\[11px\]{font-size:12px;}
+.jz-customer:not(.cb-cust-dark) .text-slate-900,.jz-customer:not(.cb-cust-dark) .text-slate-800{color:#18181b;}
+.jz-customer:not(.cb-cust-dark) .text-slate-500{color:#5b616b;}
+.jz-customer:not(.cb-cust-dark) .text-slate-400{color:#6f7580;}
+.jz-customer:not(.cb-cust-dark) header.bg-blue-600 h1{color:#18181b;font-weight:600;}
+.jz-customer span.rounded-full.whitespace-nowrap.border{border-color:transparent;}
+.jz-customer.cb-cust-dark span.text-purple-600,.jz-customer.cb-cust-dark span.text-purple-700{color:#d0a5fb;}
+.jz-customer.cb-cust-dark span.text-emerald-700,.jz-customer.cb-cust-dark span.text-green-700{color:#5ee0a0;}
+.jz-customer.cb-cust-dark .brt-dash>button{color:#111;}
+.jz-customer .jz-sec-head{display:flex;align-items:center;gap:8px;min-height:26px;padding:0 44px 14px 0;margin-bottom:4px;border-bottom:1px solid var(--jz-c-border);}
+.jz-customer .jz-sec-head h2{margin:0;font-size:16px;font-weight:600;color:var(--jz-c-text);}
+.jz-customer .bg-white:has(>.jz-sec-head){position:relative;overflow:hidden;}
+.jz-customer .jz-sec-ic{position:absolute;top:0;right:0;width:52px;height:46px;display:grid;place-items:center;border-bottom-left-radius:22px;background:#FFD43B;color:#111;}
+.jz-customer .jz-sec-head+*{margin-top:12px;}
+.jz-customer .jz-sec-head+.jz-rows{margin-top:0;}
+.jz-customer .jz-rows{font-size:15px;}
+.jz-customer .jz-rows>*{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;padding:12px 0;border-top:1px solid var(--jz-c-border);}
+.jz-customer .jz-rows>:first-child{border-top:0;}
+.jz-customer:not(.cb-cust-dark) .jz-rows>*>.text-slate-500:first-child,.jz-customer:not(.cb-cust-dark) .jz-rows>*>.text-slate-700:first-child{color:#3f3f46;}
+.jz-customer .jz-rows b,.jz-customer .jz-rows .font-semibold,.jz-customer .jz-rows .font-bold{font-weight:500;}
+`;
 
   // Dark theme for the Customer Portal ONLY. Scoped to .cb-cust-dark so the
   // Admin/Staff UI is never touched. It remaps the light Tailwind classes the
@@ -49943,7 +50003,16 @@ const CustomerApp = (() => {
     const [airShips, setAirShips] = useState([]);
     const [cnOrders, setCnOrders] = useState([]);
     const [addrs, setAddrs] = useState([]);
-    const [branches, setBranches] = useState([]); // Active Cambodia receiving branches
+    const [branches, setBranches] = useState(() => {
+      // Active Cambodia receiving branches. Last known list first, so a branch
+      // shows its name (not its code) while the fresh list loads.
+      try {
+        const v = JSON.parse(localStorage.getItem("cb_kh_branches") || "[]");
+        return Array.isArray(v) ? v : [];
+      } catch (_e) {
+        return [];
+      }
+    });
     const [branchErr, setBranchErr] = useState("");
     const [loading, setLoading] = useState(true);
     const [wallet, setWallet] = useState({ balance: 0, tx: [] });
@@ -50390,7 +50459,13 @@ const CustomerApp = (() => {
         .order("province")
         .order("name");
       setBranchErr(error ? error.message || "error" : "");
+      if (error) return; // keep the last known list
       setBranches(data || []);
+      try {
+        localStorage.setItem("cb_kh_branches", JSON.stringify(data || []));
+      } catch (_e) {
+        /* storage full / blocked */
+      }
     };
 
     useEffect(() => {
@@ -50551,17 +50626,12 @@ const CustomerApp = (() => {
           "Please enter your phone number and password.",
           "សូមបញ្ចូលលេខទូរស័ព្ទ និងលេខសម្ងាត់។",
         );
-      // The login email is derived from the digits that were typed at signup,
-      // so 012 345 678, +855 12 345 678 and 85512345678 are the SAME customer
-      // but different emails. Try the equivalent forms (as typed first).
+      // The login email is derived from the phone digits. 069245537, 69245537
+      // and +855 69245537 are the SAME customer: try the saved form (069...)
+      // first, then the other forms an older account may have.
       const typed = digitsOnly(phone);
-      const norm = crNormalizePhone(phone);
-      const forms = [typed];
-      if (norm && norm.startsWith("855") && norm.length >= 11) {
-        forms.push("0" + norm.slice(3), norm);
-      } else if (norm) {
-        forms.push(norm);
-      }
+      const nat = phoneNational(phone);
+      const forms = nat ? ["0" + nat, typed, "855" + nat, nat] : [typed];
       let signed = null;
       let error = null;
       for (const f of [...new Set(forms)]) {
@@ -50594,7 +50664,8 @@ const CustomerApp = (() => {
       }
       return null;
     };
-    const signup = async (name, phone, email, pw) => {
+    const signup = async (name, rawPhone, email, pw) => {
+      const phone = phoneLocal(rawPhone); // always saved as 069...
       if (!supabase)
         return tr(
           "The service is not connected yet.",
@@ -51206,6 +51277,7 @@ const CustomerApp = (() => {
           <GlassTabsLayer />
           <style>{`.cb-km *{line-height:1.6 !important}.cb-km input,.cb-km select{line-height:normal !important}`}</style>
           {dark && <style>{CUST_DARK_CSS}</style>}
+          <style>{CUST_CLEAN_CSS}</style>
           {children}
           <PinLayer />
         </div>
@@ -51298,6 +51370,7 @@ const CustomerApp = (() => {
   const Field = ({
     label,
     icon: I,
+    kh855 = false, // Cambodia flag + "+855" in front of the number
     pw,
     v,
     set,
@@ -51320,6 +51393,12 @@ const CustomerApp = (() => {
               size={18}
               className="shrink-0 text-slate-400 transition-colors group-focus-within:text-blue-600"
             />
+          )}
+          {kh855 && (
+            <span className="flex h-full shrink-0 items-center gap-2 border-r border-slate-200 pr-3 text-[16px] text-slate-900">
+              <LangFlag code="km" size={24} />
+              +855
+            </span>
           )}
           <input
             {...rest}
@@ -51657,6 +51736,45 @@ const CustomerApp = (() => {
     );
   }
 
+  // Customer login page only: yellow logo panel + white sheet, black buttons.
+  const AUTH_CSS = String.raw`
+.jz-auth{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;background:var(--jz-c-card,#fff);}
+.jz-auth-box{flex:1;display:flex;flex-direction:column;width:100%;}
+.jz-auth-top{position:relative;display:flex;flex-direction:column;align-items:center;padding:calc(env(safe-area-inset-top,0px) + 44px) 24px 52px;background:#FDD903;color:#101c4a;text-align:center;}
+.jz-auth-lang{position:absolute;top:calc(env(safe-area-inset-top,0px) + 14px);right:16px;}
+.jz-auth .jz-auth-lang .jz-lang-pill,.jz-auth .jz-auth-lang .jz-lang-pill:active{height:38px;background:#fff;color:#18181b;box-shadow:none;}
+.jz-auth-logo{display:block;width:184px;height:auto;}
+.jz-auth-tag{margin-top:10px;font-size:14px;font-weight:500;color:#101c4a;}
+.jz-auth-sheet{flex:1;position:relative;margin-top:-26px;padding:24px 20px calc(env(safe-area-inset-bottom,0px) + 24px);border-radius:26px 26px 0 0;background:var(--jz-c-card,#fff);}
+.jz-auth-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:14px;background:#f1f1f3;}
+.jz-auth-tabs button{height:42px;border-radius:11px;font-size:15px;font-weight:500;color:#5b616b;transition:background .18s,color .18s;}
+.jz-auth-tabs button[aria-selected=true]{background:#fff;color:#18181b;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12);}
+.jz-auth .jz-auth-fields label>.h-12{height:52px;border-radius:14px;background:var(--jz-c-card,#fff);border-color:#dcdce0;}
+.jz-auth .jz-auth-fields label>.h-12:focus-within{border-color:#18181b;box-shadow:0 0 0 3px rgba(253,217,3,.45);}
+.jz-auth .jz-auth-fields label:focus-within .text-slate-400:not(input):not(button){color:#18181b;}
+.jz-auth .jz-auth-submit{height:52px;border-radius:14px;background:#18181b;color:#fff;font-size:16px;font-weight:600;box-shadow:none;}
+.jz-auth .jz-auth-submit:hover{background:#2b2b30;}
+.jz-auth .jz-auth-submit:focus-visible,.jz-auth-tabs button:focus-visible,.jz-auth-link:focus-visible{outline:2px solid #18181b;outline-offset:2px;}
+.jz-auth-link{min-height:40px;padding:0 2px;font-size:14px;font-weight:500;color:#18181b;text-decoration:underline;text-decoration-color:#FDD903;text-decoration-thickness:2px;text-underline-offset:5px;}
+.jz-auth-foot{margin-top:28px;text-align:center;font-size:12px;color:var(--jz-c-muted,#5b616b);}
+.jz-auth-foot b{color:var(--jz-c-text,#18181b);}
+.cb-cust-dark .jz-auth-tabs{background:#0f0f0f;}
+.cb-cust-dark .jz-auth-tabs button{color:#a3a3a3;}
+.cb-cust-dark .jz-auth-tabs button[aria-selected=true]{background:#2e2e2e;color:#f5f5f5;}
+.cb-cust-dark .jz-auth .jz-auth-fields label>.h-12{background:#0f0f0f;border-color:#3a3a3a;}
+.cb-cust-dark .jz-auth .jz-auth-fields label>.h-12:focus-within{border-color:#FDD903;box-shadow:0 0 0 3px rgba(253,217,3,.2);}
+.cb-cust-dark .jz-auth .jz-auth-fields label:focus-within .text-slate-400:not(input):not(button){color:#FDD903;}
+.cb-cust-dark .jz-auth .jz-auth-submit{background:#FDD903;color:#111;}
+.cb-cust-dark .jz-auth .jz-auth-submit:hover{background:#ffe23d;}
+.cb-cust-dark .jz-auth-link{color:#f5f5f5;}
+.cb-cust-dark .jz-auth .jz-auth-submit:focus-visible,.cb-cust-dark .jz-auth-tabs button:focus-visible,.cb-cust-dark .jz-auth-link:focus-visible{outline-color:#f5f5f5;}
+@media (min-width:640px){
+ .jz-auth{align-items:center;justify-content:center;padding:32px 16px;background:var(--jz-c-page,#f5f5f5);}
+ .jz-auth-box{flex:none;max-width:440px;overflow:hidden;border-radius:26px;box-shadow:0 18px 50px -24px rgba(0,0,0,.28);}
+ .jz-auth-sheet{padding:28px 32px 28px;}
+}
+`;
+
   // ---------- Auth ----------
   function Auth() {
     const { login, signup, me, tr } = useApp();
@@ -51730,6 +51848,16 @@ const CustomerApp = (() => {
         );
         return;
       }
+      if (mode === "signup" && !/^0\d{8,9}$/.test(phoneLocal(f.phone))) {
+        failToast(
+          tr("Invalid phone number", "លេខទូរស័ព្ទមិនត្រឹមត្រូវ"),
+          tr(
+            "Please check your phone number, for example 69 245 537.",
+            "សូមពិនិត្យលេខទូរស័ព្ទឡើងវិញ ឧទាហរណ៍ 69 245 537។",
+          ),
+        );
+        return;
+      }
       setBusy(true);
       const t0 = Date.now();
       const e =
@@ -51792,81 +51920,56 @@ const CustomerApp = (() => {
             );
 
     return (
-      <div className="min-h-screen" style={FONT}>
-        <div className="max-w-md mx-auto pb-10">
-          {/* Header — same as the customer Home page */}
-          <header
-            className="sticky top-0 z-30 bg-white shadow-[0_2px_10px_-4px_rgba(15,40,90,.15)] px-4 pb-3.5 flex items-center justify-between"
-            style={{ paddingTop: "max(0.875rem, env(safe-area-inset-top))" }}
-          >
-            <div className="flex items-center min-w-0">
-              <BrandLockup brandName={brandName} brandLogo={brandLogo} />
+      <div className="jz-auth" style={FONT}>
+        <style>{AUTH_CSS}</style>
+        <div className="jz-auth-box">
+          <header className="jz-auth-top">
+            <div className="jz-auth-lang">
+              <LangBtn pill />
             </div>
-            <LangBtn pill />
+            {/^bt\b/i.test(brandName.trim()) ? (
+              <img
+                src={BT_LOGO_CLEAR}
+                width="460"
+                height="376"
+                alt={brandName}
+                className="jz-auth-logo"
+              />
+            ) : (
+              <>
+                {brandLogo && (
+                  <img
+                    src={brandLogo}
+                    alt=""
+                    className="mb-3 h-20 w-20 rounded-[20px] bg-white object-contain"
+                  />
+                )}
+                <p className="text-[24px] font-bold leading-tight">
+                  {brandName}
+                </p>
+              </>
+            )}
+            <p className="jz-auth-tag">
+              {tr(
+                "Buying and shipping from abroad",
+                "សេវាជួយទិញ & ដឹកជញ្ជូនទំនិញក្រៅប្រទេស",
+                "海外代购与运输服务",
+              )}
+            </p>
           </header>
 
-          {/* Greeting — same type scale as Home */}
-          <div className="px-4 pt-5 pb-1">
-            <h1 className="text-[26px] font-extrabold leading-tight text-[color:var(--jz-c-text,#14284b)]">
-              {tr(`Welcome to ${brandName}`, `សូមស្វាគមន៍មកកាន់ ${brandName}`)}
-            </h1>
-            <p className="text-slate-500">
-              {tr("Global to Your Door", "ដឹកជញ្ជូនដល់មាត់ទ្វារអ្នក")}
-            </p>
-          </div>
-
-          {/* Orange hero card — same style as Home "Total Shipments" */}
-          <div className="px-4 pt-4">
-            <div
-              className="relative overflow-hidden rounded-2xl text-slate-900 p-4 flex items-center gap-4 shadow-[0_10px_24px_-10px_rgba(230,180,0,.75)]"
-              style={{
-                background:
-                  "linear-gradient(135deg, #FFE45C 0%, #FFD43B 55%, #F7C500 100%)",
-              }}
-            >
-              <span className="pointer-events-none absolute -right-6 -top-8 w-28 h-28 rounded-full bg-white/25" />
-              <span className="pointer-events-none absolute right-10 -bottom-10 w-24 h-24 rounded-full bg-black/5" />
-              {brandLogo ? (
-                <img
-                  src={brandLogo}
-                  alt={`${brandName} logo`}
-                  className="relative w-16 h-16 rounded-2xl object-cover ring-2 ring-black/80 shrink-0"
-                />
-              ) : (
-                <span className="relative w-14 h-14 rounded-full bg-black/10 grid place-items-center shrink-0">
-                  <Package size={28} />
-                </span>
-              )}
-              <div className="relative flex-1">
-                <p className="text-base font-extrabold leading-tight">
-                  {tr("Customer Portal", "ផតថលអតិថិជន")}
-                </p>
-                <p className="mt-0.5 text-sm font-medium text-slate-800">
-                  {tr(
-                    "Track your shipments anytime, anywhere",
-                    "តាមដានទំនិញរបស់អ្នក គ្រប់ពេល គ្រប់ទីកន្លែង",
-                  )}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Form card — same white rounded card as Home */}
-          <Card className="relative mx-4 mt-4 p-5 sm:p-6">
+          <main className="jz-auth-sheet">
             {mode === "forgot" ? (
               <button
                 type="button"
                 onClick={() => switchMode("login")}
-                className="mb-4 -mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-blue-700 transition-colors"
+                className="-mt-1 inline-flex min-h-[40px] items-center gap-1.5 text-sm font-medium text-slate-500"
               >
                 <ArrowLeft size={16} />
                 {tr("Back to log in", "ត្រឡប់ទៅចូលគណនី")}
               </button>
             ) : (
-              <div
-                role="tablist"
-                className="mb-5 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
-              >
+              <div role="tablist" className="jz-auth-tabs">
                 {[
                   ["login", tr("Log In", "ចូលគណនី")],
                   ["signup", tr("Sign Up", "បង្កើតគណនី")],
@@ -51877,7 +51980,6 @@ const CustomerApp = (() => {
                     role="tab"
                     aria-selected={mode === m}
                     onClick={() => switchMode(m)}
-                    className={`h-10 rounded-lg text-sm font-semibold transition-all ${mode === m ? "bg-white text-blue-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}
                   >
                     {label}
                   </button>
@@ -51885,19 +51987,19 @@ const CustomerApp = (() => {
               </div>
             )}
 
-            <div className="mb-4">
-              <h2 className="font-bold text-xl text-slate-900 leading-tight">
+            <div className="mb-5 mt-6">
+              <h1 className="font-bold text-[22px] text-slate-900 leading-tight">
                 {heading}
-              </h2>
+              </h1>
               <p className="mt-1 text-sm text-slate-500">{sub}</p>
             </div>
 
-            <form onSubmit={go} noValidate className="space-y-4">
+            <form onSubmit={go} noValidate className="jz-auth-fields space-y-4">
               {mode === "signup" && (
                 <Field
                   icon={User}
                   label={tr("Full name", "ឈ្មោះពេញ")}
-                  ph={tr("Your full name", "ឈ្មោះពេញរបស់អ្នក")}
+                  ph={tr("Name", "ឈ្មោះ")}
                   v={f.name}
                   set={s("name")}
                   autoComplete="name"
@@ -51905,21 +52007,28 @@ const CustomerApp = (() => {
               )}
               {mode !== "forgot" && (
                 <Field
-                  icon={Phone}
+                  kh855
                   label={tr("Phone number", "លេខទូរស័ព្ទ")}
-                  ph="012 345 678"
+                  ph={tr("Phone", "លេខទូរស័ព្ទ")}
                   type="tel"
                   inputMode="tel"
                   autoComplete={mode === "login" ? "username" : "tel"}
                   v={mode === "signup" ? f.phone : f.id}
-                  set={s(mode === "signup" ? "phone" : "id")}
+                  set={(v) =>
+                    // +855 is already shown in front: drop it when pasted/autofilled.
+                    s(mode === "signup" ? "phone" : "id")(
+                      /^\s*(\+|00)\s*855/.test(v)
+                        ? v.replace(/^\s*(\+|00)\s*855\s*/, "")
+                        : v,
+                    )
+                  }
                 />
               )}
               {mode === "signup" && (
                 <Field
                   icon={Mail}
                   label={tr("Email (optional)", "អ៊ីមែល (មិនបង្ខំ)")}
-                  ph="name@example.com"
+                  ph={tr("Email", "អ៊ីមែល")}
                   type="email"
                   autoComplete="email"
                   v={f.email}
@@ -51946,11 +52055,11 @@ const CustomerApp = (() => {
               )}
 
               {mode === "login" && (
-                <div className="-mt-1 flex justify-end">
+                <div className="!mt-1.5 flex justify-end">
                   <button
                     type="button"
                     onClick={() => switchMode("forgot")}
-                    className="text-sm font-medium text-blue-700 hover:text-blue-800 transition-colors"
+                    className="jz-auth-link"
                   >
                     {tr("Forgot password?", "ភ្លេចលេខសម្ងាត់?")}
                   </button>
@@ -51986,14 +52095,14 @@ const CustomerApp = (() => {
               {notice && (
                 <div
                   role="status"
-                  className="cb-auth-rise flex items-start gap-2 rounded-xl bg-blue-50 px-3 py-2.5 text-[13px] text-blue-700"
+                  className="cb-auth-rise flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2.5 text-[13px] text-amber-800"
                 >
                   <Icons.Info size={15} className="mt-0.5 shrink-0" />
                   <span>{notice}</span>
                 </div>
               )}
 
-              <Btn type="submit" loading={busy}>
+              <Btn type="submit" loading={busy} className="jz-auth-submit">
                 {busy
                   ? tr("Please wait...", "សូមរង់ចាំ...")
                   : mode === "login"
@@ -52003,22 +52112,14 @@ const CustomerApp = (() => {
                       : tr("Send reset link", "ផ្ញើតំណកំណត់ឡើងវិញ")}
               </Btn>
             </form>
-          </Card>
 
-          <div className="mt-6 flex flex-col items-center gap-2 text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white/70 px-3.5 py-1.5 text-[11.5px] text-slate-500 shadow-sm">
-              <Icons.Code2 size={13} className="text-blue-600" />
-              <span>
-                Developed by{" "}
-                <span className="font-semibold tracking-tight text-slate-800">
-                  Thon KH
-                </span>
-              </span>
-            </div>
-            <div className="text-[10.5px] text-slate-400">
-              © 2026 All rights reserved.
-            </div>
-          </div>
+            <footer className="jz-auth-foot">
+              <p>
+                Developed by <b>Thon KH</b>
+              </p>
+              <p>© 2026 All rights reserved.</p>
+            </footer>
+          </main>
         </div>
       </div>
     );
@@ -55659,10 +55760,10 @@ const CustomerApp = (() => {
       "flex items-center justify-between gap-3 py-2.5 border-t border-slate-100 first:border-t-0";
     return (
       <Card className="p-5">
-        <h2 className="font-bold mb-3">
+        <CustSecHead icon={Icons.ClipboardList}>
           {tr("Order Information", "ព័ត៌មាន Order")}
-        </h2>
-        <div className="text-sm">
+        </CustSecHead>
+        <div className="jz-rows">
           {rows.filter(Boolean).map((r, i) => (
             <div key={i} className={rowCls}>
               <span className="text-slate-500 shrink-0">{r.label}</span>
@@ -55693,35 +55794,55 @@ const CustomerApp = (() => {
   }
 
   // ---------- Tracking (customer view: status + dates ONLY) ----------
+  // Remembered per order while the app is open, so opening an order again shows
+  // the receiving branch / dates at once and only refreshes them quietly.
+  // Keys start with the customer id. A null branch = still loading.
+  const shipDetailCache = new Map();
+  const airDetailCache = new Map();
+  const cachePut = (map, key, part) =>
+    map.set(key, { ...map.get(key), ...part });
+
   function Detail() {
     const { tk } = useParams();
     const { me, ships, wallet, payShipping, say, tr, branches } = useApp();
     const feat = useCustomerFeatures();
     const nav = useNavigate();
     const s = ships.find((x) => x.tk === tk);
-    const [khBranch, setKhBranch] = useState("");
-    const [infoShip, setInfoShip] = useState("");
+    const cacheKey = `${me?.id || ""}:${tk}`;
+    const cached = shipDetailCache.get(cacheKey);
+    const [khBranch, setKhBranch] = useState(cached?.khBranch ?? null);
+    const [infoShip, setInfoShip] = useState(cached?.infoShip || "");
     useEffect(() => {
       if (!supabase || !tk) return;
       let alive = true;
+      const known = shipDetailCache.get(cacheKey);
+      setKhBranch(known?.khBranch ?? null);
+      setInfoShip(known?.infoShip || "");
       (async () => {
         // Customers can't read packages directly (RLS) → RPC
         // customer_shipment_info (sql/part21). Falls back to the customer's
         // default address / branch, same as the Parse Link detail.
         let code = "";
+        let failed = false; // offline / error: keep the branch we already know
         try {
-          const { data } = await supabase.rpc("customer_shipment_info", {
+          const { data, error } = await supabase.rpc("customer_shipment_info", {
             p_tk: tk,
           });
+          if (error) failed = true;
           const r = Array.isArray(data) ? data[0] : data;
           code = r?.branch_code || "";
-          if (alive) setInfoShip(normShipMethod(r?.shipping_method || ""));
+          if (!error) {
+            const sm = normShipMethod(r?.shipping_method || "");
+            cachePut(shipDetailCache, cacheKey, { infoShip: sm });
+            if (alive) setInfoShip(sm);
+          }
         } catch (_e) {
+          failed = true;
           /* optional */
         }
         try {
           if (!code && me?.id) {
-            const { data: addrs } = await supabase
+            const { data: addrs, error } = await supabase
               .from("customer_addresses")
               .select("kh_branch_code,is_default")
               .eq("customer_id", me.id)
@@ -55729,19 +55850,25 @@ const CustomerApp = (() => {
               .order("is_default", { ascending: false })
               .order("created_at", { ascending: true })
               .limit(1);
+            if (error) failed = true;
             code = addrs?.[0]?.kh_branch_code || "";
           }
           if (!code && me?.id) {
-            const { data: cu } = await supabase
+            const { data: cu, error } = await supabase
               .from("customers")
               .select("default_kh_branch")
               .eq("id", me.id)
               .maybeSingle();
+            if (error) failed = true;
             code = cu?.default_kh_branch || "";
           }
         } catch (_e) {
+          failed = true;
           /* optional */
         }
+        const prev = shipDetailCache.get(cacheKey)?.khBranch;
+        if (failed && prev) return;
+        if (!failed) cachePut(shipDetailCache, cacheKey, { khBranch: code });
         if (alive) setKhBranch(code);
       })();
       return () => {
@@ -55751,7 +55878,7 @@ const CustomerApp = (() => {
     const [confirmPay, setConfirmPay] = useState(false);
     const [paying, setPaying] = useState(false);
     const [payErr, setPayErr] = useState("");
-    const [reached, setReached] = useState(null); // { "Inbound": iso, "Outbound": iso, ... }
+    const [reached, setReached] = useState(cached?.reached || null); // { "Inbound": iso, "Outbound": iso, ... }
     useEffect(() => {
       if (!supabase || !tk) return;
       supabase
@@ -55759,7 +55886,12 @@ const CustomerApp = (() => {
         .select("status, reached_at")
         .eq("tk", tk)
         .order("reached_at", { ascending: true })
-        .then(({ data }) => setReached(reachedTimes(data)));
+        .then(({ data, error }) => {
+          if (error && shipDetailCache.get(cacheKey)?.reached) return;
+          const times = reachedTimes(data);
+          if (!error) cachePut(shipDetailCache, cacheKey, { reached: times });
+          setReached(times);
+        });
     }, [tk]);
     if (!s)
       return (
@@ -55940,9 +56072,9 @@ const CustomerApp = (() => {
               @keyframes cbPulse{0%{box-shadow:0 0 0 0 rgba(37,99,235,.35)}70%{box-shadow:0 0 0 10px rgba(37,99,235,0)}100%{box-shadow:0 0 0 0 rgba(37,99,235,0)}}
               @media (prefers-reduced-motion: reduce){.cb-anim{animation:none!important;opacity:1!important;transform:none!important}}
             `}</style>
-            <h2 className="font-bold mb-4">
+            <CustSecHead icon={Icons.Truck}>
               {tr("Tracking Status", "ស្ថានភាពតាមដាន")}
-            </h2>
+            </CustSecHead>
             {trackSteps.map(([en, km, rk], i) => {
               const done = i < trackStep || trackStep === trackSteps.length - 1,
                 cur = i === trackStep && trackStep < trackSteps.length - 1;
@@ -56055,15 +56187,18 @@ const CustomerApp = (() => {
       branches,
     } = useApp();
     const nav = useNavigate();
-    const [khBranch, setKhBranch] = useState("");
+    const cacheKey = `${me?.id || ""}:${orderId}`;
+    const cached = airDetailCache.get(cacheKey);
+    const [khBranch, setKhBranch] = useState(cached?.khBranch ?? null);
     const [payBusy, setPayBusy] = useState(false);
     const [payError, setPayError] = useState("");
     const [payNonce, setPayNonce] = useState(0);
     const [row, setRow] = useState(
-      () => airShips.find((x) => x.order_id === orderId) || null,
+      () => airShips.find((x) => x.order_id === orderId) || cached?.row || null,
     );
-    const [history, setHistory] = useState([]);
-    const [loadingAir, setLoadingAir] = useState(true);
+    const [history, setHistory] = useState(cached?.history || []);
+    // Opened before: show it at once and refresh quietly, no skeleton.
+    const [loadingAir, setLoadingAir] = useState(!cached?.row);
     const [airImages, setAirImages] = useState(
       () => cachedAirImages(row?.id) || [],
     );
@@ -56083,14 +56218,17 @@ const CustomerApp = (() => {
           if (alive && data) {
             found = normalizeAirRow(data);
             setRow(found);
+            cachePut(airDetailCache, cacheKey, { row: found });
           }
           if (found?.id) {
-            const { data: h } = await supabase
+            const { data: h, error: hErr } = await supabase
               .from("air_order_history")
               .select("*")
               .eq("air_order_id", found.id)
               .order("created_at", { ascending: true });
-            if (alive) setHistory(h || []);
+            if (!hErr) cachePut(airDetailCache, cacheKey, { history: h || [] });
+            if (alive && !(hErr && airDetailCache.get(cacheKey)?.history))
+              setHistory(h || []);
             // Images are optional and never block the page.
             const imgs = await loadAirImages(found.id);
             if (alive) setAirImages(imgs);
@@ -56120,20 +56258,23 @@ const CustomerApp = (() => {
       let alive = true;
       (async () => {
         let code = row?.kh_branch_code || "";
+        let failed = false; // offline / error: keep the branch we already know
         try {
           if (!code && row?.customer_address_id) {
-            const { data: ad } = await supabase
+            const { data: ad, error } = await supabase
               .from("customer_addresses")
               .select("kh_branch_code")
               .eq("id", row.customer_address_id)
               .maybeSingle();
+            if (error) failed = true;
             code = ad?.kh_branch_code || "";
           }
           if (code) {
+            cachePut(airDetailCache, cacheKey, { khBranch: code });
             if (alive) setKhBranch(code);
             return;
           }
-          const { data: addrs } = await supabase
+          const { data: addrs, error: addrErr } = await supabase
             .from("customer_addresses")
             .select("kh_branch_code,is_default")
             .eq("customer_id", me.id)
@@ -56141,18 +56282,22 @@ const CustomerApp = (() => {
             .order("is_default", { ascending: false })
             .order("created_at", { ascending: true })
             .limit(1);
+          if (addrErr) failed = true;
           code = addrs?.[0]?.kh_branch_code || "";
           if (!code) {
-            const { data: cu } = await supabase
+            const { data: cu, error } = await supabase
               .from("customers")
               .select("default_kh_branch")
               .eq("id", me.id)
               .maybeSingle();
+            if (error) failed = true;
             code = cu?.default_kh_branch || "";
           }
         } catch (_e) {
-          code = "";
+          failed = true;
         }
+        if (failed && airDetailCache.get(cacheKey)?.khBranch) return;
+        if (!failed) cachePut(airDetailCache, cacheKey, { khBranch: code });
         if (alive) setKhBranch(code);
       })();
       return () => {
@@ -56279,9 +56424,9 @@ const CustomerApp = (() => {
           />
 
           <Card className="p-5">
-            <h2 className="font-bold mb-3">
+            <CustSecHead icon={Icons.ClipboardList}>
               {tr("Order Information", "ព័ត៌មាន Order")}
-            </h2>
+            </CustSecHead>
             {(() => {
               const copy = (v, l) => {
                 try {
@@ -56379,10 +56524,10 @@ const CustomerApp = (() => {
           })()}
 
           <Card className="p-5">
-            <h2 className="font-bold mb-3">
+            <CustSecHead icon={Icons.ReceiptText}>
               {tr("Order Price Information", "ព័ត៌មានតម្លៃ Order")}
-            </h2>
-            <div className="space-y-2 text-sm">
+            </CustSecHead>
+            <div className="jz-rows">
               <CnPriceRow
                 label={tr("Quantity", "ចំនួន")}
                 value={`${qtyTotal} ${tr("Items", "មុខ")}`}
@@ -56492,9 +56637,9 @@ const CustomerApp = (() => {
           {/* Like Parse Link: the status timeline shows once the order is paid. */}
           {!waiting && (
             <Card className="p-5">
-              <h2 className="font-bold mb-4">
+              <CustSecHead icon={Icons.Truck}>
                 {tr("Order status", "ស្ថានភាពការបញ្ជាទិញ")}
-              </h2>
+              </CustSecHead>
               <div className="mb-4">
                 <AirCustomerBadge status={airDisplayStatus(row)} />
               </div>
@@ -56513,16 +56658,15 @@ const CustomerApp = (() => {
 
           {row.payment_status && (
             <Card className="p-5">
-              <h2 className="font-bold mb-3 flex items-center gap-2">
-                <Icons.Wallet size={18} className="text-blue-600" />
+              <CustSecHead icon={Icons.Wallet}>
                 {tr("Order Payment", "ការបង់ប្រាក់ Order")}
-              </h2>
+              </CustSecHead>
               {!waiting && (
                 <div className="mb-3">
                   <CnPaymentBadge status={row.payment_status} />
                 </div>
               )}
-              <div className="space-y-1.5 text-sm">
+              <div className="jz-rows">
                 <div className="flex justify-between gap-3 py-1">
                   <span className="text-slate-500">
                     {tr("Order total", "ប្រាក់សរុប Order")}
@@ -59573,7 +59717,7 @@ const CustomerApp = (() => {
                     )}
                   </div>
                   <p className="text-sm font-medium">{a.name}</p>
-                  <p className="text-xs text-slate-500">{a.phone}</p>
+                  <p className="text-xs text-slate-500">{fmtPhone(a.phone)}</p>
                   <p className="text-xs text-slate-500 mt-1">
                     {[a.addr, a.commune, a.district, a.province]
                       .filter(Boolean)
@@ -61513,7 +61657,7 @@ const CustomerApp = (() => {
     const loyalty = useLoyalty();
     const info = [
       [tr("Full Name", "ឈ្មោះពេញ"), me.name],
-      [tr("Phone Number", "លេខទូរស័ព្ទ"), me.phone],
+      [tr("Phone Number", "លេខទូរស័ព្ទ"), fmtPhone(me.phone)],
       [tr("Email", "អ៊ីមែល"), me.email || "—"],
       [
         tr("Gender", "ភេទ"),
@@ -61697,7 +61841,7 @@ const CustomerApp = (() => {
             >
               {me.name}
             </button>
-            {me.phone && <p className="jz-pf-phone">{me.phone}</p>}
+            {me.phone && <p className="jz-pf-phone">{fmtPhone(me.phone)}</p>}
             <div className="jz-pf-chips">
               <button
                 type="button"
@@ -61929,7 +62073,12 @@ const CustomerApp = (() => {
               setEditOpen(true),
             )}
             {field(tr("Email", "អ៊ីមែល"), me.email, () => setEditOpen(true))}
-            {field(tr("Phone Number", "លេខទូរស័ព្ទ"), me.phone, null, true)}
+            {field(
+              tr("Phone Number", "លេខទូរស័ព្ទ"),
+              fmtPhone(me.phone),
+              null,
+              true,
+            )}
           </div>
           <div className={`${card} mt-3`}>
             {row(
@@ -63958,10 +64107,10 @@ const CustomerApp = (() => {
 
           {(row.order_type !== "direct" || shipFees.length > 0) && (
             <Card className="p-5">
-              <h2 className="font-bold mb-3">
+              <CustSecHead icon={Icons.ReceiptText}>
                 {tr("Order Price Information", "ព័ត៌មានតម្លៃ Order")}
-              </h2>
-              <div className="space-y-2 text-sm">
+              </CustSecHead>
+              <div className="jz-rows">
                 <CnPriceRow
                   label={tr("Quantity", "ចំនួន")}
                   value={`${priceQty} ${tr("Items", "មុខ")}`}
@@ -64118,9 +64267,9 @@ const CustomerApp = (() => {
               workflow timeline becomes visible after the customer has paid. */}
           {!waitingPayment && (
             <Card className="p-5">
-              <h2 className="font-bold mb-4">
+              <CustSecHead icon={Icons.Truck}>
                 {tr("Order status", "ស្ថានភាពការបញ្ជាទិញ")}
-              </h2>
+              </CustSecHead>
               <div className="mb-4">
                 {/* Same customer-facing name as the timeline below. */}
                 <CnCustomerBadge
@@ -64145,10 +64294,9 @@ const CustomerApp = (() => {
 
           {row.order_type !== "direct" && (
             <Card className="p-5">
-              <h2 className="font-bold mb-3 flex items-center gap-2">
-                <Icons.Wallet size={18} className="text-blue-600" />
+              <CustSecHead icon={Icons.Wallet}>
                 {tr("Order Payment", "ការបង់ប្រាក់ Order")}
-              </h2>
+              </CustSecHead>
               {!waitingPayment && (
                 <div className="mb-3">
                   {cnIsCancelledUnpaid(row) ? null : String(
@@ -64166,7 +64314,7 @@ const CustomerApp = (() => {
                   )}
                 </div>
               )}
-              <div className="space-y-1.5 text-sm">
+              <div className="jz-rows">
                 <div className="flex justify-between gap-3 py-1">
                   <span className="text-slate-500">
                     {tr("Order total", "ប្រាក់សរុប Order")}
@@ -66717,7 +66865,9 @@ function CustomerChatPage({ embedded = false, tr: trProp } = {}) {
       const { data: cs } = await supabase
         .from("customers")
         .select("id,name,customer_code,phone,avatar_url")
-        .or(`name.ilike.%${s}%,customer_code.ilike.%${s}%,phone.ilike.%${s}%`)
+        .or(
+          `name.ilike.%${s}%,customer_code.ilike.%${s}%,phone.ilike.%${phoneLike(s)}%`,
+        )
         .limit(8);
       const have = new Set((data || []).map((r) => r.customer_id));
       setMore((cs || []).filter((c) => !have.has(c.id)));
@@ -67085,7 +67235,7 @@ function CustomerChatPage({ embedded = false, tr: trProp } = {}) {
                         {c.name}
                       </span>
                       <span className="block text-[11px] text-slate-400">
-                        {c.customer_code} · {c.phone}
+                        {c.customer_code} · {fmtPhone(c.phone)}
                       </span>
                     </span>
                     <ChatIc.Plus size={18} className="text-slate-400" />
@@ -67132,7 +67282,7 @@ function CustomerChatPage({ embedded = false, tr: trProp } = {}) {
                         r && "last_seen_at" in r
                           ? chatSeenText(r.last_seen_at, tr)
                           : "";
-                      return [seen, sel?.customer_code, sel?.phone]
+                      return [seen, sel?.customer_code, fmtPhone(sel?.phone)]
                         .filter(Boolean)
                         .join(" · ");
                     })()}
@@ -67148,7 +67298,7 @@ function CustomerChatPage({ embedded = false, tr: trProp } = {}) {
                 </button>
                 {sel?.phone && (
                   <a
-                    href={`tel:${String(sel.phone).replace(/[^\d+]/g, "")}`}
+                    href={`tel:${String(fmtPhone(sel.phone)).replace(/[^\d+]/g, "")}`}
                     className="grid h-9 w-9 place-items-center rounded-full text-emerald-600 hover:bg-emerald-50"
                     title={tr("Call", "ហៅទូរស័ព្ទ")}
                   >
@@ -67443,7 +67593,7 @@ function ChatBroadcastModal({ onClose, tr }) {
                       </span>
                       <span className="block text-[11px] text-slate-400">
                         {r.customer_code}
-                        {r.phone ? ` · ${r.phone}` : ""}
+                        {r.phone ? ` · ${fmtPhone(r.phone)}` : ""}
                       </span>
                     </span>
                   </label>
@@ -73779,7 +73929,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
               <span className="text-slate-500"> · {customer.name}</span>
               {customer.phone && (
                 <span className="block text-xs text-slate-400 mt-0.5">
-                  {customer.phone}
+                  {fmtPhone(customer.phone)}
                 </span>
               )}
             </span>
@@ -73827,7 +73977,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
                         </b>
                         {c.phone && (
                           <span className="text-xs text-slate-400">
-                            {c.phone}
+                            {fmtPhone(c.phone)}
                           </span>
                         )}
                       </div>
@@ -78712,22 +78862,35 @@ async function loadCustomerTkCoverBatch(list) {
 
 // Customer: grid of photos taken by the warehouse; tap one to see it large.
 // images = null while loading.
+// Heading row of a customer detail card: title + yellow corner icon.
+function CustSecHead({ icon: I, children, extra }) {
+  return (
+    <div className="jz-sec-head">
+      <h2>{children}</h2>
+      {extra}
+      <span className="jz-sec-ic" aria-hidden="true">
+        <I size={20} strokeWidth={1.9} />
+      </span>
+    </div>
+  );
+}
 function CustomerPhotosCard({ images, tk = "", hint = 0, tr, Card }) {
   const [viewer, setViewer] = useState(null); // index of the opened photo
   const n = images ? images.length : hint;
   return (
     <Card className="p-5">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="font-bold inline-flex items-center gap-2">
-          <Icons.Image size={18} className="text-blue-600" />
-          <span>{tr("Product Photos", "រូបភាពទំនិញ")}</span>
-        </h2>
-        {n > 0 && (
-          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700">
-            {n}
-          </span>
-        )}
-      </div>
+      <CustSecHead
+        icon={Icons.Image}
+        extra={
+          n > 0 && (
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600">
+              {n}
+            </span>
+          )
+        }
+      >
+        {tr("Product Photos", "រូបភាពទំនិញ")}
+      </CustSecHead>
       {tk && <p className="mt-0.5 text-xs text-slate-500">TK {tk}</p>}
       {images && !images.length ? (
         <p className="mt-2 text-sm text-slate-500">
@@ -78904,6 +79067,7 @@ function CustomerWarehouseCard({
   showEmpty = false,
   shipMethod = "",
 }) {
+  const pending = code === null; // still loading: grey bar, not "Not set yet"
   const c = String(code || "").trim();
   const sm = normShipMethod(shipMethod);
   if (!c && !showEmpty && !sm) return null;
@@ -78914,42 +79078,45 @@ function CustomerWarehouseCard({
   const sub = [b?.district, b?.province].filter(Boolean).join(", ");
   return (
     <Card className="p-5 relative overflow-hidden">
-      <span className="absolute top-0 right-0 w-14 h-12 rounded-bl-3xl bg-rose-400 text-white grid place-items-center">
-        <Icons.MapPin size={20} />
-      </span>
-      <h2 className="font-bold text-slate-900">
+      <CustSecHead icon={Icons.MapPin}>
         {tr("Warehouse Information", "ព័ត៌មានឃ្លាំង")}
-      </h2>
-      <div className="mt-4 pt-3 border-t border-slate-100 flex items-start justify-between gap-3 text-sm">
-        <span className="text-slate-700 shrink-0">
-          {tr("Branch Receiving Goods", "សាខាទទួលទំនិញ")}
-        </span>
-        <span className="text-right font-bold text-slate-900 break-words min-w-0">
-          {name}
-          {sub && (
-            <span className="block text-xs font-normal text-slate-500 mt-0.5">
-              {sub}
-            </span>
-          )}
-        </span>
-      </div>
-      {sm && (
-        <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between gap-3 text-sm">
-          <span className="text-slate-700">
-            {tr("Shipping Method", "វិធីសាស្ត្រដឹកជញ្ជូន")}
+      </CustSecHead>
+      <div className="jz-rows">
+        <div>
+          <span className="text-slate-700 shrink-0">
+            {tr("Branch Receiving Goods", "សាខាទទួលទំនិញ")}
           </span>
-          <span className="flex items-center gap-2 font-bold text-slate-900">
-            <ShipMethodIcon m={sm} size={24} className="text-indigo-700" />
-            {
-              {
-                Land: tr("By Land", "ផ្លូវគោក"),
-                Sea: tr("By Sea", "ផ្លូវទឹក"),
-                Air: tr("By Air", "ផ្លូវអាកាស"),
-              }[sm]
-            }
+          <span className="text-right font-bold text-slate-900 break-words min-w-0">
+            {pending ? (
+              <span className="block h-4 w-28 rounded bg-slate-200/70 animate-pulse" />
+            ) : (
+              name
+            )}
+            {sub && (
+              <span className="block text-xs font-normal text-slate-500 mt-0.5">
+                {sub}
+              </span>
+            )}
           </span>
         </div>
-      )}
+        {sm && (
+          <div>
+            <span className="text-slate-700">
+              {tr("Shipping Method", "វិធីសាស្ត្រដឹកជញ្ជូន")}
+            </span>
+            <span className="flex items-center gap-2 font-bold text-slate-900">
+              <ShipMethodIcon m={sm} size={24} className="text-indigo-700" />
+              {
+                {
+                  Land: tr("By Land", "ផ្លូវគោក"),
+                  Sea: tr("By Sea", "ផ្លូវទឹក"),
+                  Air: tr("By Air", "ផ្លូវអាកាស"),
+                }[sm]
+              }
+            </span>
+          </div>
+        )}
+      </div>
     </Card>
   );
 }
@@ -78996,16 +79163,18 @@ function CnProductInfoCard({ row, images, loading, tr, Card }) {
   };
   return (
     <Card className="p-5">
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="font-bold">
-          {tr("Product Information", "ព័ត៌មានផលិតផល")}
-        </h2>
-        {itemRows.length > 1 && (
-          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700">
-            {itemRows.length} {tr("items", "មុខទំនិញ")}
-          </span>
-        )}
-      </div>
+      <CustSecHead
+        icon={Icons.ShoppingCart}
+        extra={
+          itemRows.length > 1 && (
+            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600">
+              {itemRows.length} {tr("items", "មុខទំនិញ")}
+            </span>
+          )
+        }
+      >
+        {tr("Product Information", "ព័ត៌មានផលិតផល")}
+      </CustSecHead>
       {(row.shop_name || row.platform) && (
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs">
           <Icons.ShoppingCart size={14} className="text-blue-600" />
@@ -79861,7 +80030,7 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
               <span className="text-slate-500"> · {customer.name}</span>
               {customer.phone && (
                 <span className="block text-xs text-slate-400 mt-0.5">
-                  {customer.phone}
+                  {fmtPhone(customer.phone)}
                 </span>
               )}
             </span>
@@ -79909,7 +80078,7 @@ function CnOrderCreateModal({ open, onClose, onSaved }) {
                         </b>
                         {c.phone && (
                           <span className="text-xs text-slate-400">
-                            {c.phone}
+                            {fmtPhone(c.phone)}
                           </span>
                         )}
                       </div>
@@ -90559,7 +90728,7 @@ async function loadMergeSummary(c) {
     cn: cn.count ?? 0,
     air: air.count ?? 0,
     balance: Number(cust.data?.balance) || 0,
-    phone: cust.data?.phone || c.phone || "",
+    phone: fmtPhone(cust.data?.phone || c.phone || ""),
     status: cust.data?.status || "",
     created: cust.data?.created_at || null,
     points: Number(pts.data?.balance) || 0,
@@ -99618,7 +99787,9 @@ const boSalesDateCell = (v) => (
 const boSalesCustCell = (r) => (
   <div>
     {boCustCell(r)}
-    {r.phone && <div className="text-xs text-ink-600/80">{r.phone}</div>}
+    {r.phone && (
+      <div className="text-xs text-ink-600/80">{fmtPhone(r.phone)}</div>
+    )}
   </div>
 );
 // No service badge here: the tab already says which service it is.
@@ -99973,7 +100144,7 @@ function boSalesCfg(service, view) {
           ],
     csvRow: (r) => {
       const c = tkCustomerParts(r);
-      const cust = [fmtCustomerId(c.id), c.name, r.phone || ""];
+      const cust = [fmtCustomerId(c.id), c.name, fmtPhone(r.phone || "")];
       const totals = [
         size(r),
         ...(parse ? [boN(r.ship_fee)] : []),
@@ -101807,7 +101978,7 @@ function CustomerUpdateModal({ row, onClose, onSaved }) {
   const [f, setF] = useState({
     name: row.name || "",
     email: row.email || "",
-    phone: row.phone || "",
+    phone: fmtPhone(row.phone),
     address: row.address || "",
     category: row.category_id ?? null,
   });
@@ -101818,8 +101989,13 @@ function CustomerUpdateModal({ row, onClose, onSaved }) {
     const v = e.target.value;
     setF((p) => ({ ...p, [k]: v }));
   };
-  const phoneChanged =
-    f.phone.replace(/\D/g, "") !== String(row.phone || "").replace(/\D/g, "");
+  // Same number in another form (069... / +85569...) is not a change.
+  const phoneOut =
+    phoneLocal(f.phone) === phoneLocal(row.phone) ||
+    f.phone.trim() === fmtPhone(row.phone)
+      ? row.phone || ""
+      : phoneLocal(f.phone);
+  const phoneChanged = phoneOut !== (row.phone || "");
   async function submit(e) {
     e?.preventDefault?.();
     if (busy) return;
@@ -101835,7 +102011,7 @@ function CustomerUpdateModal({ row, onClose, onSaved }) {
       p_code: String(row.id),
       p_name: f.name.trim(),
       p_email: f.email.trim(),
-      p_phone: f.phone.trim(),
+      p_phone: phoneOut,
       p_address: f.address.trim(),
       p_category: f.category,
     });
@@ -101850,7 +102026,7 @@ function CustomerUpdateModal({ row, onClose, onSaved }) {
     onSaved?.({
       name: f.name.trim(),
       email: f.email.trim() || null,
-      phone: f.phone.trim() || null,
+      phone: phoneOut || null,
       address: f.address.trim() || null,
       category_id: f.category,
     });
@@ -104484,7 +104660,7 @@ function TopUpModal({ customer, onClose, onDone }) {
               </div>
               {customer.phone && (
                 <div className="text-xs font-medium text-slate-500">
-                  {customer.phone}
+                  {fmtPhone(customer.phone)}
                 </div>
               )}
             </div>
@@ -104664,7 +104840,7 @@ function invoiceHtml({ company, customer, rows, issuedBy, when }) {
 <div class="cust">
   <div><b>UID:</b> ${e(customer.code)}</div>
   <div><b>Name:</b> ${e(customer.name)}</div>
-  <div><b>Phone Number:</b> ${e(customer.phone)}</div>
+  <div><b>Phone Number:</b> ${e(fmtPhone(customer.phone))}</div>
   <div><b>Total Order:</b> ${rows.length}</div>
 </div>
 <table>
@@ -104725,7 +104901,7 @@ function shipmentInvoiceHtml({ company, customer, rows, issuedBy, when }) {
 .top{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px 16px;margin-bottom:22px}.top>h1{grid-row:2;grid-column:1/-1;padding-top:14px;border-top:3px solid #FDD803}.logo img{max-height:60px;max-width:200px;object-fit:contain}.logo b{font-size:20px}.top h1{font-size:22px;font-weight:600;margin:0;text-align:center}.meta{text-align:right;line-height:1.55}.cust{line-height:1.8;margin-bottom:16px;font-size:15px}
 table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:12px}th,td{border:1px solid #9aa3b5;padding:8px 5px;text-align:center;vertical-align:middle;overflow-wrap:anywhere}th{background:#f1f3f6;font-weight:700}.total{text-align:right;font-weight:700;padding-right:14px}.sum{font-weight:700}.sign{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;margin-top:34px;font-size:14px;font-weight:600}.sign div{padding-bottom:48px}.line{border-top:1px solid #d5d9e0;margin-top:18px}
 </style></head><body><div class="top"><div class="logo">${brandPrintLockup(company, e)}</div><h1>Shipment Invoice</h1><div class="meta"><div><b>Date:</b> ${e(when)}</div><div><b>Issued By:</b> ${e(issuedBy)}</div></div></div>
-<div class="cust"><div><b>Customer ID:</b> ${e(fmtCustomerId(customer.code))}</div><div><b>Customer Name:</b> ${e(customer.name)}</div><div><b>Phone Number:</b> ${e(customer.phone)}</div><div><b>Total Order:</b> ${rows.length}</div></div>
+<div class="cust"><div><b>Customer ID:</b> ${e(fmtCustomerId(customer.code))}</div><div><b>Customer Name:</b> ${e(customer.name)}</div><div><b>Phone Number:</b> ${e(fmtPhone(customer.phone))}</div><div><b>Total Order:</b> ${rows.length}</div></div>
 <table><colgroup><col style="width:6%"><col style="width:20%"><col style="width:26%"><col style="width:10%"><col style="width:19%"><col style="width:19%"></colgroup><tr><th>#</th><th>Order ID</th><th>Tracking Number</th><th>Qty</th><th>Shipping Fee (USD)</th><th>Total (USD)</th></tr>
 ${body}<tr><td colspan="5" class="total">Total Amount</td><td class="sum">${usd(grand)}</td></tr></table><div class="sign"><div>Customer Signature</div><div>Employee Signature</div><div>Authorized Signature</div></div><div class="line"></div></body></html>`;
 }
@@ -104899,7 +105075,7 @@ function airInvoiceHtml({ company, customer, rows, issuedBy, when }) {
 <div class="cust">
   <div><b>Customer ID:</b> ${e(fmtCustomerId(customer.code))}</div>
   <div><b>Customer Name:</b> ${e(customer.name)}</div>
-  <div><b>Phone Number:</b> ${e(customer.phone)}</div>
+  <div><b>Phone Number:</b> ${e(fmtPhone(customer.phone))}</div>
   <div><b>Total Order:</b> ${rows.length}</div>
 </div>
 <table>
@@ -105151,7 +105327,7 @@ function cnInvoiceHtml({
 .top{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px 16px;margin-bottom:22px}.top>h1{grid-row:2;grid-column:1/-1;padding-top:14px;border-top:3px solid #FDD803}.logo img{max-height:60px;max-width:200px;object-fit:contain}.logo b{font-size:20px}.top h1{font-size:22px;font-weight:600;margin:0;text-align:center}.meta{text-align:right;line-height:1.55}.cust{line-height:1.8;margin-bottom:16px;font-size:15px}
 table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:12px}th,td{border:1px solid #9aa3b5;padding:8px 5px;text-align:center;vertical-align:middle;overflow-wrap:anywhere}th{background:#f1f3f6;font-weight:700}.left{text-align:left}.total{text-align:right;font-weight:700;padding-right:14px}.sum{font-weight:700}.sign{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;margin-top:34px;font-size:14px;font-weight:600}.sign div{padding-bottom:48px}.line{border-top:1px solid #d5d9e0;margin-top:18px}
 </style></head><body><div class="top"><div class="logo">${brandPrintLockup(company, e)}</div><h1>${e(title)}</h1><div class="meta"><div><b>Date:</b> ${e(when)}</div><div><b>Issued By:</b> ${e(issuedBy)}</div></div></div>
-<div class="cust"><div><b>Customer ID:</b> ${e(fmtCustomerId(customer.code))}</div><div><b>Customer Name:</b> ${e(customer.name)}</div><div><b>Phone Number:</b> ${e(customer.phone)}</div><div><b>Total Order:</b> ${orders.length}</div></div>
+<div class="cust"><div><b>Customer ID:</b> ${e(fmtCustomerId(customer.code))}</div><div><b>Customer Name:</b> ${e(customer.name)}</div><div><b>Phone Number:</b> ${e(fmtPhone(customer.phone))}</div><div><b>Total Order:</b> ${orders.length}</div></div>
 <table><colgroup>${widths.map((w) => `<col style="width:${w}%">`).join("")}</colgroup><tr>${head}</tr>
 ${rowsHtml}<tr><td colspan="${widths.length - 1}" class="total">Total Amount</td><td class="sum">${usd(grand)}</td></tr></table><div class="sign"><div>Customer Signature</div><div>Employee Signature</div><div>Authorized Signature</div></div><div class="line"></div></body></html>`;
 }
@@ -105596,7 +105772,7 @@ function RequestShipPayModal({
             pkg.customer || "—"
           ),
         )}
-        {row("Phone Number", cust?.phone || "—")}
+        {row("Phone Number", fmtPhone(cust?.phone) || "—")}
       </div>
       <h4 className="font-display font-bold text-sm text-ink-900 mb-2">
         Payment Options
@@ -107922,7 +108098,11 @@ function StaffDetailPage() {
                 />
               )}
               {row.phone && (
-                <CdContactRow icon="Phone" label="Phone" value={row.phone} />
+                <CdContactRow
+                  icon="Phone"
+                  label="Phone"
+                  value={fmtPhone(row.phone)}
+                />
               )}
               <div className="py-2">
                 <CdRow
@@ -108119,7 +108299,7 @@ function CustomerQuickView({ row, onClose }) {
   const activeAir = airs.filter(
     (o) => !AIR_ORDER_TERMINAL_STATUSES.has(canonicalAirStatus(o.status)),
   ).length;
-  const phoneNo = cust?.phone || row.phone || "";
+  const phoneNo = fmtPhone(cust?.phone || row.phone || "");
   const fullHref = `/customers/${encodeURIComponent(row.id)}`;
   const dash = loading ? "…" : "—";
 
@@ -108285,10 +108465,10 @@ function CustomerQuickView({ row, onClose }) {
               <div className="flex items-center gap-3 px-4 py-3">
                 <Icons.Phone size={15} className="shrink-0 text-slate-400" />
                 <HoverCopy
-                  value={cust?.phone || row.phone || ""}
+                  value={fmtPhone(cust?.phone || row.phone || "")}
                   label="Copy phone number"
                 >
-                  <span>{cust?.phone || row.phone || "—"}</span>
+                  <span>{fmtPhone(cust?.phone || row.phone) || "—"}</span>
                 </HoverCopy>
               </div>
               <div className="flex items-center gap-3 px-4 py-3">
@@ -110262,10 +110442,10 @@ function CustomerDetailPage() {
                 <CdContactRow
                   icon="Phone"
                   label="Phone"
-                  value={cust.phone}
+                  value={fmtPhone(cust.phone)}
                   href={
                     cust.phone
-                      ? `tel:${String(cust.phone).replace(/[^\d+]/g, "")}`
+                      ? `tel:${String(fmtPhone(cust.phone)).replace(/[^\d+]/g, "")}`
                       : ""
                   }
                   actionIcon="PhoneCall"
@@ -110489,7 +110669,7 @@ function WalletTopUpCreateModal({ onClose, onDone, initialCustomer = null }) {
       if (searchType === "id")
         query = query.ilike("customer_code", `%${safe}%`);
       else if (searchType === "name") query = query.ilike("name", `%${safe}%`);
-      else query = query.ilike("phone", `%${safe}%`);
+      else query = query.ilike("phone", `%${phoneLike(safe)}%`);
       const { data, error } = await query.limit(8);
       if (my !== reqId.current) return;
       setResults(error ? [] : data || []);
@@ -110562,7 +110742,7 @@ function WalletTopUpCreateModal({ onClose, onDone, initialCustomer = null }) {
                   {fmtCustomerId(customer.customer_code)} · {customer.name}
                 </div>
                 <div className="text-xs font-medium text-slate-500">
-                  {customer.phone || "No phone"} · Balance{" "}
+                  {fmtPhone(customer.phone) || "No phone"} · Balance{" "}
                   <b className="text-slate-800">
                     {moneyS(customer.balance || 0)}
                   </b>
@@ -110651,7 +110831,7 @@ function WalletTopUpCreateModal({ onClose, onDone, initialCustomer = null }) {
                           {fmtCustomerId(c.customer_code)} · {c.name}
                         </span>
                         <span className="block text-xs font-medium text-slate-400">
-                          {c.phone || "No phone"}
+                          {fmtPhone(c.phone) || "No phone"}
                         </span>
                       </span>
                       <span className="ml-3 text-xs font-bold text-slate-600">
@@ -111452,7 +111632,7 @@ function LoyaltyAdjustModal({ initialCustomer = null, onClose, onDone }) {
         .from("customers")
         .select("id, customer_code, name, phone")
         .or(
-          `customer_code.ilike.%${safe}%,name.ilike.%${safe}%,phone.ilike.%${safe}%`,
+          `customer_code.ilike.%${safe}%,name.ilike.%${safe}%,phone.ilike.%${phoneLike(safe)}%`,
         )
         .limit(8);
       if (my !== reqId.current) return;
@@ -111543,7 +111723,7 @@ function LoyaltyAdjustModal({ initialCustomer = null, onClose, onDone }) {
                       {fmtCustomerId(c.customer_code)} · {c.name}
                     </span>
                     <span className="block text-xs font-medium normal-case text-slate-400">
-                      {c.phone || "No phone"}
+                      {fmtPhone(c.phone) || "No phone"}
                     </span>
                   </button>
                 ))}
@@ -111942,7 +112122,7 @@ function CvCustomerSearch({ onPick }) {
                     {fmtCustomerId(c.customer_code)} · {c.name}
                   </span>
                   <span className="block text-xs font-medium text-slate-500">
-                    {c.phone || "No phone"}
+                    {fmtPhone(c.phone) || "No phone"}
                   </span>
                 </button>
               ))}
@@ -112170,7 +112350,7 @@ function CustomerValueModal({
                   {[
                     ["Customer ID", fmtCustomerId(who.code)],
                     ["Name", who.name || "—"],
-                    ["Phone", who.phone || "—"],
+                    ["Phone", fmtPhone(who.phone) || "—"],
                     ["Paid amount", cvMoney(listed?.amount)],
                   ].map(([l, v]) => (
                     <div key={l} className="min-w-0">
@@ -112304,7 +112484,7 @@ function CustomerValuePage() {
     (r) =>
       (!levelF || String(r.level_id) === levelF) &&
       (!q ||
-        [r.customer_code, r.name, r.phone]
+        [r.customer_code, r.name, phoneKeys(r.phone)]
           .filter(Boolean)
           .some((v) => String(v).toLowerCase().includes(q))),
   );
@@ -112501,7 +112681,7 @@ function CustomerValuePage() {
                           {r.name || "—"}
                           {r.phone && (
                             <div className="mt-0.5 text-xs font-medium text-slate-600">
-                              {r.phone}
+                              {fmtPhone(r.phone)}
                             </div>
                           )}
                         </td>
@@ -112693,7 +112873,7 @@ function LoyaltyPage() {
   const q = search.trim().toLowerCase();
   const match = (c, ...extra) =>
     !q ||
-    [c?.customer_code, c?.name, c?.phone, ...extra]
+    [c?.customer_code, c?.name, phoneKeys(c?.phone), ...extra]
       .filter(Boolean)
       .some((v) => String(v).toLowerCase().includes(q));
 
@@ -114726,7 +114906,7 @@ function DevicesPage() {
           ? [r.ip_address]
           : field === "model"
             ? [r.model]
-            : [c.customer_code, c.name, c.phone];
+            : [c.customer_code, c.name, phoneKeys(c.phone)];
       return hay.some((v) =>
         String(v || "")
           .toLowerCase()
@@ -116394,7 +116574,7 @@ function PaymentGatewayDetailPage() {
               ),
             ),
             row("Name", c?.name || "—"),
-            row("Phone", c?.phone || "—"),
+            row("Phone", fmtPhone(c?.phone) || "—"),
             row("Current wallet balance", c ? moneyS(c.balance) : "—"),
           ])}
           {card("Wallet Information", [
@@ -117468,7 +117648,7 @@ function PaymentsPage() {
             <div className="text-xs font-semibold text-emerald-700">
               Customer
             </div>
-            <div className="text-slate-700">{r._c?.phone || "—"}</div>
+            <div className="text-slate-700">{fmtPhone(r._c?.phone) || "—"}</div>
           </div>
         ) : r._by.kind === "admin" ? (
           <div>
@@ -117879,7 +118059,7 @@ function ServiceChargePage() {
       return [
         r._c?.customer_code,
         r._c?.name,
-        r._c?.phone,
+        phoneKeys(r._c?.phone),
         r.tracking_number,
         r.service_type,
       ]
@@ -118273,7 +118453,7 @@ function ServiceChargeRequestModal({ onClose, onDone }) {
       if (searchType === "id")
         query = query.ilike("customer_code", `%${safe}%`);
       else if (searchType === "name") query = query.ilike("name", `%${safe}%`);
-      else query = query.ilike("phone", `%${safe}%`);
+      else query = query.ilike("phone", `%${phoneLike(safe)}%`);
       const { data, error } = await query.limit(8);
       if (my !== reqId.current) return;
       setResults(error ? [] : data || []);
@@ -118335,7 +118515,7 @@ function ServiceChargeRequestModal({ onClose, onDone }) {
                   {fmtCustomerId(customer.customer_code)} · {customer.name}
                 </div>
                 <div className="text-xs font-medium text-slate-500">
-                  {customer.phone || "No phone"} · Balance{" "}
+                  {fmtPhone(customer.phone) || "No phone"} · Balance{" "}
                   <b className="text-slate-800">
                     {moneyS(customer.balance || 0)}
                   </b>
@@ -118424,7 +118604,7 @@ function ServiceChargeRequestModal({ onClose, onDone }) {
                           {fmtCustomerId(c.customer_code)} · {c.name}
                         </span>
                         <span className="block text-xs font-medium text-slate-400">
-                          {c.phone || "No phone"}
+                          {fmtPhone(c.phone) || "No phone"}
                         </span>
                       </span>
                       <span className="ml-3 text-xs font-bold text-slate-600">
@@ -118653,7 +118833,7 @@ function ServiceChargeDetailPage({ byTx = false }) {
           <h2 className="mb-1 border-b border-slate-200 pb-2 text-sm font-bold text-blue-700">
             Service Charge Details
           </h2>
-          {line("Phone Number", row._c?.phone)}
+          {line("Phone Number", fmtPhone(row._c?.phone))}
           {line("Total Amount", money(row.amount))}
           {line("Service Type", row.service_type)}
           {line("Status", <ScStatusBadge status={row.status} />)}
@@ -119118,7 +119298,9 @@ function WithdrawalDetailPage() {
                 <span className="font-mono">
                   ID {c.customer_code ? fmtCustomerId(c.customer_code) : "—"}
                 </span>
-                {c.phone && <span className="font-mono">{c.phone}</span>}
+                {c.phone && (
+                  <span className="font-mono">{fmtPhone(c.phone)}</span>
+                )}
               </div>
             </div>
             <div className="ml-auto text-right">
@@ -119513,7 +119695,7 @@ function WithdrawCreateModal({ onClose, onDone }) {
       if (searchType === "id")
         query = query.ilike("customer_code", `%${safe}%`);
       else if (searchType === "name") query = query.ilike("name", `%${safe}%`);
-      else query = query.ilike("phone", `%${safe}%`);
+      else query = query.ilike("phone", `%${phoneLike(safe)}%`);
       const { data, error } = await query.limit(8);
       if (my !== reqId.current) return;
       setResults(error ? [] : data || []);
@@ -119595,7 +119777,7 @@ function WithdrawCreateModal({ onClose, onDone }) {
                   {fmtCustomerId(customer.customer_code)} · {customer.name}
                 </div>
                 <div className="text-xs font-medium text-slate-500">
-                  {customer.phone || "No phone"} · Balance{" "}
+                  {fmtPhone(customer.phone) || "No phone"} · Balance{" "}
                   <b className="text-slate-800">
                     {moneyS(customer.balance || 0)}
                   </b>
@@ -119684,7 +119866,7 @@ function WithdrawCreateModal({ onClose, onDone }) {
                           {fmtCustomerId(c.customer_code)} · {c.name}
                         </span>
                         <span className="block text-xs font-medium text-slate-400">
-                          {c.phone || "No phone"}
+                          {fmtPhone(c.phone) || "No phone"}
                         </span>
                       </span>
                       <span className="ml-3 text-xs font-bold text-slate-600">
@@ -119924,7 +120106,7 @@ function WithdrawalsPage() {
       r.ref_no,
       c.customer_code,
       c.name,
-      c.phone,
+      phoneKeys(c.phone),
       r.account_name,
       r.account_number,
       r.bank_name,
@@ -120191,7 +120373,7 @@ function WalletTopUpPage() {
         cc.push(`name.ilike.%${safe}%`);
       } else {
         if (!digits) return [];
-        cc.push(`phone.ilike.%${digits}%`);
+        cc.push(`phone.ilike.%${phoneLike(t)}%`);
         const nz = digits.replace(/^0+/, "");
         if (nz && nz !== digits) cc.push(`phone.ilike.%${nz}%`);
       }
@@ -120246,7 +120428,7 @@ function WalletTopUpPage() {
           ? r._c?.customer_code
           : wtuField === "name"
             ? r._c?.name
-            : r._c?.phone,
+            : phoneKeys(r._c?.phone),
       ]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(s));
@@ -120437,7 +120619,7 @@ function WalletTopUpPage() {
                 </Link>
                 <span className="min-w-0 flex-1 truncate text-slate-700">
                   {c.name}
-                  {c.phone ? ` · ${c.phone}` : ""}
+                  {c.phone ? ` · ${fmtPhone(c.phone)}` : ""}
                 </span>
                 <b className="text-red-600">
                   Owes {money(Math.abs(c.balance))}
@@ -120644,7 +120826,7 @@ function topUpInvoiceHtml({ company, customer, rows, issuedBy, when }) {
 .top{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px 16px;margin-bottom:22px}.top>h1{grid-row:2;grid-column:1/-1;padding-top:14px;border-top:3px solid #FDD803}.logo img{max-height:60px;max-width:200px;object-fit:contain}.logo b{font-size:20px}.top h1{font-size:22px;font-weight:600;margin:0;text-align:center}.meta{text-align:right;line-height:1.55}.cust{line-height:1.8;margin-bottom:16px;font-size:15px}
 table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:12px}th,td{border:1px solid #9aa3b5;padding:8px 5px;text-align:center;vertical-align:middle;overflow-wrap:anywhere}th{background:#f1f3f6;font-weight:700}.total{text-align:right;font-weight:700;padding-right:14px}.sum{font-weight:700}.sign{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;margin-top:34px;font-size:14px;font-weight:600}.sign div{padding-bottom:48px}.line{border-top:1px solid #d5d9e0;margin-top:18px}
 </style></head><body><div class="top"><div class="logo">${brandPrintLockup(company, e)}</div><h1>Top Up Invoice</h1><div class="meta"><div><b>Date:</b> ${e(when)}</div><div><b>Issued By:</b> ${e(issuedBy)}</div></div></div>
-<div class="cust"><div><b>Customer ID:</b> ${e(customer.code)}</div><div><b>Customer Name:</b> ${e(customer.name)}</div><div><b>Phone Number:</b> ${e(customer.phone)}</div></div>
+<div class="cust"><div><b>Customer ID:</b> ${e(customer.code)}</div><div><b>Customer Name:</b> ${e(customer.name)}</div><div><b>Phone Number:</b> ${e(fmtPhone(customer.phone))}</div></div>
 <table><colgroup><col style="width:6%"><col style="width:16%"><col style="width:20%"><col style="width:15%"><col style="width:25%"><col style="width:18%"></colgroup><tr><th>#</th><th>Reference</th><th>Date (ICT)</th><th>Source</th><th>Note</th><th>Top Up Amount (USD)</th></tr>
 ${body}<tr><td colspan="5" class="total">Total Amount</td><td class="sum">${usd(grand)}</td></tr></table><div class="sign"><div>Customer Signature</div><div>Employee Signature</div><div>Authorized Signature</div></div><div class="line"></div></body></html>`;
 }
@@ -121078,7 +121260,9 @@ function WalletTopUpDetailPage() {
               <span className="font-mono">
                 ID {fmtCustomerId(cust?.customer_code) || tx.customer_id}
               </span>
-              {cust?.phone && <span className="font-mono">{cust.phone}</span>}
+              {cust?.phone && (
+                <span className="font-mono">{fmtPhone(cust.phone)}</span>
+              )}
             </div>
           </div>
           <div className="ml-auto text-right">
@@ -121183,7 +121367,10 @@ function WalletTopUpDetailPage() {
                       "—"
                     ),
                   )}
-                  {row("Requested by", cust?.phone || tx.created_by || "—")}
+                  {row(
+                    "Requested by",
+                    fmtPhone(cust?.phone) || tx.created_by || "—",
+                  )}
                   {row("Status", statusPill)}
                   {row(
                     "Balance after",
@@ -121881,7 +122068,7 @@ async function findCustomerForDelivery(raw) {
   const isCode = /[a-z]/i.test(q) || q.includes("-");
   let req = supabase.from("customers").select("id, customer_code, name, phone");
   if (isCode) req = req.ilike("customer_code", q);
-  else if (digits.length >= 6) req = req.ilike("phone", `%${digits}%`);
+  else if (digits.length >= 6) req = req.ilike("phone", `%${phoneLike(q)}%`);
   else {
     const n = String(Number(digits));
     req = req.or(
@@ -122161,7 +122348,7 @@ function RequestDeliveryDrawer({ open, onClose, activeTks, onSubmit }) {
                 </div>
                 <div className="mt-0.5 text-[15px] font-medium text-slate-600">
                   {fmtCustomerId(found.customer.customer_code)} ·{" "}
-                  {found.customer.phone || "—"}
+                  {fmtPhone(found.customer.phone) || "—"}
                 </div>
               </div>
 
@@ -122207,7 +122394,7 @@ function RequestDeliveryDrawer({ open, onClose, activeTks, onSubmit }) {
                             )}
                           </div>
                           <div className="mt-0.5 font-medium text-slate-700">
-                            {a.recipient_name} · {a.phone}
+                            {a.recipient_name} · {fmtPhone(a.phone)}
                           </div>
                           <div className="text-sm text-slate-600">
                             {deliveryAddressText(a) || "—"}
@@ -122667,7 +122854,7 @@ function DeliveryEditModal({ row, rows, onClose, onSave }) {
               </div>
               <div className="text-sm text-slate-600">
                 Order ID {fmtCustomerId(row.customer_code)} ·{" "}
-                {row.customer_phone || "—"}
+                {fmtPhone(row.customer_phone) || "—"}
               </div>
             </div>
             {row.customer_code && row.customer_code !== "—" ? (
@@ -122730,7 +122917,7 @@ function DeliveryEditModal({ row, rows, onClose, onSave }) {
                       ) : null}
                     </div>
                     <div className="text-slate-600">
-                      {a.recipient_name} · {a.phone}
+                      {a.recipient_name} · {fmtPhone(a.phone)}
                     </div>
                     <div className="text-xs text-slate-500">
                       {deliveryAddressText(a) || "—"}
@@ -122871,7 +123058,7 @@ function DeliveryDetailView({
     }
   };
   const mapsHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(row.address_text || "")}`;
-  const phone = row.receiver_phone || row.customer_phone || "";
+  const phone = fmtPhone(row.receiver_phone || row.customer_phone || "");
 
   // Status stepper: Pending -> In Delivery -> Delivered
   const steps = [
@@ -123037,7 +123224,7 @@ function DeliveryDetailView({
               {row.customer_name}
             </div>
             <div className="mt-1 text-sm text-slate-600">
-              {row.customer_phone || "—"} · Customer ID{" "}
+              {fmtPhone(row.customer_phone) || "—"} · Customer ID{" "}
               {fmtCustomerId(row.customer_code)}
             </div>
           </div>
@@ -123855,7 +124042,7 @@ function DeliveryManifestModal({ open, couriers, onClose }) {
         d.customer_name || d.customer || "",
         d.customer_code || "",
         d.receiver_name || "",
-        d.receiver_phone || d.customer_phone || d.phone || "",
+        fmtPhone(d.receiver_phone || d.customer_phone || d.phone || ""),
         d.address_text || d.address || "",
         (d.delivery_items || []).map((x) => x.tk).join(", "),
         (d.delivery_items || []).length,
@@ -125439,10 +125626,10 @@ function deliveryMatches(r, field, raw) {
       .toLowerCase()
       .includes(q);
   const phoneHit = () => {
-    const qd = q.replace(/\D/g, "");
-    if (!qd) return false;
-    const pd = String(r.receiver_phone ?? "").replace(/\D/g, "");
-    return pd.includes(qd) || (qd.startsWith("0") && pd.includes(qd.slice(1)));
+    if (!/\d/.test(q)) return false;
+    return `${phoneKeys(r.customer_phone)} ${phoneKeys(r.receiver_phone)}`.includes(
+      q.replace(/[\s-]/g, ""),
+    );
   };
   const tkHit = () => (r.items || []).some((i) => has(i.tk));
   switch (field) {
@@ -126128,7 +126315,7 @@ function DeliveryPage() {
         d.status,
         d.customer_code || "",
         d.customer_name || d.customer || "",
-        d.customer_phone || d.phone || "",
+        fmtPhone(d.customer_phone || d.phone || ""),
         d.receiver_name || "",
         d.address_text || d.address || "",
         (d.delivery_items || []).map((x) => x.tk).join(", "),
@@ -126938,6 +127125,51 @@ const CR_FILTERS = [
   ["purged", "Permanently Deleted"],
 ];
 
+// ---------- Cambodian phone numbers ----------
+// One number, three ways to type it: 069245537, 69245537, +855 69245537.
+// The database and the login keep the local form (069...); people see +855...
+// 855 only counts as the country code after "+"/"00" or in a full-length
+// number, because 085 5xx xxx typed without its 0 also starts with 855.
+function phoneNational(raw) {
+  const t = String(raw ?? "").trim();
+  let d = t.replace(/\D/g, "");
+  let intl = /^\+/.test(t);
+  if (/^00[1-9]/.test(d)) {
+    d = d.slice(2);
+    intl = true;
+  }
+  if (d.startsWith("855") && (intl || d.length >= 10)) d = d.slice(3);
+  else if (intl) return ""; // another country
+  return d.replace(/^0+/, "");
+}
+// Form that is saved / signed in with: 069245537. Anything that is not a
+// Cambodian number is left as typed.
+function phoneLocal(raw) {
+  const n = phoneNational(raw);
+  return n.length === 8 || n.length === 9 ? "0" + n : String(raw ?? "").trim();
+}
+// Form that is shown: +85569245537.
+function fmtPhone(raw) {
+  const n = phoneNational(raw);
+  const d = String(raw ?? "").replace(/\D/g, "");
+  const kh = /^(0|855)/.test(d) || d.length === 8 || d.length === 9;
+  return kh && n.length >= 7 && n.length <= 10 ? "+855" + n : String(raw ?? "");
+}
+// Every form of a number in one string, for searches done in the browser.
+function phoneKeys(raw) {
+  const n = phoneNational(raw);
+  return n ? `${raw} 0${n} +855${n}` : String(raw ?? "");
+}
+// Text for a database "phone contains" search, whatever form was typed.
+// Full numbers also match when the saved one has spaces (069 245 537).
+function phoneLike(raw) {
+  const t = String(raw ?? "");
+  if (/[^\d\s+().-]/.test(t)) return t;
+  const d = t.replace(/\D/g, "");
+  const n = phoneNational(t) || d;
+  return n.length >= 8 ? n.split("").join("%") : n || t;
+}
+
 // Mirrors public.normalize_phone() in the database (Cambodia-first).
 function crNormalizePhone(raw) {
   let d = String(raw || "").replace(/\D/g, "");
@@ -127021,9 +127253,9 @@ function CustomerRecoveryPage() {
           `name.ilike.%${safe}%`,
           `customer_code.ilike.%${safe}%`,
           `email.ilike.%${safe}%`,
-          `phone.ilike.%${safe}%`,
+          `phone.ilike.%${phoneLike(safe)}%`,
         ];
-        const norm = crNormalizePhone(safe);
+        const norm = crNormalizePhone(phoneLocal(safe));
         if (safe.replace(/\D/g, "").length >= 6 && norm)
           parts.push(`phone_normalized.eq.${norm}`);
         query = query.or(parts.join(","));
@@ -127169,7 +127401,7 @@ function CustomerRecoveryPage() {
                     <td className="px-4 py-3">
                       {fmtCustomerId(r.customer_code) || "—"}
                     </td>
-                    <td className="px-4 py-3">{r.phone || "—"}</td>
+                    <td className="px-4 py-3">{fmtPhone(r.phone) || "—"}</td>
                     <td className="px-4 py-3">
                       <span
                         className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusTone(r.status)}`}
@@ -127384,7 +127616,7 @@ function CustomerRecoveryDetail({ row, user, onClose, onChanged }) {
                   {fmtCustomerId(row.customer_code)}
                 </Field>
                 <Field label="Status">{row.status}</Field>
-                <Field label="Phone">{row.phone}</Field>
+                <Field label="Phone">{fmtPhone(row.phone)}</Field>
                 <Field label="Email">{row.email}</Field>
                 <Field label="Archived on">{cdDate(row.archived_at)}</Field>
                 <Field label="Archived by">{row.archived_by_name}</Field>
@@ -127715,7 +127947,7 @@ function CustomerPhoneChangeModal({ row, onClose, onDone, isSuper = false }) {
       await callCustomerRecovery({
         action: "phone_direct",
         customer_code: row.customer_code,
-        new_phone: newPhone.trim(),
+        new_phone: phoneLocal(newPhone),
         verification: v,
         new_number_check: nc,
       });
@@ -127731,7 +127963,7 @@ function CustomerPhoneChangeModal({ row, onClose, onDone, isSuper = false }) {
       const res = await callCustomerRecovery({
         action: "phone_request",
         customer_code: row.customer_code,
-        new_phone: newPhone.trim(),
+        new_phone: phoneLocal(newPhone),
         verification: v,
       });
       setChallenge(res);
@@ -127775,7 +128007,9 @@ function CustomerPhoneChangeModal({ row, onClose, onDone, isSuper = false }) {
     <>
       <div className="text-[15px] text-slate-600">
         Current number:{" "}
-        <b className="font-semibold text-slate-900">{row.phone || "—"}</b>
+        <b className="font-semibold text-slate-900">
+          {fmtPhone(row.phone) || "—"}
+        </b>
       </div>
       <div>
         <label className={CR_LABEL} htmlFor="cr-new-phone">
@@ -132376,8 +132610,7 @@ async function staffLookup(query, field) {
           `customer_code.eq.${n},customer_code.eq.KH-${n.padStart(6, "0")}`,
         );
       } else req = req.ilike("name", `%${qa}%`);
-    } else if (f === "phone")
-      req = req.ilike("phone", `%${qa.replace(/[\s-]/g, "")}%`);
+    } else if (f === "phone") req = req.ilike("phone", `%${phoneLike(qa)}%`);
     else req = req.ilike("name", `%${qa}%`);
     const { data, error } = await req.limit(20);
     if (error) throw error;
@@ -132551,7 +132784,7 @@ function StaffSearch() {
                 }
               >
                 <b>{fmtCustomerId(c.customer_code)}</b> · {c.name}{" "}
-                {c.phone ? `· ${c.phone}` : ""} ›
+                {c.phone ? `· ${fmtPhone(c.phone)}` : ""} ›
               </button>
             ))}
           </div>
@@ -133274,7 +133507,8 @@ function StaffCustomer() {
                     {c.name || "—"}
                   </div>
                   <div className="stf-t2">
-                    {fmtCustomerId(c.customer_code)} · {c.phone || "—"}
+                    {fmtCustomerId(c.customer_code)} ·{" "}
+                    {fmtPhone(c.phone) || "—"}
                   </div>
                 </div>
               </div>
@@ -133293,7 +133527,7 @@ function StaffCustomer() {
               {c.phone && (
                 <a
                   className="stf-btn is-ghost"
-                  href={`tel:${String(c.phone).replace(/[^\d+]/g, "")}`}
+                  href={`tel:${String(fmtPhone(c.phone)).replace(/[^\d+]/g, "")}`}
                 >
                   <Phone size={18} /> {tr("Call", "ហៅទូរស័ព្ទ")}
                 </a>
@@ -133362,8 +133596,8 @@ function StaffDelivery() {
           r.delivery_no,
           r.customer_name,
           r.customer_code,
-          r.customer_phone,
-          r.receiver_phone,
+          phoneKeys(r.customer_phone),
+          phoneKeys(r.receiver_phone),
           r.address_text,
           ...(r.items || []).map((i) => i.tk),
         ]
@@ -133496,7 +133730,7 @@ function StaffDeliveryDetail() {
         </div>
       </>
     );
-  const phone = row.receiver_phone || row.customer_phone || "";
+  const phone = fmtPhone(row.receiver_phone || row.customer_phone || "");
   const active = row.status === "Pending" || row.status === "In Delivery";
   const isCod = row.payment_type === "cod" && Number(row.cash_to_collect) > 0;
   return (
