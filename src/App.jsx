@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.69";
+const APP_VERSION = "1.0.73";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -50918,11 +50918,17 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           "សេវាបង់ប្រាក់មិនអាចប្រើបានទេ។",
         );
       if (!(await requestPin(amount))) return pinCancelledMsg();
-      const { error } = await supabase.rpc("pay_air_order_from_wallet", {
+      const { error } = await supabase.rpc("pay_air_order_seen", {
         p_air_id: airId,
+        p_amount: amount,
       });
       await refreshMoney();
       if (!error) return null;
+      if (/price_changed/.test(error.message || ""))
+        return tr(
+          "The price was just updated. Nothing was charged. Please check the new total and pay again.",
+          "តម្លៃទើបតែបានធ្វើបច្ចុប្បន្នភាព។ មិនទាន់កាត់ប្រាក់ទេ។ សូមពិនិត្យតម្លៃសរុបថ្មី ហើយបង់ម្តងទៀត។",
+        );
       return /pin_required/i.test(error.message || "")
         ? pinMissingMsg()
         : /insufficient/i.test(error.message || "")
@@ -55313,6 +55319,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
   function shopPoll(body, onData, onError, done) {
     let alive = true,
       timer = null,
+      ready = false,
       misses = 0;
     const t0 = Date.now();
     const run = async (poll) => {
@@ -55320,6 +55327,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         const d = await shopCall(poll ? { ...body, poll: true } : body);
         misses = 0;
         if (!alive) return;
+        ready =
+          (d.detail === "ok" && (d.from > 0 || d.price === "ok")) ||
+          Date.now() - t0 > 45000;
         onData(d);
         if (done(d)) return;
         if (Date.now() - t0 > 6 * 60000) return onError("failed");
@@ -55327,7 +55337,10 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         if (!alive) return;
         if (!poll || ++misses > 4) return onError(e.message);
       }
-      timer = setTimeout(() => run(true), 2500);
+      timer = setTimeout(
+        () => run(true),
+        body.action === "item" && !ready ? 1000 : 2500,
+      );
     };
     run(false);
     return () => {
@@ -55728,7 +55741,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           shopItemCache.set(key, x);
           setD(x);
         },
-        setErr,
+        (m) => shopItemCache.get(key)?.detail !== "ok" && setErr(m),
         (x) => x.detail !== "running" && x.price !== "running",
       );
     }, [key, again]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -55736,7 +55749,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     // Options in the shop's order; a product whose names do not match its
     // options is shown as one plain list instead.
     const tiers = React.useMemo(() => {
-      const t = (d?.tiers || []).filter((x) => x.options?.length);
+      const t = (d?.tiers || []).filter((x) => x.options?.some(Boolean));
       const names = new Set((d?.variants || []).map((v) => v.name));
       const fits =
         t.length &&
@@ -55752,7 +55765,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         : [];
     }, [d]);
     const nameOf = (s) => s.join(",");
-    const buyable = (v) => v.in_stock && (d.price !== "ok" || v.price > 0);
+    const buyable = (v) => v.in_stock;
     const chosen =
       variants.length === 1 && !tiers.length
         ? variants[0]
@@ -55798,11 +55811,13 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       : [];
     const lo = Math.min(...range),
       hi = Math.max(...range);
-    const waiting =
-      !!d && (d.price === "running" || d.detail === "running") && !err;
-    const broken = !!d && !waiting && (!priced || !variants.length);
-    const soldOut = priced && variants.length > 0 && !variants.some(buyable);
-    const can = priced && !soldOut && !broken;
+    // Buying does not wait for the exact price: it is read while the stock is
+    // checked, before the customer pays.
+    const ready = d?.detail === "ok" && variants.length > 0;
+    const waiting = !!d && !ready && d.detail === "running" && !err;
+    const soldOut = ready && !variants.some(buyable);
+    const can = ready && !soldOut;
+    const exact = chosen ? chosen.price > 0 : priced && range.length > 0;
     const line = () => ({
       shop: Number(shop),
       item: Number(item),
@@ -55810,7 +55825,8 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       name: chosen.name,
       title: d.title,
       image: pickedImg || images[0] || "",
-      price: chosen.price,
+      price: chosen.price > 0 ? chosen.price : null,
+      from: d.from || null,
       qty,
     });
     const need = () => {
@@ -55908,43 +55924,55 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         </div>
         <div className="px-4 mt-4 space-y-4">
           <Card className="p-5">
-            {priced && range.length ? (
+            {exact ? (
               <p className="text-[24px] font-bold text-slate-900 leading-tight">
-                {chosen?.price > 0
+                {chosen
                   ? money(chosen.price)
                   : lo === hi
                     ? money(lo)
                     : `${money(lo)} – ${money(hi)}`}
               </p>
-            ) : waiting ? (
-              <div className="flex items-start gap-2.5" role="status">
-                <AuthSpinner size={18} />
-                <div>
-                  <p className="font-semibold text-slate-900">
-                    {tr(
-                      "Getting the real price…",
-                      "កំពុងយកតម្លៃពិត…",
-                      "正在获取真实价格…",
-                    )}
+            ) : ready || waiting ? (
+              <div>
+                {d.from > 0 ? (
+                  <p className="text-[24px] font-bold text-slate-900 leading-tight">
+                    <span className="text-sm font-medium text-slate-500">
+                      {tr("From", "ចាប់ពី", "起价")}{" "}
+                    </span>
+                    {money(d.from)}
                   </p>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {tr(
-                      "Usually 1 to 2 minutes, sometimes up to 5, only the first time. You can choose the option now.",
-                      "ជាធម្មតា 1 ទៅ 2 នាទី ជួនកាលដល់ 5 នាទី តែលើកដំបូងប៉ុណ្ណោះ។ អ្នកអាចជ្រើសប្រភេទមុនបាន។",
-                      "首次通常需要 1 到 2 分钟，有时长达 5 分钟，您可以先选择款式。",
-                    )}
-                  </p>
-                </div>
+                ) : (
+                  d.price === "running" && (
+                    <span
+                      className="block w-28"
+                      role="status"
+                      aria-label={tr(
+                        "Loading the price",
+                        "កំពុងទាញតម្លៃ",
+                        "正在加载价格",
+                      )}
+                    >
+                      <Skeleton className="block h-7 w-full rounded-lg" />
+                    </span>
+                  )
+                )}
+                <p className="text-xs text-slate-500 mt-1">
+                  {tr(
+                    "You see the exact price before you pay.",
+                    "អ្នកនឹងឃើញតម្លៃពិត មុនពេលបង់ប្រាក់។",
+                    "付款前会显示准确价格。",
+                  )}
+                </p>
               </div>
             ) : (
               <div>
                 <p className="text-sm text-slate-700">
-                  {err || d.price === "budget"
-                    ? shopErr(err || d.price, tr)
+                  {err || d.detail === "budget"
+                    ? shopErr(err || d.detail, tr)
                     : tr(
-                        "We could not get the price of this product.",
-                        "យើងយកតម្លៃទំនិញនេះមិនបានទេ។",
-                        "无法获取该商品的价格。",
+                        "We could not open this product.",
+                        "យើងបើកទំនិញនេះមិនបានទេ។",
+                        "无法打开该商品。",
                       )}
                 </p>
                 <button
@@ -55970,6 +55998,35 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               </p>
             )}
             <div ref={optRef}>
+              {waiting && (
+                <div
+                  className="mt-4"
+                  role="status"
+                  aria-label={tr(
+                    "Loading the options",
+                    "កំពុងទាញប្រភេទទំនិញ",
+                    "正在加载款式",
+                  )}
+                >
+                  <p className="text-[13px] text-slate-500 mb-2">
+                    {tr(
+                      "Loading the options…",
+                      "កំពុងទាញប្រភេទទំនិញ…",
+                      "正在加载款式…",
+                    )}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {[88, 112, 76].map((w, i) => (
+                      <span key={w} style={{ width: w }}>
+                        <Skeleton
+                          className="block h-11 w-full rounded-xl"
+                          delay={i * 80}
+                        />
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
               {tiers.map((t, ti) => (
                 <div key={ti} className="mt-4">
                   <p className="text-[13px] text-slate-500 mb-2">
@@ -56107,7 +56164,11 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     const { tr } = useApp();
     const nav = useNavigate();
     const [cart, saveCart] = useShopCart();
-    const total = cart.reduce((n, x) => n + (Number(x.price) || 0) * x.qty, 0);
+    const total = cart.reduce(
+      (n, x) => n + (Number(x.price || x.from) || 0) * x.qty,
+      0,
+    );
+    const about = cart.some((x) => !(x.price > 0));
     return (
       <div className="px-4 pt-5 pb-8 space-y-4">
         <ShopHead
@@ -56131,7 +56192,28 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               <div className="cursor-pointer" onClick={() => nav(shopPath(x))}>
                 <ShopLine x={x}>
                   <p className="mt-1 font-bold text-slate-900">
-                    {money(x.price)}
+                    {x.price > 0 ? (
+                      money(x.price)
+                    ) : (
+                      <>
+                        {x.from > 0 && (
+                          <span className="text-xs font-medium text-slate-500">
+                            {tr("From", "ចាប់ពី", "起价")}{" "}
+                          </span>
+                        )}
+                        {x.from > 0 ? (
+                          money(x.from)
+                        ) : (
+                          <span className="text-sm font-medium text-slate-500">
+                            {tr(
+                              "Price before you pay",
+                              "តម្លៃបង្ហាញមុនពេលបង់",
+                              "付款前显示价格",
+                            )}
+                          </span>
+                        )}
+                      </>
+                    )}
                   </p>
                 </ShopLine>
               </div>
@@ -56167,7 +56249,8 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               }
               className="jz-shop-cta"
             >
-              {tr("Check out", "បន្តទៅ Order", "去结算")} · {money(total)}
+              {tr("Check out", "បន្តទៅ Order", "去结算")}
+              {about ? "" : ` · ${money(total)}`}
             </button>
           </div>
         )}
@@ -56204,44 +56287,28 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       variant: x.variant,
       qty: x.qty,
     }));
-    // The server must hold a price from the last 24 hours for every product;
-    // only then it can give the final total.
+    // Exact prices where the server has them, else the shop's list price. A
+    // pasted link can get its price a few seconds later: ask again, quietly.
     useEffect(() => {
       if (!lines.length) return undefined;
-      let alive = true;
-      const stops = [];
+      let alive = true,
+        timer = null,
+        left = 15;
       setErr("");
       setQuote(null);
-      const refresh = (x) =>
-        new Promise((ok, no) => {
-          stops.push(
-            shopPoll(
-              { action: "item", shop: x.shop, item: x.item },
-              (d) => {
-                if (d.price === "ok") ok();
-                else if (d.price !== "running") no(new Error(d.price));
-              },
-              (e) => no(new Error(e)),
-              (d) => d.price !== "running",
-            ),
-          );
-        });
-      (async () => {
-        try {
-          const uniq = [...new Map(lines.map((x) => [shopKey(x), x])).values()];
-          await Promise.all(uniq.map(refresh));
-          const { data, error } = await supabase.rpc("shop_indo_quote", {
-            p_lines: body,
+      const ask = () =>
+        supabase
+          .rpc("shop_indo_quote", { p_lines: body })
+          .then(({ data, error }) => {
+            if (!alive) return;
+            if (error) return setErr(error.message);
+            setQuote(data);
+            if (data?.no_price && left-- > 0) timer = setTimeout(ask, 3000);
           });
-          if (error) throw new Error(error.message);
-          if (alive) setQuote(data);
-        } catch (e) {
-          if (alive) setErr(e.message);
-        }
-      })();
+      ask();
       return () => {
         alive = false;
-        stops.forEach((f) => f());
+        clearTimeout(timer);
       };
     }, [again]); // eslint-disable-line react-hooks/exhaustive-deps
     useEffect(() => {
@@ -56300,6 +56367,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           image: i.image_url,
           qty: i.quantity,
           line: i.line_total_usd,
+          est: !!i.estimated,
         }))
       : lines.map((x) => ({ ...x, line: null }));
     return (
@@ -56341,7 +56409,11 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                         {tr("Qty", "ចំនួន", "数量")}: {x.qty}
                       </span>
                       <b className="text-slate-900">
-                        {x.line != null ? money(x.line) : "…"}
+                        {x.line != null
+                          ? `${x.est ? "≈ " : ""}${money(x.line)}`
+                          : quote
+                            ? "—"
+                            : "…"}
                       </b>
                     </div>
                   </ShopLine>
@@ -56352,26 +56424,46 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               <CustSecHead icon={Icons.ReceiptText}>
                 {tr("Price", "តម្លៃ", "价格")}
               </CustSecHead>
-              {quote ? (
+              {quote?.no_price ? (
+                <p className="text-sm text-slate-700">
+                  {tr(
+                    "We read the exact price from the shop after you place the order. You see it before you pay.",
+                    "យើងទាញតម្លៃពិតពីហាង ក្រោយអ្នកដាក់ Order។ អ្នកនឹងឃើញតម្លៃ មុនពេលបង់ប្រាក់។",
+                    "下单后我们会从店铺读取准确价格，付款前您会看到。",
+                  )}
+                </p>
+              ) : quote ? (
                 <>
                   <div className="jz-rows">
                     <CnPriceRow
                       label={tr("Product price", "តម្លៃទំនិញ")}
-                      value={money(quote.goods)}
+                      value={`${quote.estimated ? "≈ " : ""}${money(quote.goods)}`}
                     />
                     <CnPriceRow
                       label={tr("Service fee", "ថ្លៃសេវា")}
-                      value={money(quote.fee)}
+                      value={`${quote.estimated ? "≈ " : ""}${money(quote.fee)}`}
                     />
                   </div>
                   <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
                     <span className="font-bold text-slate-900">
-                      {tr("Total", "សរុប", "总计")}
+                      {quote.estimated
+                        ? tr("Estimated total", "សរុបប្រហែល", "预计总计")
+                        : tr("Total", "សរុប", "总计")}
                     </span>
                     <span className="text-lg font-extrabold text-slate-900">
+                      {quote.estimated ? "≈ " : ""}
                       {money(quote.total)}
                     </span>
                   </div>
+                  {quote.estimated && (
+                    <p className="mt-3 rounded-xl bg-amber-50 text-amber-800 text-xs leading-relaxed px-3 py-2.5">
+                      {tr(
+                        "The exact price of your option can be higher. You see it before you pay, and you decide then.",
+                        "តម្លៃពិតនៃប្រភេទដែលអ្នកជ្រើស អាចខ្ពស់ជាងនេះ។ អ្នកនឹងឃើញតម្លៃពិតមុនពេលបង់ ហើយសម្រេចចិត្តពេលនោះ។",
+                        "所选款式的准确价格可能更高，付款前您会看到并再决定。",
+                      )}
+                    </p>
+                  )}
                 </>
               ) : !err ? (
                 <p
@@ -56407,9 +56499,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               )}
               <p className="mt-4 text-xs leading-relaxed text-slate-500">
                 {tr(
-                  "You can pay about a minute after you place the order. The shipping fee to Cambodia is by KG and is paid later.",
-                  "អ្នកអាចបង់លុយបាន ប្រហែលមួយនាទីក្រោយដាក់ Order។ ថ្លៃដឹកមកកម្ពុជាគិតតាម KG ហើយបង់ពេលក្រោយ។",
-                  "下单约一分钟后即可付款。到柬埔寨的运费按公斤计算，稍后支付。",
+                  "You can pay a few seconds after you place the order. The shipping fee to Cambodia is by KG and is paid later.",
+                  "អ្នកអាចបង់ប្រាក់បាន ប៉ុន្មានវិនាទីក្រោយដាក់ Order។ ថ្លៃដឹកមកកម្ពុជាគិតតាម KG ហើយបង់ពេលក្រោយ។",
+                  "下单几秒后即可付款。到柬埔寨的运费按公斤计算，稍后支付。",
                 )}
               </p>
             </Card>
@@ -56423,7 +56515,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               >
                 {busy && <AuthSpinner size={18} />}
                 {tr("Place order", "ដាក់ Order", "提交订单")}
-                {quote ? ` · ${money(quote.total)}` : ""}
+                {quote && !quote.estimated ? ` · ${money(quote.total)}` : ""}
               </button>
             </div>
           </>
@@ -56459,11 +56551,17 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                 "យើងទិញភ្លាម ក្រោយអ្នកបង់រួច។",
                 "付款后我们立即购买。",
               )
-            : tr(
-                "This takes about a minute. Then you can pay.",
-                "ប្រហែលមួយនាទី រួចអ្នកអាចបង់ប្រាក់បាន។",
-                "大约一分钟，之后即可付款。",
-              )}
+            : row.stock_note
+              ? tr(
+                  "Our team is checking this item with the shop.",
+                  "បុគ្គលិកយើងកំពុងពិនិត្យទំនិញនេះជាមួយហាង។",
+                  "我们的工作人员正在与店铺核实。",
+                )
+              : tr(
+                  "Checking the stock with the shop. This takes a few seconds.",
+                  "កំពុងពិនិត្យស្តុកជាមួយហាង ប្រហែលប៉ុន្មានវិនាទី។",
+                  "正在与店铺核对库存，只需几秒钟。",
+                )}
         </p>
         <div className="mt-3 grid grid-cols-4 gap-1.5">
           {steps.map((s, i) => (
@@ -56709,7 +56807,12 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                             ]
                               .filter(Boolean)
                               .join(" · ")}
-                            price={total != null ? money(total) : null}
+                            price={
+                              total != null &&
+                              !(airEstimated(r) && airStockChecking(r))
+                                ? money(total)
+                                : null
+                            }
                             priceSub={
                               shipDue > 0.005
                                 ? tr(
@@ -58280,14 +58383,14 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       liveSeen.current = liveKey;
       if (!first) setPayNonce((n) => n + 1);
     }, [liveKey]);
-    // Checking Stock ends by itself in about a minute: keep asking, in case
+    // Checking Stock ends by itself in seconds: keep asking, in case
     // the live update does not arrive.
     const stillChecking = airStockChecking(row);
     useEffect(() => {
       if (!stillChecking) return undefined;
       const t = setInterval(
         () => !document.hidden && setPayNonce((n) => n + 1),
-        15000,
+        3000,
       );
       return () => clearInterval(t);
     }, [stillChecking]);
@@ -58407,7 +58510,8 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         image_url: it.image_url,
         variant: it.variant,
         quantity: Number(it.quantity) || 1,
-        unit_price_usd: it.unit_price_usd,
+        unit_price_usd: it.estimated && checking ? null : it.unit_price_usd,
+        price_pending: !!it.estimated && checking,
       })),
     };
     return (
@@ -58564,116 +58668,142 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
             ) : null;
           })()}
 
-          <Card className="p-5">
-            <CustSecHead icon={Icons.ReceiptText}>
-              {tr("Order Price Information", "ព័ត៌មានតម្លៃ Order")}
-            </CustSecHead>
-            <div className="jz-rows">
-              <CnPriceRow
-                label={tr("Quantity", "ចំនួន")}
-                value={`${qtyTotal} ${tr("Items", "មុខ")}`}
-              />
-              {(() => {
-                const sf = airServiceFeeOf(row);
-                return sf.show ? (
-                  <>
+          {airEstimated(row) && checking ? (
+            <Card className="p-5">
+              <CustSecHead icon={Icons.ReceiptText}>
+                {tr("Order Price Information", "ព័ត៌មានតម្លៃ Order")}
+              </CustSecHead>
+              <div
+                className="flex items-center gap-2 text-sm font-semibold text-slate-900"
+                role="status"
+              >
+                <AuthSpinner size={16} />
+                {tr(
+                  "Getting the exact price…",
+                  "កំពុងយកតម្លៃពិត…",
+                  "正在获取准确价格…",
+                )}
+              </div>
+              <p className="mt-2 text-sm leading-relaxed text-slate-500">
+                {tr(
+                  "You can close this page. We tell you when the price is ready, and you pay only then.",
+                  "អ្នកអាចបិទទំព័រនេះបាន។ យើងនឹងប្រាប់អ្នកពេលតម្លៃចេញ ហើយអ្នកបង់ប្រាក់ពេលនោះ។",
+                  "您可以关闭此页面。价格确定后我们会通知您，届时再付款。",
+                )}
+              </p>
+            </Card>
+          ) : (
+            <Card className="p-5">
+              <CustSecHead icon={Icons.ReceiptText}>
+                {tr("Order Price Information", "ព័ត៌មានតម្លៃ Order")}
+              </CustSecHead>
+              <div className="jz-rows">
+                <CnPriceRow
+                  label={tr("Quantity", "ចំនួន")}
+                  value={`${qtyTotal} ${tr("Items", "មុខ")}`}
+                />
+                {(() => {
+                  const sf = airServiceFeeOf(row);
+                  return sf.show ? (
+                    <>
+                      <CnPriceRow
+                        label={tr("Product price", "តម្លៃទំនិញ")}
+                        value={money(Number(row.unit_price) || 0)}
+                      />
+                      <CnPriceRow
+                        label={
+                          sf.free
+                            ? tr("Service fee", "ថ្លៃសេវា")
+                            : sf.pct > 0
+                              ? `${tr("Service fee", "ថ្លៃសេវា")} (${sf.pct}%)`
+                              : tr("Service fee", "ថ្លៃសេវា")
+                        }
+                        value={
+                          sf.free ? (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                              {tr("Free", "ឥតគិតថ្លៃ")}
+                            </span>
+                          ) : (
+                            money(sf.usd)
+                          )
+                        }
+                      />
+                    </>
+                  ) : (
                     <CnPriceRow
                       label={tr("Product price", "តម្លៃទំនិញ")}
-                      value={money(Number(row.unit_price) || 0)}
+                      value={money(grand)}
                     />
-                    <CnPriceRow
-                      label={
-                        sf.free
-                          ? tr("Service fee", "ថ្លៃសេវា")
-                          : sf.pct > 0
-                            ? `${tr("Service fee", "ថ្លៃសេវា")} (${sf.pct}%)`
-                            : tr("Service fee", "ថ្លៃសេវា")
-                      }
-                      value={
-                        sf.free ? (
-                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
-                            {tr("Free", "ឥតគិតថ្លៃ")}
-                          </span>
-                        ) : (
-                          money(sf.usd)
-                        )
-                      }
-                    />
-                  </>
-                ) : (
-                  <CnPriceRow
-                    label={tr("Product price", "តម្លៃទំនិញ")}
-                    value={money(grand)}
-                  />
-                );
-              })()}
-              {/* Shipping fee sits in the same list as the product price, like a
+                  );
+                })()}
+                {/* Shipping fee sits in the same list as the product price, like a
                   Shipment: amount only (no weight / rate per KG for the customer). */}
-              {hasShipFee && (
-                <CnPriceRow
-                  label={tr("Shipping Fee (Cambodia)", "ថ្លៃដឹក (កម្ពុជា)")}
-                  value={
-                    <span className="flex items-center gap-2">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${shipDue > 0.005 ? "bg-slate-100 text-slate-600" : "bg-emerald-100 text-emerald-700"}`}
-                      >
-                        {shipDue > 0.005
-                          ? tr("Unpaid", "មិនទាន់បង់")
-                          : tr("Paid", "បានបង់")}
-                      </span>
-                      {money(shipFeeNum)}
-                    </span>
-                  }
-                />
-              )}
-            </div>
-            <div className="mt-4 pt-3 border-t border-slate-200 flex items-center justify-between gap-3">
-              <span className="font-bold text-slate-900">
-                {tr("Grand Total", "សរុបទាំងអស់")}
-              </span>
-              <span className="text-lg font-extrabold text-slate-900">
-                {money(grand + shipFeeNum)}
-              </span>
-            </div>
-            {(paidAll > 0.005 || dueAll > 0.005) && (
-              <div className="mt-2 space-y-1.5 text-sm">
-                {paidAll > 0.005 && (
+                {hasShipFee && (
                   <CnPriceRow
-                    label={tr("Paid", "បានបង់")}
-                    value={money(paidAll)}
-                  />
-                )}
-                {dueAll > 0.005 && (
-                  <CnPriceRow
-                    label={tr("Amount due", "ត្រូវបង់")}
-                    value={<b className="text-red-600">{money(dueAll)}</b>}
-                  />
-                )}
-                {shipDue > 0.005 && shipPayable && (
-                  <CnPriceRow
-                    label={tr("My wallet", "កាបូបរបស់ខ្ញុំ")}
+                    label={tr("Shipping Fee (Cambodia)", "ថ្លៃដឹក (កម្ពុជា)")}
                     value={
-                      <b
-                        className={
-                          shipCanPay ? "text-slate-900" : "text-red-600"
-                        }
-                      >
-                        {money(wallet?.balance || 0)}
-                      </b>
+                      <span className="flex items-center gap-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${shipDue > 0.005 ? "bg-slate-100 text-slate-600" : "bg-emerald-100 text-emerald-700"}`}
+                        >
+                          {shipDue > 0.005
+                            ? tr("Unpaid", "មិនទាន់បង់")
+                            : tr("Paid", "បានបង់")}
+                        </span>
+                        {money(shipFeeNum)}
+                      </span>
                     }
                   />
                 )}
               </div>
-            )}
-            {shipDue > 0.005 && shipPayable && !shipCanPay && (
-              <p className="mt-3 rounded-xl bg-amber-50 text-amber-700 text-xs px-3 py-2.5">
-                {tr(
-                  `Your wallet balance is not enough. You need ${money(shipDue - Number(wallet?.balance || 0))} more — please top up with our staff, then come back to pay.`,
-                  `សមតុល្យកាបូបរបស់អ្នកមិនគ្រប់គ្រាន់ទេ។ អ្នកត្រូវការបន្ថែម ${money(shipDue - Number(wallet?.balance || 0))} — សូមបញ្ចូលទឹកប្រាក់ជាមួយបុគ្គលិក រួចត្រឡប់មកបង់ម្តងទៀត។`,
-                )}
-              </p>
-            )}
-          </Card>
+              <div className="mt-4 pt-3 border-t border-slate-200 flex items-center justify-between gap-3">
+                <span className="font-bold text-slate-900">
+                  {tr("Grand Total", "សរុបទាំងអស់")}
+                </span>
+                <span className="text-lg font-extrabold text-slate-900">
+                  {money(grand + shipFeeNum)}
+                </span>
+              </div>
+              {(paidAll > 0.005 || dueAll > 0.005) && (
+                <div className="mt-2 space-y-1.5 text-sm">
+                  {paidAll > 0.005 && (
+                    <CnPriceRow
+                      label={tr("Paid", "បានបង់")}
+                      value={money(paidAll)}
+                    />
+                  )}
+                  {dueAll > 0.005 && (
+                    <CnPriceRow
+                      label={tr("Amount due", "ត្រូវបង់")}
+                      value={<b className="text-red-600">{money(dueAll)}</b>}
+                    />
+                  )}
+                  {shipDue > 0.005 && shipPayable && (
+                    <CnPriceRow
+                      label={tr("My wallet", "កាបូបរបស់ខ្ញុំ")}
+                      value={
+                        <b
+                          className={
+                            shipCanPay ? "text-slate-900" : "text-red-600"
+                          }
+                        >
+                          {money(wallet?.balance || 0)}
+                        </b>
+                      }
+                    />
+                  )}
+                </div>
+              )}
+              {shipDue > 0.005 && shipPayable && !shipCanPay && (
+                <p className="mt-3 rounded-xl bg-amber-50 text-amber-700 text-xs px-3 py-2.5">
+                  {tr(
+                    `Your wallet balance is not enough. You need ${money(shipDue - Number(wallet?.balance || 0))} more — please top up with our staff, then come back to pay.`,
+                    `សមតុល្យកាបូបរបស់អ្នកមិនគ្រប់គ្រាន់ទេ។ អ្នកត្រូវការបន្ថែម ${money(shipDue - Number(wallet?.balance || 0))} — សូមបញ្ចូលទឹកប្រាក់ជាមួយបុគ្គលិក រួចត្រឡប់មកបង់ម្តងទៀត។`,
+                  )}
+                </p>
+              )}
+            </Card>
+          )}
 
           {/* Like Parse Link: the status timeline shows once the order is paid. */}
           {!waiting && !checking && (
@@ -58857,8 +58987,8 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                 setPayError("");
                 const err = await payAirOrder(row.id, outstanding);
                 setPayBusy(false);
-                if (err) return setPayError(err);
-                setPayNonce((n) => n + 1);
+                setPayNonce((n) => n + 1); // also after an error: the price may have changed
+                if (err) setPayError(err);
               }}
             >
               <Icons.Wallet size={18} />
@@ -73163,6 +73293,9 @@ function airOutstanding(r) {
 }
 // A Shopee order placed by the customer in the app: staff check the stock
 // first (air_stock_result); nothing can be paid until then (the DB refuses it).
+// Placed before the exact Shopee price was known; the database replaces it.
+const airEstimated = (r) =>
+  Array.isArray(r?.items) && r.items.some((x) => x?.estimated);
 const AIR_CHECKING_STOCK = "Checking Stock";
 function airStockChecking(r) {
   return (
@@ -75034,7 +75167,7 @@ function AirEditPackageModal({ row, onClose, onSaved }) {
   );
 }
 
-function AirProductEditModal({ open, row, onClose, onSaved }) {
+function AirProductEditModal({ open, row, cost, onClose, onSaved }) {
   const { user } = useAuth();
   const [items, setItems] = useState(() => [airEmptyItem()]);
   const [shop, setShop] = useState("");
@@ -75050,7 +75183,7 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
   }, [row?.id]);
   useEffect(() => {
     if (open && row) {
-      setItems(airItemsToForm(row));
+      setItems(airRupiahForm(row, cost));
       setShop(row.shop_name || "");
       setShopOrderId(row.shop_order_id || "");
       setNote(row.note || "");
@@ -75059,7 +75192,26 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
       refresh();
     }
   }, [open, row?.id, refresh]);
+  useCustomerRates(open);
   if (!open || !row) return null;
+  const rate = airRupiahRate(row, cost);
+  const setIdr = (k, text) => {
+    // Digits only, so 300.000 and 300,000 both mean three hundred thousand.
+    const idr = text.replace(/\D/g, "").slice(0, 12);
+    setItems((list) =>
+      list.map((x, i) =>
+        i === k
+          ? {
+              ...x,
+              idr,
+              unit_price_idr: idr,
+              idr_per_usd: rate,
+              unit_price_usd: idr ? String(airRupiahToUsd(idr, rate)) : "",
+            }
+          : x,
+      ),
+    );
+  };
   const moneyLocked =
     Number(row.amount_paid_usd || 0) > 0 ||
     canonicalAirStatus(row.status) !== "Order Processing";
@@ -75155,9 +75307,54 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
       if (built.error) return setError(built.error);
       patchItems = built.summary;
     }
+    if (row.stock_check && !cost && !moneyLocked)
+      return setError(
+        "The Rupiah prices did not load. Close this form, reload the page and try again.",
+      );
+    // Shopee orders: Rupiah prices are saved apart, where customers cannot read them.
+    const before = airRupiahForm(row, cost);
+    const sameMoney =
+      items.length === before.length &&
+      items.every((x, k) =>
+        ["idr", "quantity", "unit_price_usd"].every(
+          (f) => String(x[f] ?? "") === String(before[k][f] ?? ""),
+        ),
+      );
+    if (cost && !moneyLocked && sameMoney) {
+      // Only words changed: keep the price marks, so an exact price can still arrive.
+      const orig = airItemsOf(row);
+      patchItems.items = patchItems.items.map((x, k) => ({
+        ...orig[k],
+        product_name: x.product_name,
+        product_url: x.product_url,
+        variant: x.variant,
+      }));
+    }
     setBusy(true);
     try {
       requirePermission(user, "air_order.edit");
+      if (cost && !moneyLocked && !sameMoney) {
+        const { data, error: err } = await supabase.rpc("air_shop_edit", {
+          p_air_id: row.id,
+          p_items: items.map((f) => ({
+            product_name: String(f.product_name || "").trim(),
+            product_url: String(f.product_url || "").trim() || null,
+            variant: String(f.variant || "").trim() || null,
+            quantity: Number(f.quantity),
+            unit_price_idr: Number(f.idr) || 0,
+            source: f.source || null,
+            image_url: f.image_url || null,
+          })),
+          p_shop: shop,
+          p_shop_order_id: shopOrderId,
+          p_note: note,
+        });
+        if (err) throw err;
+        emitCBToast("ok", "Order updated", row.order_id);
+        onSaved(normalizeAirRow(data));
+        onClose();
+        return;
+      }
       const by = user?.email || user?.name || "Admin";
       const patch = {
         ...patchItems,
@@ -75292,16 +75489,34 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
               />
             </label>
             <label className="text-xs font-semibold text-slate-500">
-              Unit price (USD)
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                disabled={moneyLocked}
-                className={`${INPUT_CLS} mt-1 disabled:bg-slate-50`}
-                value={x.unit_price_usd}
-                onChange={(e) => setItem(k, "unit_price_usd", e.target.value)}
-              />
+              {rate > 0 ? "Unit price (Rp)" : "Unit price (USD)"}
+              {rate > 0 ? (
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  disabled={moneyLocked}
+                  className={`${INPUT_CLS} mt-1 disabled:bg-slate-50`}
+                  value={x.idr ? Number(x.idr).toLocaleString("en-US") : ""}
+                  onChange={(e) => setIdr(k, e.target.value)}
+                  placeholder="300,000"
+                />
+              ) : (
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  disabled={moneyLocked}
+                  className={`${INPUT_CLS} mt-1 disabled:bg-slate-50`}
+                  value={x.unit_price_usd}
+                  onChange={(e) => setItem(k, "unit_price_usd", e.target.value)}
+                />
+              )}
+              {rate > 0 && (
+                <span className="mt-1 block text-sm font-semibold text-slate-700">
+                  = {x.unit_price_usd !== "" ? money(x.unit_price_usd) : "$—"}{" "}
+                  each
+                </span>
+              )}
             </label>
           </div>
         </div>
@@ -75316,7 +75531,14 @@ function AirProductEditModal({ open, row, onClose, onSaved }) {
         </button>
       )}
       <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-sm">
-        <span className="font-semibold text-slate-600">Order total (USD)</span>
+        <span className="font-semibold text-slate-600">
+          Order total (USD)
+          {rate > 0 && (
+            <span className="ml-2 font-normal text-slate-500">
+              $1 = {fmtIdr(rate)}
+            </span>
+          )}
+        </span>
         <span className="font-bold text-slate-900">
           {money(moneyLocked ? Number(row.unit_price || 0) : formTotal)}
         </span>
@@ -75447,6 +75669,37 @@ function airItemsOf(row) {
       line_total_usd: total,
     },
   ];
+}
+const airRupiahToUsd = (idr, rate) =>
+  Math.max(Math.round((Number(idr) / rate) * 100) / 100, 0.01);
+// The rate this order was priced with, else the customer's own rate, else Settings.
+const airRupiahRate = (row, cost) =>
+  Number(
+    cost?.idr_per_usd ||
+      airItemsOf(row).find((x) => x.idr_per_usd > 0)?.idr_per_usd,
+  ) ||
+  customerRate(row?.customer_id, "fx_idr").value ||
+  fxRates().idr;
+// Form lines with the Rupiah price: the saved one, else worked back from the dollars.
+function airRupiahForm(row, cost) {
+  const list = airItemsOf(row);
+  const rate = airRupiahRate(row, cost);
+  return airItemsToForm(row).map((f, k) => {
+    const it = list[k] || {};
+    const saved = airShopLine(cost, it, k)?.unit_price_idr || it.unit_price_idr;
+    const idr =
+      saved ||
+      (Number(f.unit_price_usd) > 0 && rate > 0
+        ? Math.round(Number(f.unit_price_usd) * rate)
+        : "");
+    return {
+      ...f,
+      idr: String(idr || ""),
+      ...(it.unit_price_idr > 0
+        ? { unit_price_idr: it.unit_price_idr, idr_per_usd: it.idr_per_usd }
+        : {}),
+    };
+  });
 }
 function airItemsToForm(row) {
   const list = airItemsOf(row);
@@ -78438,32 +78691,79 @@ function ShopOptionChips({ value }) {
   );
 }
 // Real Rupiah price of each line. Staff may have edited the items since, so
-// lines are matched by product and option, never by position.
+// lines are matched by product and option first.
 function useAirShopCost(row) {
   const [cost, setCost] = useState(null);
   const id = row?.stock_check ? row.id : "";
+  const changed = row?.updated_at;
   useEffect(() => {
     let alive = true;
-    setCost(null);
     if (!supabase || !id) return undefined;
+    // Asked again when the order changes: the exact price can arrive later.
     supabase
       .from("air_order_shop_costs")
-      .select("idr_per_usd,lines")
+      .select("idr_per_usd,lines,list_lines")
       .eq("air_order_id", id)
       .maybeSingle()
-      .then(({ data }) => alive && setCost(data || null));
+      .then(({ data }) => {
+        if (!alive || !data) return;
+        const exact = data.lines?.length > 0;
+        setCost({
+          id,
+          idr_per_usd: Number(data.idr_per_usd) || 0,
+          listed: !exact,
+          lines: (exact ? data.lines : data.list_lines) || [],
+        });
+      });
     return () => {
       alive = false;
     };
-  }, [id]);
-  return cost;
+  }, [id, changed]);
+  return cost && cost.id === id ? cost : null;
 }
-const airShopLine = (cost, item) =>
+// Position is only the fallback, for a line whose name staff corrected.
+const airShopLine = (cost, item, index) =>
   (cost?.lines || []).find(
     (l) =>
       l.product_name === item.product_name &&
       (l.variant || "") === (item.variant || ""),
+  ) || cost?.lines?.[index];
+// The rate and fees this order was priced with. There is no handling fee yet.
+function AirFeeCard({ row, rate }) {
+  const fee = airServiceFeeOf(row);
+  const tiles = [
+    [
+      "Exchange Rate",
+      rate > 0 ? Number(rate).toLocaleString("en-US") : "—",
+      rate > 0 ? "Rp per $1" : "Priced in USD",
+    ],
+    [
+      "Service Fee",
+      fee.free ? "Free" : fee.fixed ? money(fee.usd) : `${fee.pct}%`,
+      fee.free ? "" : fee.fixed ? "Fixed" : money(fee.usd),
+    ],
+    ["Order Handling Fee", "0%", money(0)],
+  ];
+  return (
+    <DetailBlock title="Service fee">
+      <dl className="grid grid-cols-1 gap-2.5 pt-3 sm:grid-cols-3">
+        {tiles.map(([label, value, sub]) => (
+          <div key={label} className="rounded-lg bg-slate-50 px-3.5 py-3">
+            <dt className="text-sm text-slate-600">{label}</dt>
+            <dd className="mt-1 text-lg font-semibold tabular-nums text-slate-900">
+              {value}
+              {sub && (
+                <span className="ml-2 inline-block whitespace-nowrap text-sm font-normal text-slate-500">
+                  {sub}
+                </span>
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </DetailBlock>
   );
+}
 const shopPhotosOf = (items) =>
   items
     .map((it, line) => ({
@@ -78480,21 +78780,33 @@ function AirStockPanel({ row, cost, canConfirm, onDone }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const checking = airStockChecking(row);
+  // Staff decide only when the shop says sold out or could not be read.
+  const needStaff =
+    checking &&
+    (!!row.stock_note ||
+      Date.now() - new Date(row.created_at).getTime() > 4 * 60_000);
   const items = airItemsOf(row);
   const totalIdr = (cost?.lines || []).reduce(
     (n, l) => n + (Number(l.unit_price_idr) || 0) * (Number(l.quantity) || 1),
     0,
   );
   const state = checking
-    ? [
-        "Checking stock",
-        "Moves to Waiting Payment by itself in about a minute. If it stays here, open the link and check the option.",
-      ]
+    ? row.stock_note
+      ? [
+          row.stock_note,
+          "Open the link and check the option, then choose In stock or Out of stock.",
+        ]
+      : [
+          "Reading the stock from Shopee",
+          "The order moves to Waiting Payment by itself in a few seconds when the option is in stock.",
+        ]
     : row.stock_check === "ok"
       ? [
           airNeedsPayment(row) ? "Waiting Payment" : "Shopee order",
           airNeedsPayment(row)
-            ? "Buy the items after the customer pays from the wallet."
+            ? airEstimated(row)
+              ? "This is the shop's list price; the option can cost more. Open the link to check it. You can change it with Edit items until the customer pays."
+              : "Buy the items after the customer pays. You can change the price with Edit items until then."
             : "Buy from the product link, with the option the customer chose.",
         ]
       : [
@@ -78536,7 +78848,7 @@ function AirStockPanel({ row, cost, canConfirm, onDone }) {
             <p className="text-sm text-slate-500">{state[1]}</p>
           </div>
         </div>
-        {checking && canConfirm && (
+        {needStaff && canConfirm && (
           <div className="flex gap-2">
             <button
               type="button"
@@ -78559,7 +78871,7 @@ function AirStockPanel({ row, cost, canConfirm, onDone }) {
       {checking && (
         <div className="divide-y divide-slate-100 border-t border-slate-100">
           {items.map((it, i) => {
-            const c = airShopLine(cost, it);
+            const c = airShopLine(cost, it, i);
             return (
               <div
                 key={i}
@@ -78585,7 +78897,7 @@ function AirStockPanel({ row, cost, canConfirm, onDone }) {
                       .join(" · ")}
                   </p>
                 </div>
-                {c && (
+                {c?.unit_price_idr > 0 && (
                   <div className="text-right tabular-nums">
                     <p className="font-semibold text-slate-900">
                       {shopRp(c.unit_price_idr)}
@@ -78608,9 +78920,10 @@ function AirStockPanel({ row, cost, canConfirm, onDone }) {
           })}
         </div>
       )}
-      {cost && (
+      {totalIdr > 0 && (
         <p className="border-t border-slate-100 bg-slate-50 px-5 py-2.5 text-sm text-slate-600">
-          Shopee total {shopRp(totalIdr)} · rate{" "}
+          {cost.listed ? "Shopee list price" : "Shopee total"}{" "}
+          {shopRp(totalIdr)} · rate{" "}
           {Number(cost.idr_per_usd).toLocaleString("en-US")} per $1. Customers
           do not see this.
         </p>
@@ -78730,6 +79043,8 @@ function AirShipmentDetailPage() {
   );
   const [shopPhoto, setShopPhoto] = useState(-1);
   const shopCost = useAirShopCost(row);
+  const showRp =
+    !!shopCost || airItemsOf(row).some((x) => x.unit_price_idr > 0);
   const canProcess = hasPermission(user, "air_order.process"),
     canRefund = hasPermission(user, "air_order.refund"),
     canDelete = hasPermission(user, "air_order.delete"),
@@ -79505,6 +79820,13 @@ function AirShipmentDetailPage() {
                   />
                 </DetailOrderRows>
               </DetailBlock>
+              <AirFeeCard
+                row={row}
+                rate={
+                  shopCost?.idr_per_usd ||
+                  airItemsOf(row).find((x) => x.idr_per_usd > 0)?.idr_per_usd
+                }
+              />
             </div>
             <aside
               className="cn-detail-stack cn-detail-sidebar"
@@ -79576,7 +79898,7 @@ function AirShipmentDetailPage() {
                   <tr className="bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
                     <th className="px-5 py-3.5 text-left">Product / Variant</th>
                     <th className="px-4 py-3.5 text-right">Qty</th>
-                    {shopCost && (
+                    {showRp && (
                       <th className="px-4 py-3.5 text-right">
                         Shopee price (Rp)
                       </th>
@@ -79592,7 +79914,7 @@ function AirShipmentDetailPage() {
                         ? index === 0
                         : Number(im.item_no) === index + 1,
                     );
-                    const c = airShopLine(shopCost, item);
+                    const c = airShopLine(shopCost, item, index) || item;
                     return (
                       <tr key={`air-item-${index}`} className="align-middle">
                         <td className="px-5 py-4">
@@ -79672,17 +79994,23 @@ function AirShipmentDetailPage() {
                         <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
                           {item.quantity ?? "—"}
                         </td>
-                        {shopCost && (
+                        {showRp && (
                           <td className="px-4 py-4 text-right text-base font-semibold tabular-nums">
-                            {c
+                            {c.unit_price_idr > 0
                               ? shopRp(
                                   c.unit_price_idr *
                                     (Number(item.quantity) || 1),
                                 )
                               : "—"}
-                            {c && Number(item.quantity) > 1 && (
-                              <span className="block text-sm font-normal text-slate-500">
-                                {shopRp(c.unit_price_idr)} each
+                            {c.unit_price_idr > 0 &&
+                              Number(item.quantity) > 1 && (
+                                <span className="block text-sm font-normal text-slate-500">
+                                  {shopRp(c.unit_price_idr)} each
+                                </span>
+                              )}
+                            {c.unit_price_idr > 0 && item.estimated && (
+                              <span className="block text-sm font-normal text-amber-700">
+                                List price, not exact
                               </span>
                             )}
                           </td>
@@ -79703,7 +80031,7 @@ function AirShipmentDetailPage() {
                   {!airLines.length && (
                     <tr>
                       <td
-                        colSpan={shopCost ? 5 : 4}
+                        colSpan={showRp ? 5 : 4}
                         className="px-5 py-6 text-center text-sm text-slate-400"
                       >
                         No items yet.
@@ -80120,6 +80448,7 @@ function AirShipmentDetailPage() {
         <AirProductEditModal
           open
           row={row}
+          cost={shopCost}
           onClose={async () => {
             setProductOpen(false);
             setImages(await loadAirImages(row.id));
@@ -81482,7 +81811,7 @@ function CnProductInfoCard({ row, images, loading, tr, Card }) {
                   <span className="text-xs text-slate-500">
                     {tr("Qty", "ចំនួន")}: <b className="text-slate-800">{q}</b>
                   </span>
-                  {!isDirect && (
+                  {!isDirect && !item.price_pending && (
                     <span className="text-right">
                       <span className="block text-sm font-bold text-slate-900">
                         {money(unit)}
