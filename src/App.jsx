@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.73";
+const APP_VERSION = "1.0.75";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -48768,7 +48768,7 @@ const CUSTOMER_FEATURES = [
     key: "home_search",
     label: "Search box",
     kh: "ប្រអប់ស្វែងរក",
-    desc: "Search by tracking number / order ID on Home.",
+    desc: "Search products or paste a Shopee link at the top of Home. Needs Shopee Indonesia shop.",
   },
   {
     group: "Home dashboard",
@@ -54132,7 +54132,18 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     const feat = useCustomerFeatures();
     const nav = useNavigate();
     const loyalty = useLoyalty();
-    const [q, setQ] = useState("");
+    const shopOn = feat("indo_shop") && feat("tab_air");
+    const searchOn = shopOn && feat("home_search");
+    const headRef = useRef(null);
+    const [stuck, setStuck] = useState(false);
+    // Scrolling down slides the logo row away; the search stays on screen.
+    useEffect(() => {
+      const on = () =>
+        setStuck((headRef.current?.getBoundingClientRect().top ?? 0) < -24);
+      on();
+      window.addEventListener("scroll", on, { passive: true });
+      return () => window.removeEventListener("scroll", on);
+    }, []);
     // Cards count only what this customer's role can actually open, so the
     // numbers always match the lists / feed below (AIR is retired: China only).
     const seaList = feat("tab_shipments") ? ships : [];
@@ -54232,22 +54243,6 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         s,
       })),
     ].sort((a, b) => b.t - a.t);
-    const needle = q.trim().toLowerCase();
-    const hit =
-      needle &&
-      feed.filter(({ kind, s }) =>
-        kind === "sea"
-          ? [s.tk, s.orderNo].some((v) =>
-              String(v || "")
-                .toLowerCase()
-                .includes(needle),
-            )
-          : [s.order_id, s.tk, s.shop_name, s.product_name].some((v) =>
-              String(v || "")
-                .toLowerCase()
-                .includes(needle),
-            ),
-      );
     const renderItem = ({ kind, key, s }) =>
       kind === "sea" ? (
         <Row key={key} s={s} />
@@ -54259,28 +54254,42 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     return (
       <>
         <header
-          className="sticky top-0 z-30 bg-white shadow-[0_2px_10px_-4px_rgba(15,40,90,.15)] px-4 pb-3.5 flex items-center justify-between"
-          style={{ paddingTop: "max(0.875rem, env(safe-area-inset-top))" }}
+          ref={headRef}
+          className="sticky z-30 bg-white shadow-[0_2px_10px_-4px_rgba(15,40,90,.15)] px-4 pb-3.5"
+          style={{
+            top: searchOn ? -60 : 0,
+            paddingTop: "max(0.875rem, env(safe-area-inset-top))",
+          }}
         >
-          <div className="flex items-center min-w-0">
-            <BrandLockup brandName={brandName} brandLogo={brandLogo} />
+          <div
+            className={`flex h-12 items-center justify-between transition-opacity duration-150 ${searchOn && stuck ? "pointer-events-none opacity-0" : ""}`}
+          >
+            <div className="flex items-center min-w-0">
+              <BrandLockup brandName={brandName} brandLogo={brandLogo} />
+            </div>
+            <div className="flex items-center gap-2">
+              <LangBtn pill />
+              {feat("notifications") && (
+                <button
+                  type="button"
+                  aria-label={tr("Notifications", "ការជូនដំណឹង")}
+                  onClick={() => nav(P("/notifications"))}
+                  className="relative w-10 h-10 grid place-items-center rounded-full text-[color:var(--jz-c-text,#14284b)]"
+                >
+                  <Bell size={26} strokeWidth={1.7} />
+                  {unread > 0 && (
+                    <span className="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-white" />
+                  )}
+                </button>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-2">
-            <LangBtn pill />
-            {feat("notifications") && (
-              <button
-                type="button"
-                aria-label={tr("Notifications", "ការជូនដំណឹង")}
-                onClick={() => nav(P("/notifications"))}
-                className="relative w-10 h-10 grid place-items-center rounded-full text-[color:var(--jz-c-text,#14284b)]"
-              >
-                <Bell size={26} strokeWidth={1.7} />
-                {unread > 0 && (
-                  <span className="absolute top-1 right-1 w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-white" />
-                )}
-              </button>
-            )}
-          </div>
+          {searchOn && (
+            <div className="mt-3 flex items-start gap-2.5">
+              <ShopSearchLink />
+              <ShopCartBtn />
+            </div>
+          )}
         </header>
         <div className="px-4 pt-5 pb-1">
           <h1 className="text-[26px] font-extrabold leading-tight text-[color:var(--jz-c-text,#14284b)]">
@@ -54290,213 +54299,159 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
             {tr("Welcome back!", "សូមស្វាគមន៍ការត្រឡប់មកវិញ!")}
           </p>
           <InstallBanner />
-          {feat("home_search") && (
-            <div className="mt-4 flex items-center gap-2 h-12 bg-white rounded-xl px-3.5 text-slate-900 shadow-[0_2px_12px_-4px_rgba(15,40,90,.12)]">
-              <Search size={18} className="text-slate-400" />
-              <input
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder={tr("Search tracking number", "ស្វែងរកលេខតាមដាន")}
-                className="flex-1 outline-none text-[15px]"
-              />
-            </div>
-          )}
         </div>
         <div className="px-4 pt-3 space-y-4">
-          {q ? (
-            <div className="space-y-2.5 pt-10">
-              {hit.length ? (
-                hit.map(renderItem)
-              ) : (
-                <p className="text-center text-sm text-slate-400 py-6">
-                  {tr(
-                    "No matching tracking number found in your account.",
-                    "រកមិនឃើញលេខតាមដានដែលត្រូវគ្នាក្នុងគណនីរបស់អ្នកទេ។",
-                  )}
-                </p>
-              )}
-            </div>
-          ) : (
-            <>
-              {feat("home_stats") && (
-                <div
-                  className="brt-dash relative overflow-hidden rounded-[26px] text-slate-900 p-4 pb-3 shadow-[0_14px_30px_-14px_rgba(200,150,0,.8)]"
-                  style={{
-                    background:
-                      "linear-gradient(145deg, #FFE45C 0%, #FFD43B 55%, #F7C500 100%)",
-                  }}
+          {feat("home_stats") && (
+            <div
+              className="brt-dash relative overflow-hidden rounded-[26px] text-slate-900 p-4 pb-3 shadow-[0_14px_30px_-14px_rgba(200,150,0,.8)]"
+              style={{
+                background:
+                  "linear-gradient(145deg, #FFE45C 0%, #FFD43B 55%, #F7C500 100%)",
+              }}
+            >
+              <span className="pointer-events-none absolute -right-10 -top-12 w-40 h-40 rounded-full bg-white/25" />
+              {stats.slice(0, 1).map(([l, k, n]) => (
+                <button
+                  type="button"
+                  key={l}
+                  onClick={() => nav(P("/shipments"))}
+                  className="relative w-full flex items-end justify-between gap-3 text-left"
                 >
-                  <span className="pointer-events-none absolute -right-10 -top-12 w-40 h-40 rounded-full bg-white/25" />
-                  {stats.slice(0, 1).map(([l, k, n]) => (
-                    <button
-                      type="button"
-                      key={l}
-                      onClick={() => nav(P("/shipments"))}
-                      className="relative w-full flex items-end justify-between gap-3 text-left"
-                    >
-                      <div>
-                        <p className="text-[13px] font-bold uppercase tracking-wide text-black/60">
-                          {tr("Total Shipments", "ការដឹកជញ្ជូនសរុប")}
-                        </p>
-                        <p className="text-[44px] font-black leading-none mt-1">
-                          {n}
-                        </p>
-                      </div>
-                      <span className="mb-1 inline-flex items-center gap-1 rounded-full bg-black px-3 py-1.5 text-[12px] font-bold text-[#FFD43B]">
-                        {tr("View all", "មើលទាំងអស់")}
-                        <ChevronRight size={14} strokeWidth={2.6} />
-                      </span>
-                    </button>
-                  ))}
-                  <div className="relative mt-4 grid grid-cols-4 gap-1 rounded-2xl bg-[#111] p-2.5">
-                    {stats.slice(1).map(([l, k, n, , I]) => (
-                      <div
-                        key={l}
-                        className="flex flex-col items-center gap-1 px-0.5 py-1 text-center"
-                      >
-                        <span className="w-9 h-9 rounded-full bg-[#FFD43B] text-black grid place-items-center">
-                          <I size={18} strokeWidth={2.3} />
-                        </span>
-                        <b className="text-[18px] leading-tight text-white">
-                          {n}
-                        </b>
-                        <span className="text-[10.5px] leading-tight text-white/60 line-clamp-2">
-                          {tr(l, k)}
-                        </span>
-                      </div>
-                    ))}
+                  <div>
+                    <p className="text-[13px] font-bold uppercase tracking-wide text-black/60">
+                      {tr("Total Shipments", "ការដឹកជញ្ជូនសរុប")}
+                    </p>
+                    <p className="text-[44px] font-black leading-none mt-1">
+                      {n}
+                    </p>
                   </div>
+                  <span className="mb-1 inline-flex items-center gap-1 rounded-full bg-black px-3 py-1.5 text-[12px] font-bold text-[#FFD43B]">
+                    {tr("View all", "មើលទាំងអស់")}
+                    <ChevronRight size={14} strokeWidth={2.6} />
+                  </span>
+                </button>
+              ))}
+              <div className="relative mt-4 grid grid-cols-4 gap-1 rounded-2xl bg-[#111] p-2.5">
+                {stats.slice(1).map(([l, k, n, , I]) => (
+                  <div
+                    key={l}
+                    className="flex flex-col items-center gap-1 px-0.5 py-1 text-center"
+                  >
+                    <span className="w-9 h-9 rounded-full bg-[#FFD43B] text-black grid place-items-center">
+                      <I size={18} strokeWidth={2.3} />
+                    </span>
+                    <b className="text-[18px] leading-tight text-white">{n}</b>
+                    <span className="text-[10.5px] leading-tight text-white/60 line-clamp-2">
+                      {tr(l, k)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {(feat("wallet") || (loyalty.on && loyalty.data)) && (
+            <Card className="divide-y divide-slate-100 overflow-hidden">
+              {feat("wallet") && (
+                <div
+                  onClick={() => nav(P("/wallet"))}
+                  className="brt-wallet p-4 flex items-center gap-3 cursor-pointer bg-[#111] text-white"
+                >
+                  <span className="w-11 h-11 rounded-full bg-[#FFD43B] text-black grid place-items-center shrink-0">
+                    <Wallet size={21} strokeWidth={2.3} />
+                  </span>
+                  <div className="flex-1">
+                    <p className="text-[13px] font-semibold text-white/60">
+                      {tr("My Wallet", "កាបូបរបស់ខ្ញុំ")}
+                    </p>
+                    <b
+                      className={`text-[22px] font-black text-[#FFD43B] ${wallet.balance < 0 ? "!text-red-400" : ""}`}
+                    >
+                      {moneyS(wallet.balance)}
+                    </b>
+                  </div>
+                  <span className="w-8 h-8 rounded-full bg-white/10 grid place-items-center">
+                    <ChevronRight size={18} className="text-[#FFD43B]" />
+                  </span>
                 </div>
               )}
-              {(feat("wallet") || (loyalty.on && loyalty.data)) && (
-                <Card className="divide-y divide-slate-100 overflow-hidden">
-                  {feat("wallet") && (
-                    <div
-                      onClick={() => nav(P("/wallet"))}
-                      className="brt-wallet p-4 flex items-center gap-3 cursor-pointer bg-[#111] text-white"
-                    >
-                      <span className="w-11 h-11 rounded-full bg-[#FFD43B] text-black grid place-items-center shrink-0">
-                        <Wallet size={21} strokeWidth={2.3} />
-                      </span>
-                      <div className="flex-1">
-                        <p className="text-[13px] font-semibold text-white/60">
-                          {tr("My Wallet", "កាបូបរបស់ខ្ញុំ")}
-                        </p>
-                        <b
-                          className={`text-[22px] font-black text-[#FFD43B] ${wallet.balance < 0 ? "!text-red-400" : ""}`}
-                        >
-                          {moneyS(wallet.balance)}
-                        </b>
-                      </div>
-                      <span className="w-8 h-8 rounded-full bg-white/10 grid place-items-center">
-                        <ChevronRight size={18} className="text-[#FFD43B]" />
-                      </span>
-                    </div>
-                  )}
-                  {loyalty.on && loyalty.data && (
-                    <div
-                      onClick={() => nav(P("/points"))}
-                      className="p-4 flex items-center gap-3 cursor-pointer"
-                    >
-                      <Icon i={Gift} c="bg-orange-50 text-orange-500" />
-                      <div className="flex-1">
-                        <p className="text-sm text-slate-500">
-                          {tr("My Points", "ពិន្ទុរបស់ខ្ញុំ")}
-                        </p>
-                        <b className="text-xl text-[color:var(--jz-c-text,#14284b)]">
-                          {fmtPts(loyalty.data.balance)}
-                        </b>
-                      </div>
-                      <ChevronRight size={18} className="text-slate-300" />
-                    </div>
-                  )}
-                </Card>
-              )}
-              {feat("indo_shop") && feat("tab_air") && (
-                <Card
-                  onClick={() => nav(P("/indo-shop"))}
+              {loyalty.on && loyalty.data && (
+                <div
+                  onClick={() => nav(P("/points"))}
                   className="p-4 flex items-center gap-3 cursor-pointer"
                 >
-                  <Icon i={Icons.ShoppingBag} c="bg-[#FFD43B] text-black" />
+                  <Icon i={Gift} c="bg-orange-50 text-orange-500" />
                   <div className="flex-1">
-                    <b className="text-[15px]">
-                      {tr(
-                        "Buy from Shopee Indonesia",
-                        "ទិញពី Shopee ឥណ្ឌូនេស៊ី",
-                        "印尼 Shopee 代购",
-                      )}
-                    </b>
-                    <p className="text-xs text-slate-500">
-                      {tr(
-                        "Choose the goods here, we buy and ship them to Cambodia",
-                        "ជ្រើសទំនិញនៅទីនេះ យើងទិញ និងដឹកមកកម្ពុជាជូន",
-                        "在这里选购，我们代买并运到柬埔寨",
-                      )}
+                    <p className="text-sm text-slate-500">
+                      {tr("My Points", "ពិន្ទុរបស់ខ្ញុំ")}
                     </p>
+                    <b className="text-xl text-[color:var(--jz-c-text,#14284b)]">
+                      {fmtPts(loyalty.data.balance)}
+                    </b>
                   </div>
                   <ChevronRight size={18} className="text-slate-300" />
-                </Card>
+                </div>
               )}
-              {feat("warehouse") && (
-                <Card
-                  onClick={() => nav(P("/warehouse"))}
-                  className="p-4 flex items-center gap-3 cursor-pointer bg-gradient-to-r from-blue-50 to-white"
-                >
-                  <Icon i={Warehouse} />
-                  <div className="flex-1">
-                    <b className="text-[15px]">
-                      {tr("My China Warehouse", "ឃ្លាំងចិនរបស់ខ្ញុំ")}
-                    </b>
-                    <p className="text-xs text-slate-500">
-                      {tr(
-                        "Copy your China warehouse address and send it to your seller",
-                        "ចម្លងអាសយដ្ឋានឃ្លាំងចិន ផ្ញើទៅអ្នកលក់",
-                      )}
-                    </p>
-                  </div>
-                  <ChevronRight size={18} className="text-slate-300" />
-                </Card>
-              )}
-              <JzCustomerBanners
-                lang={lang}
-                title={
-                  lang === "zh"
-                    ? "新闻与优惠"
-                    : tr("News & Promotions", "ព័ត៌មាន និងប្រូម៉ូសិន")
-                }
-                detailLabel={
-                  lang === "zh"
-                    ? "查看详情"
-                    : tr("View details", "មើលព័ត៌មានលម្អិត")
-                }
-              />
-              {feat("home_recent") && (
-                <section>
-                  <div className="flex justify-between items-center mb-2.5">
-                    <h2 className="font-bold">
-                      {tr("Recent Shipments", "ការដឹកជញ្ជូនថ្មីៗ")}
-                    </h2>
-                    {feat("tab_shipments") && (
-                      <button
-                        onClick={() => nav(P("/shipments"))}
-                        className="text-sm text-orange-500 font-semibold"
-                      >
-                        {tr("View all", "មើលទាំងអស់")} ›
-                      </button>
-                    )}
-                  </div>
-                  <div className="space-y-2.5">
-                    {feed.slice(0, 5).map(renderItem)}
-                  </div>
-                  {!feed.length && (
-                    <p className="text-center text-sm text-slate-400 py-6">
-                      {tr("No shipments yet", "មិនទាន់មានការដឹកជញ្ជូនទេ")}
-                    </p>
-                  )}
-                </section>
-              )}
-            </>
+            </Card>
           )}
+          {feat("warehouse") && (
+            <Card
+              onClick={() => nav(P("/warehouse"))}
+              className="p-4 flex items-center gap-3 cursor-pointer bg-gradient-to-r from-blue-50 to-white"
+            >
+              <Icon i={Warehouse} />
+              <div className="flex-1">
+                <b className="text-[15px]">
+                  {tr("My China Warehouse", "ឃ្លាំងចិនរបស់ខ្ញុំ")}
+                </b>
+                <p className="text-xs text-slate-500">
+                  {tr(
+                    "Copy your China warehouse address and send it to your seller",
+                    "ចម្លងអាសយដ្ឋានឃ្លាំងចិន ផ្ញើទៅអ្នកលក់",
+                  )}
+                </p>
+              </div>
+              <ChevronRight size={18} className="text-slate-300" />
+            </Card>
+          )}
+          <JzCustomerBanners
+            lang={lang}
+            title={
+              lang === "zh"
+                ? "新闻与优惠"
+                : tr("News & Promotions", "ព័ត៌មាន និងប្រូម៉ូសិន")
+            }
+            detailLabel={
+              lang === "zh"
+                ? "查看详情"
+                : tr("View details", "មើលព័ត៌មានលម្អិត")
+            }
+          />
+          {feat("home_recent") && (
+            <section>
+              <div className="flex justify-between items-center mb-2.5">
+                <h2 className="font-bold">
+                  {tr("Recent Shipments", "ការដឹកជញ្ជូនថ្មីៗ")}
+                </h2>
+                {feat("tab_shipments") && (
+                  <button
+                    onClick={() => nav(P("/shipments"))}
+                    className="text-sm text-orange-500 font-semibold"
+                  >
+                    {tr("View all", "មើលទាំងអស់")} ›
+                  </button>
+                )}
+              </div>
+              <div className="space-y-2.5">
+                {feed.slice(0, 5).map(renderItem)}
+              </div>
+              {!feed.length && (
+                <p className="text-center text-sm text-slate-400 py-6">
+                  {tr("No shipments yet", "មិនទាន់មានការដឹកជញ្ជូនទេ")}
+                </p>
+              )}
+            </section>
+          )}
+          {shopOn && <HomeProducts />}
         </div>
         {feat("home_chat") && <HomeChatFab />}
       </>
@@ -55504,6 +55459,308 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     );
   };
 
+  // Product cards, or their skeleton while items is empty.
+  const ShopGrid = ({ items }) => {
+    const { tr } = useApp();
+    const nav = useNavigate();
+    const open = (x) => {
+      if (!shopItemCache.has(shopKey(x)))
+        shopItemCache.set(shopKey(x), {
+          ...x,
+          images: x.image ? [x.image] : [],
+          from: x.price,
+          tiers: [],
+          variants: [],
+          detail: "running",
+          price: "running",
+        });
+      nav(shopPath(x));
+    };
+    return (
+      <div className="jz-shop-grid grid grid-cols-2 gap-3">
+        {items
+          ? items.map((x) => (
+              <Card
+                key={shopKey(x)}
+                role="link"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === "Enter" && open(x)}
+                onClick={() => open(x)}
+                className="overflow-hidden cursor-pointer active:opacity-80"
+              >
+                <ShopImg
+                  src={x.image}
+                  alt=""
+                  className="block w-full aspect-square"
+                />
+                <div className="p-3">
+                  <p className="text-[13px] leading-5 text-slate-700 line-clamp-2 min-h-[40px]">
+                    {x.title}
+                  </p>
+                  <p className="mt-1.5 text-[16px] font-bold text-slate-900">
+                    <span className="text-xs font-medium text-slate-500">
+                      {tr("From", "ចាប់ពី", "起价")}{" "}
+                    </span>
+                    {money(x.price)}
+                  </p>
+                </div>
+              </Card>
+            ))
+          : Array.from({ length: 6 }).map((_, i) => (
+              <Card key={i} className="overflow-hidden">
+                <Skeleton
+                  className="block w-full aspect-square"
+                  delay={i * 80}
+                />
+                <div className="p-3 space-y-2">
+                  <Skeleton
+                    className="block h-3.5 w-4/5 rounded"
+                    delay={i * 80}
+                  />
+                  <Skeleton
+                    className="block h-4 w-1/3 rounded"
+                    delay={i * 80}
+                  />
+                </div>
+              </Card>
+            ))}
+      </div>
+    );
+  };
+  const shopSearchBox =
+    "flex h-11 w-full items-center gap-2 rounded-full border-[1.5px] border-[#FFD43B] bg-white pl-3.5 pr-1";
+  const shopSearchBtn =
+    "jz-shop-go flex h-9 shrink-0 items-center gap-1.5 rounded-full px-4 text-[13px] font-semibold";
+  const shopSearchText = (tr) =>
+    tr("Search products", "ស្វែងរកទំនិញ", "搜索商品");
+  // Home header: looks like the search box, opens the shop page ready to type.
+  const ShopSearchLink = () => {
+    const { tr } = useApp();
+    const nav = useNavigate();
+    return (
+      <button
+        type="button"
+        data-haptic
+        onClick={() => nav(P("/indo-shop"), { state: { focus: true } })}
+        aria-label={shopSearchText(tr)}
+        className={`${shopSearchBox} min-w-0 flex-1 text-left active:opacity-80`}
+      >
+        <Icons.Search size={18} className="shrink-0 text-slate-500" />
+        <span className="min-w-0 flex-1 truncate text-[16px] text-slate-500">
+          {shopSearchText(tr)}
+        </span>
+        <span className={shopSearchBtn}>{tr("Search", "ស្វែងរក", "搜索")}</span>
+      </button>
+    );
+  };
+  // One box for both: words search the shop, a pasted link opens that product.
+  function ShopSearch({ typed = "" }) {
+    const { tr } = useApp();
+    const nav = useNavigate();
+    const [text, setText] = useState(typed);
+    const [hint, setHint] = useState("");
+    const [busy, setBusy] = useState(false);
+    const box = useRef(null);
+    const loc = useLocation();
+    const navType = useNavigationType();
+    const wantFocus = loc.state?.focus && navType !== "POP";
+    useLayoutEffect(() => {
+      if (wantFocus) box.current?.focus({ preventScroll: true });
+    }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => {
+      setText(typed);
+      setHint("");
+    }, [typed]);
+    const openLink = async (url) => {
+      setBusy(true);
+      setHint("");
+      try {
+        nav(shopPath(await shopCall({ action: "link", url })));
+      } catch (x) {
+        setHint(shopErr(x.message, tr));
+      }
+      setBusy(false);
+    };
+    const submit = (e) => {
+      e.preventDefault();
+      if (busy) return;
+      const v = text.trim();
+      setHint("");
+      if (!v) {
+        if (typed) nav(P("/indo-shop"), { replace: true });
+        return box.current?.focus();
+      }
+      if (/https?:\/\//i.test(v)) return openLink(v);
+      const q = shopKhmer(v);
+      if (q.length < 2)
+        return setHint(
+          tr(
+            "Please search in English or Indonesian, for example: shoes, bag.",
+            "សូមស្វែងរកជាភាសាអង់គ្លេស ឬឥណ្ឌូនេស៊ី ឧទាហរណ៍៖ shoes, bag។",
+            "请用英文或印尼文搜索，例如：shoes, bag。",
+          ),
+        );
+      document.activeElement?.blur?.();
+      nav(P(`/indo-shop?${new URLSearchParams({ q: q.toLowerCase(), t: v })}`));
+    };
+    // A pasted link opens at once, without pressing Search.
+    const onPaste = (e) => {
+      const v = e.clipboardData?.getData("text") || "";
+      if (busy || !/https?:\/\//i.test(v)) return;
+      e.preventDefault();
+      setText(v.trim());
+      openLink(v.trim());
+    };
+    return (
+      <div className="min-w-0 flex-1">
+        <form onSubmit={submit} style={{ margin: 0 }} role="search">
+          <div className={shopSearchBox}>
+            <Icons.Search size={18} className="shrink-0 text-slate-500" />
+            <input
+              ref={box}
+              type="text"
+              inputMode="search"
+              enterKeyHint="search"
+              autoComplete="off"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onPaste={onPaste}
+              placeholder={shopSearchText(tr)}
+              aria-label={shopSearchText(tr)}
+              className="cb-field-input h-full min-w-0 flex-1 bg-transparent text-[16px] text-slate-900 placeholder:text-slate-500"
+            />
+            <button type="submit" disabled={busy} className={shopSearchBtn}>
+              {busy && <AuthSpinner size={15} />}
+              {tr("Search", "ស្វែងរក", "搜索")}
+            </button>
+          </div>
+        </form>
+        {hint && (
+          <p
+            role="alert"
+            className="mt-2 rounded-xl bg-amber-50 text-amber-800 text-sm px-3 py-2.5"
+          >
+            {hint}
+          </p>
+        )}
+      </div>
+    );
+  }
+  // Home: goods of all categories. The last list is kept on the phone, so it
+  // shows at once and Back returns to the same place.
+  const shopHome = { shown: 12 };
+  const shopHomeKey = (me) => `bt_indo_home_${me?.id || ""}`;
+  const shopHomeRead = (me) => {
+    try {
+      const v = JSON.parse(localStorage.getItem(shopHomeKey(me)) || "null");
+      return Array.isArray(v) && v.length ? v : null;
+    } catch (_e) {
+      return null;
+    }
+  };
+  function HomeProducts() {
+    const { me, tr, lang } = useApp();
+    const nav = useNavigate();
+    const [items, setItems] = useState(() => shopHomeRead(me));
+    const [shown, setShown] = useState(shopHome.shown);
+    const [err, setErr] = useState("");
+    const [again, setAgain] = useState(0);
+    const more = useRef(null);
+    useEffect(() => {
+      const had = shopHomeRead(me);
+      setItems(had);
+      setErr("");
+      if (had && shopHome.at && Date.now() - shopHome.at < 5 * 60000)
+        return undefined;
+      return shopPoll(
+        { action: "home" },
+        (d) => {
+          if (!d.items?.length) return;
+          shopHome.at = Date.now();
+          setItems(d.items);
+          try {
+            localStorage.setItem(shopHomeKey(me), JSON.stringify(d.items));
+          } catch (_e) {
+            /* private mode */
+          }
+        },
+        (e) => (!had || /shop_closed/.test(e)) && setErr(e),
+        (d) => d.items?.length > 0,
+      );
+    }, [me?.id, again]); // eslint-disable-line react-hooks/exhaustive-deps
+    const left = (items?.length || 0) > shown;
+    useEffect(() => {
+      if (!left || !more.current || typeof IntersectionObserver === "undefined")
+        return undefined;
+      const io = new IntersectionObserver(
+        (x) => {
+          if (!x.some((y) => y.isIntersecting)) return;
+          shopHome.shown = shown + 12;
+          setShown(shopHome.shown);
+        },
+        { rootMargin: "600px" },
+      );
+      io.observe(more.current);
+      return () => io.disconnect();
+    }, [left, shown]);
+    if (/shop_closed/.test(err)) return null;
+    return (
+      <section className="space-y-3 pt-1">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-bold">
+            {tr("Products from Indonesia", "ទំនិញពីឥណ្ឌូនេស៊ី", "印尼好物")}
+          </h2>
+          <button
+            type="button"
+            onClick={() => nav(P("/indo-shop"))}
+            className="-my-2 py-2 text-sm font-semibold text-slate-700"
+          >
+            {tr("View all", "មើលទាំងអស់", "查看全部")} ›
+          </button>
+        </div>
+        <div className="jz-home-cats -mx-4 flex gap-2 overflow-x-auto px-4">
+          {SHOP_CATS.map(([q, en, km, zh]) => (
+            <button
+              key={q}
+              type="button"
+              onClick={() => nav(P(`/indo-shop?q=${encodeURIComponent(q)}`))}
+              className="h-9 shrink-0 whitespace-nowrap rounded-full bg-white px-4 text-[13px] font-medium text-slate-700"
+            >
+              {lang === "km" ? km : lang === "zh" ? zh : en}
+            </button>
+          ))}
+        </div>
+        {err && !items ? (
+          <ShopNote
+            action={tr("Try again", "ព្យាយាមម្តងទៀត", "重试")}
+            onAction={() => setAgain((n) => n + 1)}
+          >
+            {tr(
+              "The products could not load.",
+              "មិនអាចបង្ហាញទំនិញបានទេ។",
+              "商品加载失败。",
+            )}
+          </ShopNote>
+        ) : (
+          <ShopGrid items={items ? items.slice(0, shown) : null} />
+        )}
+        {left ? (
+          <div ref={more} className="h-1" />
+        ) : (
+          items && (
+            <button
+              type="button"
+              onClick={() => nav(P("/indo-shop"))}
+              className="h-11 w-full rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-800"
+            >
+              {tr("See more products", "មើលទំនិញបន្ថែម", "查看更多商品")}
+            </button>
+          )
+        )}
+      </section>
+    );
+  }
+
   // ----- 1. product list -----
   function IndoShop() {
     const { tr, lang } = useApp();
@@ -55511,15 +55768,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     const [sp, setSp] = useSearchParams();
     const query = sp.get("q") || SHOP_CATS[0][0];
     const typed = sp.get("t") || ""; // what the customer typed (may be Khmer)
-    const [text, setText] = useState(typed);
     const [items, setItems] = useState(() => shopListCache.get(query) || null);
     const [err, setErr] = useState("");
-    const [hint, setHint] = useState("");
     const [again, setAgain] = useState(0);
-    const [linkBusy, setLinkBusy] = useState(false);
-    useEffect(() => {
-      setText(typed);
-    }, [typed]);
     useEffect(() => {
       const had = shopListCache.get(query);
       setItems(had || null);
@@ -55537,75 +55788,13 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         (d) => d.items?.length > 0 || d.state !== "running",
       );
     }, [query, again]);
-    const submit = async (e) => {
-      e.preventDefault();
-      const v = text.trim();
-      setHint("");
-      if (!v) return setSp({}, { replace: true });
-      if (/https?:\/\//i.test(v)) {
-        setLinkBusy(true);
-        try {
-          const d = await shopCall({ action: "link", url: v });
-          nav(shopPath(d));
-        } catch (x) {
-          setHint(shopErr(x.message, tr));
-        }
-        setLinkBusy(false);
-        return;
-      }
-      const q = shopKhmer(v);
-      if (q.length < 2)
-        return setHint(
-          tr(
-            "Please search in English or Indonesian, for example: shoes, bag.",
-            "សូមស្វែងរកជាភាសាអង់គ្លេស ឬឥណ្ឌូនេស៊ី ឧទាហរណ៍៖ shoes, bag។",
-            "请用英文或印尼文搜索，例如：shoes, bag。",
-          ),
-        );
-      document.activeElement?.blur?.();
-      setSp({ q: q.toLowerCase(), t: v });
-    };
     return (
       <div className="px-4 pt-5 pb-8 space-y-4">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-start gap-2.5">
           <ShopBack to={P()} />
-          <form
-            onSubmit={submit}
-            className="flex-1 min-w-0"
-            style={{ margin: 0 }}
-            role="search"
-          >
-            <label className="flex h-11 items-center gap-2 rounded-xl bg-white border border-slate-200 px-3 focus-within:border-[#FFD43B]">
-              {linkBusy ? (
-                <AuthSpinner size={17} />
-              ) : (
-                <Icons.Search size={17} className="shrink-0 text-slate-400" />
-              )}
-              <input
-                type="search"
-                enterKeyHint="search"
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder={tr(
-                  "Search or paste a Shopee link",
-                  "ស្វែងរក ឬបិទ Link Shopee",
-                  "搜索或粘贴 Shopee 链接",
-                )}
-                aria-label={tr("Search products", "ស្វែងរកទំនិញ", "搜索商品")}
-                className="cb-field-input flex-1 min-w-0 h-full text-[16px] text-slate-900 placeholder:text-slate-400"
-              />
-            </label>
-          </form>
+          <ShopSearch typed={typed} />
           <ShopCartBtn />
         </div>
-        {hint && (
-          <p
-            role="alert"
-            className="rounded-xl bg-amber-50 text-amber-800 text-sm px-3 py-2.5"
-          >
-            {hint}
-          </p>
-        )}
         <div
           data-haptic-tabs
           className="jz-chip-row flex gap-2 overflow-x-auto overflow-y-hidden pb-1"
@@ -55615,10 +55804,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               key={q}
               type="button"
               aria-pressed={query === q}
-              onClick={() => {
-                setHint("");
-                setSp({ q }, { replace: true });
-              }}
+              onClick={() => setSp({ q }, { replace: true })}
               className={`shrink-0 px-4 h-9 rounded-full text-[13px] font-semibold whitespace-nowrap ${query === q ? "bg-[#111] text-[#FFD43B]" : "bg-white text-slate-600"}`}
             >
               {lang === "km" ? km : lang === "zh" ? zh : en}
@@ -55648,69 +55834,10 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                 "正在从 Shopee 获取商品，首次搜索可能需要 1 到 2 分钟。",
               )}
             </p>
-            <div className="jz-shop-grid grid grid-cols-2 gap-3">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Card key={i} className="overflow-hidden">
-                  <Skeleton
-                    className="block w-full aspect-square"
-                    delay={i * 80}
-                  />
-                  <div className="p-3 space-y-2">
-                    <Skeleton
-                      className="block h-3.5 w-4/5 rounded"
-                      delay={i * 80}
-                    />
-                    <Skeleton
-                      className="block h-4 w-1/3 rounded"
-                      delay={i * 80}
-                    />
-                  </div>
-                </Card>
-              ))}
-            </div>
+            <ShopGrid />
           </>
         ) : (
-          <div className="jz-shop-grid grid grid-cols-2 gap-3">
-            {items.map((x) => (
-              <Card
-                key={shopKey(x)}
-                role="link"
-                tabIndex={0}
-                onKeyDown={(e) => e.key === "Enter" && nav(shopPath(x))}
-                onClick={() => {
-                  if (!shopItemCache.has(shopKey(x)))
-                    shopItemCache.set(shopKey(x), {
-                      ...x,
-                      images: x.image ? [x.image] : [],
-                      from: x.price,
-                      tiers: [],
-                      variants: [],
-                      detail: "running",
-                      price: "running",
-                    });
-                  nav(shopPath(x));
-                }}
-                className="overflow-hidden cursor-pointer active:opacity-80"
-              >
-                <ShopImg
-                  src={x.image}
-                  alt=""
-                  className="block w-full aspect-square"
-                />
-                <div className="p-3">
-                  <p className="text-[13px] leading-5 text-slate-700 line-clamp-2 min-h-[40px]">
-                    {x.title}
-                  </p>
-                  <p className="mt-1.5 text-[16px] font-bold text-slate-900">
-                    <span className="text-xs font-medium text-slate-500">
-                      {tr("From", "ចាប់ពី", "起价")}{" "}
-                    </span>
-                    {money(x.price)}
-                  </p>
-                </div>
-              </Card>
-            ))}
-          </div>
+          <ShopGrid items={items} />
         )}
       </div>
     );
@@ -132961,6 +133088,8 @@ html body .jz-customer.cb-cust-dark .jz-chip-row[data-haptic-tabs]{box-shadow:in
 html body .jz-customer .jz-chip-row[data-haptic-tabs] .jz-gt-ind{background:var(--brt-tab-lens)!important;border:0!important;box-shadow:var(--brt-tab-lens-shadow)!important;}
 html body .jz-customer .jz-chip-row[data-haptic-tabs]>button{color:#1f2937!important;font-weight:500!important;}
 html body .jz-customer.cb-cust-dark .jz-chip-row[data-haptic-tabs]>button{color:#cbd5e1!important;}
+html body .jz-customer .jz-shop-go{background:#111;color:#FFD43B;}
+.jz-customer .jz-home-cats{scrollbar-width:none;}.jz-customer .jz-home-cats::-webkit-scrollbar{display:none;}
 html body .jz-customer .jz-chip-row[data-haptic-tabs]>button[aria-pressed="true"]{color:#111!important;font-weight:700!important;}
 html body .jz-customer.cb-cust-dark .jz-chip-row[data-haptic-tabs]>button[aria-pressed="true"]{color:#fff!important;}
 html body .jz-customer .jz-chip-row:not([data-haptic-tabs])>button[aria-pressed="true"],html body .jz-customer .jz-chip-row.jz-sp-chips>button[aria-selected="true"]{background:var(--brt-tab-lens)!important;color:#111!important;border-color:rgba(0,0,0,.13)!important;box-shadow:var(--brt-tab-lens-shadow)!important;font-weight:700;}
