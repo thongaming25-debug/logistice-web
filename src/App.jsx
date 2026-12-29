@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.63";
+const APP_VERSION = "1.0.65";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -24515,6 +24515,9 @@ html.cb-admin-km .leading-tight,html.cb-admin-km .leading-snug,html.cb-admin-km 
 // Extra English → Khmer strings (kept apart from ADMIN_KM so it can grow
 // freely). Used by the page-wide Khmer translator below.
 const ADMIN_KM_EXTRA = {
+  "Admin Tab Name": "ឈ្មោះ Tab របស់ Admin",
+  "Name shown in the app and on labels. Admin Tab Name is only for the browser tab of this admin website.":
+    "ឈ្មោះបង្ហាញក្នុង App និងលើ Label។ ឈ្មោះ Tab របស់ Admin ប្រើតែលើ Tab Browser របស់ Admin ប៉ុណ្ណោះ។",
   "Register QR": "QR ចុះឈ្មោះ",
   "Customers scan it to create an account.": "អតិថិជនស្កេនដើម្បីបង្កើតគណនី។",
   Poster: "ផ្ទាំងរូប",
@@ -96875,11 +96878,12 @@ function SettingsPage() {
               )}
               {section(
                 "Company Information",
-                "Name shown in the app, on labels and on the browser tab.",
+                "Name shown in the app and on labels. Admin Tab Name is only for the browser tab of this admin website.",
                 <div className="grid gap-5 md:grid-cols-2">
                   {[
                     ["name", "Company Name", "Cargo Bridge"],
                     ["shortName", "Short Name", "CB"],
+                    ["adminTabTitle", "Admin Tab Name", ADMIN_TAB_TITLE],
                   ].map(([k, l, ph]) => (
                     <div key={k}>
                       {field(
@@ -130985,14 +130989,28 @@ html.cb-admin-dark .cb-app.cb-app main table th{background:#141414;color:#cbd5e1
 
 `;
 
-// Keeps the browser tab title + icon in sync with Settings → Company Profile
-// (same name and same logo as the login page / sidebar).
+// Browser tab name of the admin website when Settings → Company Profile →
+// "Admin Tab Name" is empty. The <title> in index.html is replaced by the app.
+const ADMIN_TAB_TITLE = "Admin-BT";
+// Browser tab title + icon. Admin = "Admin Tab Name"; the customer and staff apps
+// use the company name. The icon follows Settings → Company Profile.
 function BrandHead() {
   const company = useSystemSettings()?.company;
-  const name = company?.name || "";
+  const { pathname } = useLocation();
+  const name = /^\/(customer|staff)(\/|$)/.test(pathname)
+    ? company?.name || ""
+    : String(company?.adminTabTitle || "").trim() || ADMIN_TAB_TITLE;
+  const shown = useRef("");
   const logo = brandMarkSrc(company);
   useEffect(() => {
-    if (name) document.title = name;
+    if (!name) return;
+    // Keep what a page put in front, e.g. "(2) …" or "BTKH261224001 · …".
+    const cur = document.title;
+    document.title =
+      shown.current && cur.endsWith(shown.current)
+        ? cur.slice(0, cur.length - shown.current.length) + name
+        : name;
+    shown.current = name;
   }, [name]);
   useEffect(() => {
     if (!logo) return;
