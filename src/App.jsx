@@ -83,10 +83,13 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.85";
+const APP_VERSION = "1.0.88";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
+  List: LucideAll.List,
+  LayoutGrid: LucideAll.LayoutGrid,
+  Maximize2: LucideAll.Maximize2,
   AlertCircle: LucideAll.AlertCircle,
   AlertTriangle: LucideAll.AlertTriangle,
   Award: LucideAll.Award,
@@ -49461,6 +49464,17 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
 .jz-customer .bg-white:has(>.jz-sec-head){position:relative;overflow:hidden;}
 .jz-customer .jz-sec-ic{position:absolute;top:0;right:0;width:52px;height:46px;display:grid;place-items:center;border-bottom-left-radius:22px;background:#FFD43B;color:#111;}
 .jz-customer .jz-sec-head+*{margin-top:12px;}
+.jz-customer .jz-glass{background:linear-gradient(180deg,rgba(255,255,255,.72),rgba(255,255,255,.46));backdrop-filter:blur(14px) saturate(180%);-webkit-backdrop-filter:blur(14px) saturate(180%);border:1px solid rgba(255,255,255,.7);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 8px 24px -10px rgba(0,0,0,.38);color:#18181b;}
+.jz-customer.cb-cust-dark .jz-glass{background:linear-gradient(180deg,rgba(64,64,64,.66),rgba(28,28,28,.56));border-color:rgba(255,255,255,.2);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 8px 24px -10px rgba(0,0,0,.7);color:#f5f5f5;}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.jz-customer .jz-glass{background:rgba(255,255,255,.94);}.jz-customer.cb-cust-dark .jz-glass{background:rgba(34,34,34,.95);}}
+.jz-customer .jz-glass-bar{position:fixed;left:0;right:0;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:30;display:flex;justify-content:center;gap:10px;padding:0 14px;pointer-events:none;transition:transform .32s cubic-bezier(.32,.72,0,1),visibility 0s;}
+.jz-customer .jz-glass-bar>*{pointer-events:auto;}
+.jz-customer .jz-glass-bar.is-off{transform:translateY(calc(100% + 40px + env(safe-area-inset-bottom,0px)));visibility:hidden;transition:transform .32s cubic-bezier(.32,.72,0,1),visibility 0s .32s;}
+.jz-customer .jz-glass-bar button{height:54px;font-size:14px;font-weight:500;white-space:nowrap;}
+.jz-customer .jz-customer-content:has(.jz-glass-bar){padding-bottom:calc(96px + env(safe-area-inset-bottom,0px));}
+.jz-customer:has(.jz-glass-bar) .jz-bottom-nav,.jz-customer:has(.jz-glass-bar) .jz-dock-mask{display:none!important;}
+.jz-customer .jz-opt-on{background:#FFD43B!important;color:#111!important;}
+.jz-customer .jz-opt-on *{color:#111!important;}
 .jz-customer .jz-pay-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:50px;padding:10px 0;border-top:1px solid var(--jz-c-border);font-size:15px;}
 .jz-customer .jz-pay-chip>span{display:inline-block;border:0;border-radius:10px;padding:6px 12px;font-size:13px;font-weight:500;line-height:1.4;}
 .jz-customer .jz-pay-line{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--jz-c-border);}
@@ -55683,7 +55697,11 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       />
     );
   };
-  const ShopBack = ({ to }) => {
+  const SHOP_ROUND =
+    "w-11 h-11 rounded-xl bg-white border border-slate-100 grid place-items-center shrink-0 text-slate-900";
+  const SHOP_GLASS =
+    "jz-glass w-11 h-11 rounded-full grid place-items-center shrink-0";
+  const ShopBack = ({ to, glass }) => {
     const nav = useNavigate();
     return (
       <button
@@ -55694,22 +55712,93 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
             ? nav(to || P("/indo-shop"))
             : nav(-1)
         }
-        className="w-11 h-11 rounded-xl bg-white border border-slate-100 grid place-items-center shrink-0 text-slate-900"
+        className={glass ? SHOP_GLASS : SHOP_ROUND}
       >
         <ChevronLeft size={20} />
       </button>
     );
   };
-  const ShopCartBtn = () => {
+  // Added to cart: the product photo flies into the cart icon, then the icon
+  // gives a small bounce. No toast over the page.
+  const flyToCart = (src, from) => {
+    const cart = document.querySelector("[data-shop-cart]");
+    if (
+      !cart ||
+      !from ||
+      !cart.animate ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
+    const a = from.getBoundingClientRect(),
+      b = cart.getBoundingClientRect();
+    const size = 92;
+    const top = Math.max(
+      b.bottom,
+      Math.min(a.top + a.height / 2, window.innerHeight - 120),
+    );
+    const dx = b.left + b.width / 2 - (a.left + a.width / 2),
+      dy = b.top + b.height / 2 - top;
+    const box = document.createElement("div");
+    box.setAttribute("aria-hidden", "true");
+    box.className = "jz-cart-fly";
+    box.style.cssText = `position:fixed;z-index:80;pointer-events:none;width:${size}px;height:${size}px;left:${a.left + a.width / 2 - size / 2}px;top:${top - size / 2}px;`;
+    const pic = document.createElement(src ? "img" : "span");
+    if (src) {
+      pic.referrerPolicy = "no-referrer";
+      pic.alt = "";
+      pic.src = src;
+    }
+    pic.style.cssText =
+      "display:block;width:100%;height:100%;object-fit:cover;border-radius:50%;background:#FFD43B;box-shadow:0 10px 24px -8px rgba(0,0,0,.45);";
+    box.appendChild(pic);
+    document.body.appendChild(box);
+    // Sideways at a steady speed, upwards with a slow start: a soft curve.
+    const t = { duration: 620, fill: "forwards" };
+    pic.animate(
+      [
+        { transform: "translateY(0) scale(1)" },
+        { transform: `translateY(${dy}px) scale(.18)` },
+      ],
+      { ...t, easing: "cubic-bezier(.5,-.25,.75,.6)" },
+    );
+    pic.animate(
+      [
+        { opacity: 1, offset: 0 },
+        { opacity: 1, offset: 0.85 },
+        { opacity: 0.2, offset: 1 },
+      ],
+      t,
+    );
+    const end = () => {
+      if (!box.isConnected) return;
+      box.remove();
+      cart.animate(
+        [
+          { transform: "scale(1)" },
+          { transform: "scale(1.18)" },
+          { transform: "scale(.95)" },
+          { transform: "scale(1)" },
+        ],
+        { duration: 320, easing: "ease-out" },
+      );
+    };
+    box.animate(
+      [{ transform: "translateX(0)" }, { transform: `translateX(${dx}px)` }],
+      { ...t, easing: "ease-in-out" },
+    ).onfinish = end;
+    setTimeout(end, 1200);
+  };
+  const ShopCartBtn = ({ glass }) => {
     const [cart] = useShopCart();
     const { tr } = useApp();
     const nav = useNavigate();
     return (
       <button
         type="button"
+        data-shop-cart
         aria-label={tr("Cart", "កន្ត្រក", "购物车")}
         onClick={() => nav(P("/indo-shop/cart"))}
-        className="relative w-11 h-11 rounded-xl bg-white border border-slate-100 grid place-items-center shrink-0 text-slate-900"
+        className={`relative ${glass ? SHOP_GLASS : SHOP_ROUND}`}
       >
         <Icons.ShoppingCart size={19} />
         {cart.length > 0 && (
@@ -55749,7 +55838,12 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       )}
     </Card>
   );
-  const ShopQty = ({ value, onChange, min = 1 }) => {
+  // Pieces left, when the shop tells the number ("50+" = at least 50).
+  const shopLeft = (v, tr) =>
+    v?.in_stock && v.left > 0
+      ? `${tr("Stock", "ស្តុក", "库存")} ${v.left}${v.left_min ? "+" : ""}`
+      : "";
+  const ShopQty = ({ value, onChange, min = 1, max = 99 }) => {
     const { tr } = useApp();
     return (
       <div className="flex items-center gap-1.5">
@@ -55766,7 +55860,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         <button
           type="button"
           aria-label={tr("More", "បន្ថែម", "增加")}
-          disabled={value >= 99}
+          disabled={value >= max}
           onClick={() => onChange(value + 1)}
           className="w-11 h-11 rounded-xl bg-[#FFD43B] text-black grid place-items-center disabled:opacity-40"
         >
@@ -55776,23 +55870,24 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     );
   };
 
+  const shopOpen = (nav, x) => {
+    if (!shopItemCache.has(shopKey(x)))
+      shopItemCache.set(shopKey(x), {
+        ...x,
+        images: x.image ? [x.image] : [],
+        from: x.price,
+        tiers: [],
+        variants: [],
+        detail: "running",
+        price: "running",
+      });
+    nav(shopPath(x));
+  };
   // Product cards, or their skeleton while items is empty.
   const ShopGrid = ({ items }) => {
     const { tr } = useApp();
     const nav = useNavigate();
-    const open = (x) => {
-      if (!shopItemCache.has(shopKey(x)))
-        shopItemCache.set(shopKey(x), {
-          ...x,
-          images: x.image ? [x.image] : [],
-          from: x.price,
-          tiers: [],
-          variants: [],
-          detail: "running",
-          price: "running",
-        });
-      nav(shopPath(x));
-    };
+    const open = (x) => shopOpen(nav, x);
     return (
       <div className="jz-shop-grid grid grid-cols-2 gap-3">
         {items
@@ -56293,6 +56388,354 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     );
   }
 
+  // True while the customer scrolls down; false again on the way up.
+  function useScrollDown() {
+    const [down, setDown] = useState(false);
+    useEffect(() => {
+      const top = () =>
+        Math.max(
+          0,
+          Math.min(
+            window.scrollY,
+            document.documentElement.scrollHeight - window.innerHeight,
+          ),
+        );
+      let last = top();
+      const on = () => {
+        const y = top(); // the iPhone bounce at both ends does not count
+        if (y < 40) setDown(false);
+        else if (Math.abs(y - last) < 8) return;
+        else setDown(y > last);
+        last = y;
+      };
+      window.addEventListener("scroll", on, { passive: true });
+      return () => window.removeEventListener("scroll", on);
+    }, []);
+    return down;
+  }
+  // Goods already stored for Home, the closest titles first. No new reading of
+  // the shops, so it costs nothing.
+  function ShopRecommend({ self, title }) {
+    const { me, tr } = useApp();
+    const nav = useNavigate();
+    const [items, setItems] = useState(() => shopHomeRead(me));
+    useEffect(() => {
+      if (items) return undefined;
+      return shopPoll(
+        { action: "home", laz: true },
+        (d) => d.items?.length && setItems(d.items),
+        () => {},
+        (d) => d.items?.length > 0,
+      );
+    }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    const list = React.useMemo(() => {
+      const words = title
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((w) => w.length > 2);
+      const score = (x) =>
+        words.filter((w) => x.title.toLowerCase().includes(w)).length;
+      return (items || [])
+        .filter((x) => shopKey(x) !== self)
+        .map((x, i) => ({ x, i, n: score(x) }))
+        .sort((a, b) => b.n - a.n || a.i - b.i)
+        .slice(0, 9)
+        .map((r) => r.x);
+    }, [items, self, title]);
+    if (list.length < 3) return null;
+    return (
+      <section className="mt-2 bg-white px-4 pb-4">
+        <h2 className="flex min-h-[50px] items-center text-[15px] font-medium text-slate-900">
+          {tr("Recommended for you", "ទំនិញណែនាំ", "为你推荐")}
+        </h2>
+        <div className="grid grid-cols-3 gap-x-2.5 gap-y-4">
+          {list.map((x) => (
+            <button
+              key={shopKey(x)}
+              type="button"
+              onClick={() => shopOpen(nav, x)}
+              className="min-w-0 text-left active:opacity-80"
+            >
+              <ShopImg
+                src={x.image}
+                className="block w-full aspect-square rounded-xl"
+              />
+              <span className="mt-1.5 block truncate text-[13px] text-slate-900">
+                {x.title}
+              </span>
+              <span className="block text-[13px] font-medium text-red-600">
+                {money(x.price)}
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+    );
+  }
+  // One group of options. With photos: a list, or a grid of bigger photos.
+  function ShopTier({ t, picked, can, variantOf, onPick }) {
+    const { tr } = useApp();
+    const [grid, setGrid] = useState(false);
+    const pics = t.images?.some(Boolean);
+    const props = (o, look) => {
+      const on = picked === o,
+        ok = can(o);
+      return {
+        type: "button",
+        "aria-pressed": on,
+        disabled: !ok && !on,
+        onClick: () => onPick(o),
+        className: `${look} ${on ? "jz-opt-on" : "bg-slate-100 text-slate-900"} ${ok || on ? "" : "opacity-45 line-through"}`,
+      };
+    };
+    // Known as soon as the other options are chosen: price and stock of each one.
+    const info = (o) => {
+      const v = variantOf(o);
+      return [v?.price > 0 ? money(v.price) : "", shopLeft(v, tr)]
+        .filter(Boolean)
+        .join(" · ");
+    };
+    return (
+      <div className="mb-5">
+        <div className="mb-2 flex min-h-[32px] items-center justify-between gap-3">
+          <h3 className="min-w-0 truncate text-[15px] font-semibold text-slate-900">
+            {t.name || tr("Option", "ប្រភេទ", "款式")}
+          </h3>
+          {pics && (
+            <button
+              type="button"
+              onClick={() => setGrid((v) => !v)}
+              className="-my-1.5 flex min-h-[44px] shrink-0 items-center gap-1.5 text-[13px] text-slate-700"
+            >
+              {grid ? <Icons.List size={17} /> : <Icons.LayoutGrid size={17} />}
+              {grid ? tr("List", "បញ្ជី", "列表") : tr("Grid", "ក្រឡា", "网格")}
+            </button>
+          )}
+        </div>
+        {pics && grid ? (
+          <div className="grid grid-cols-3 gap-2.5">
+            {t.options.map((o, i) => (
+              <button
+                key={o + i}
+                {...props(o, "min-w-0 overflow-hidden rounded-xl text-left")}
+              >
+                <ShopImg
+                  src={t.images[i]}
+                  className="block w-full aspect-square"
+                />
+                <span className="block px-2 pt-1.5 text-[12px] leading-4 line-clamp-2 break-words">
+                  {o}
+                </span>
+                <span className="block px-2 pb-1.5 text-[12px] leading-4 text-slate-500">
+                  {info(o)}
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : pics ? (
+          <div className="space-y-2">
+            {t.options.map((o, i) => (
+              <button
+                key={o + i}
+                {...props(
+                  o,
+                  "flex w-full items-center gap-3 overflow-hidden rounded-lg pr-3 text-left",
+                )}
+              >
+                <ShopImg
+                  small
+                  src={t.images[i]}
+                  className="h-12 w-12 shrink-0"
+                />
+                <span className="min-w-0 flex-1 py-1.5">
+                  <span className="block text-[14px] leading-5 line-clamp-2 break-words">
+                    {o}
+                  </span>
+                  {info(o) && (
+                    <span className="block text-[12px] leading-4 text-slate-500">
+                      {info(o)}
+                    </span>
+                  )}
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {t.options.map((o, i) => (
+              <button
+                key={o + i}
+                {...props(
+                  o,
+                  "min-h-[44px] max-w-full rounded-lg px-4 py-1.5 text-[14px] break-words",
+                )}
+              >
+                {o}
+                {info(o) && (
+                  <span className="block text-[12px] leading-4 text-slate-500">
+                    {info(o)}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+  // The sheet of "Add to cart" and "Buy now": photo, price, options, quantity.
+  function ShopBuySheet({
+    onClose,
+    image,
+    thumbRef,
+    onPhoto,
+    price,
+    note,
+    total,
+    stock,
+    max,
+    qty,
+    setQty,
+    buy,
+    on,
+    wait,
+    onOk,
+    children,
+  }) {
+    const { lang, tr, dark } = useApp();
+    const [open, setOpen] = useState(false);
+    const [closing, setClosing] = useState(false);
+    useEffect(() => {
+      const prev = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+      const r = requestAnimationFrame(() =>
+        requestAnimationFrame(() => setOpen(true)),
+      );
+      return () => {
+        cancelAnimationFrame(r);
+        document.body.style.overflow = prev;
+      };
+    }, []);
+    useEffect(() => {
+      if (!closing) return undefined;
+      const t = setTimeout(onClose, 260);
+      return () => clearTimeout(t);
+    }, [closing]); // eslint-disable-line react-hooks/exhaustive-deps
+    const shut = () => {
+      setOpen(false);
+      setClosing(true);
+    };
+    return createPortal(
+      <div
+        lang={lang}
+        className={`jz-customer ${lang === "km" ? "cb-km" : lang === "zh" ? "cb-zh cb-en" : "cb-en"}${dark ? " cb-cust-dark" : ""}`}
+        style={{ ...FONTS[lang], minHeight: 0, background: "transparent" }}
+      >
+        <div
+          onClick={shut}
+          className={`fixed inset-0 z-[60] flex items-end justify-center bg-black/55 transition-opacity duration-200 ${open ? "opacity-100" : "opacity-0"}`}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={
+              buy
+                ? tr("Buy now", "ទិញឥឡូវ", "立即购买")
+                : tr("Add to cart", "ដាក់កន្ត្រក", "加入购物车")
+            }
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxHeight: "88dvh",
+              transform: open ? "none" : "translateY(100%)",
+              transition: "transform .3s cubic-bezier(.32,.72,0,1)",
+            }}
+            className="flex w-full max-w-[608px] flex-col overflow-hidden rounded-t-2xl bg-white text-slate-900"
+          >
+            <div className="flex items-start gap-3.5 border-b border-slate-100 p-4 pb-3.5">
+              <button
+                ref={thumbRef}
+                type="button"
+                disabled={!image}
+                onClick={onPhoto}
+                aria-label={tr("Open the photo", "បើករូប", "查看图片")}
+                className="relative shrink-0"
+              >
+                <ShopImg
+                  src={image}
+                  className="block h-[88px] w-[88px] rounded-xl"
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-md bg-black/55 text-white"
+                >
+                  <Icons.Maximize2 size={13} />
+                </span>
+              </button>
+              <div className="min-w-0 flex-1 pt-0.5">
+                <p className="text-[20px] font-semibold leading-tight text-red-600">
+                  {price}
+                </p>
+                <p className="mt-1.5 text-[14px] leading-5 text-slate-700 line-clamp-2 break-words">
+                  {note}
+                </p>
+                {stock && (
+                  <p className="mt-0.5 text-[13px] text-slate-500">{stock}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={shut}
+                aria-label={tr("Close", "បិទ", "关闭")}
+                className="-mr-2 -mt-2 grid h-11 w-11 shrink-0 place-items-center text-slate-900"
+              >
+                <Icons.X size={22} />
+              </button>
+            </div>
+            <div className="min-h-[120px] flex-1 overflow-y-auto overscroll-contain px-4 pt-3.5">
+              {children}
+            </div>
+            <div
+              className="border-t border-slate-100 px-4 pt-3"
+              style={{
+                paddingBottom: "max(14px, env(safe-area-inset-bottom))",
+              }}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <ShopQty value={qty} onChange={setQty} max={max} />
+                <p className="min-w-0 text-right text-[14px] text-slate-700">
+                  {tr("Total", "សរុប", "合计")}:{" "}
+                  <b className="text-[17px] text-slate-900">{total}</b>
+                </p>
+              </div>
+              <button
+                type="button"
+                data-haptic
+                disabled={wait}
+                onClick={onOk}
+                style={{
+                  background: "#FFD43B",
+                  color: "#111",
+                  opacity: on ? 1 : 0.5,
+                }}
+                className="mt-3 flex h-[52px] w-full items-center justify-center gap-2 rounded-2xl text-[16px] font-semibold"
+              >
+                {buy ? (
+                  <Icons.ShoppingBag size={19} />
+                ) : (
+                  <Icons.ShoppingCart size={19} />
+                )}
+                {buy
+                  ? tr("Buy now", "ទិញឥឡូវ", "立即购买")
+                  : tr("Add to cart", "ដាក់កន្ត្រក", "加入购物车")}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>,
+      document.body,
+    );
+  }
+
   // ----- 2. product detail -----
   // One product can open another (similar goods): each gets its own fresh page.
   function IndoShopItem() {
@@ -56312,6 +56755,17 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     const [qty, setQty] = useState(1);
     const [photo, setPhoto] = useState(0);
     const [askPick, setAskPick] = useState(false);
+    const [sheet, setSheet] = useState(""); // "" | "add" | "buy": the option sheet
+    const [longText, setLongText] = useState(false);
+    const [viewer, setViewer] = useState(null); // { images, start }
+    const thumbRef = useRef(null);
+    const barOff = useScrollDown();
+    const [added, setAdded] = useState(0); // the button says "Added" for a moment
+    useEffect(() => {
+      if (!added) return undefined;
+      const t = setTimeout(() => setAdded(0), 1500);
+      return () => clearTimeout(t);
+    }, [added]);
     const [cart, saveCart] = useShopCart();
     const galRef = useRef(null);
     const optRef = useRef(null);
@@ -56403,6 +56857,12 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     const soldOut = ready && !variants.some(buyable);
     const can = ready && !soldOut;
     const exact = chosen ? chosen.price > 0 : priced && range.length > 0;
+    // Never more than the shop has, when it tells the number.
+    const maxQty =
+      chosen?.left > 0 && !chosen.left_min ? Math.min(99, chosen.left) : 99;
+    useEffect(() => {
+      setQty((n) => Math.min(n, maxQty));
+    }, [maxQty]);
     const line = () => ({
       shop: Number(shop),
       item: Number(item),
@@ -56419,6 +56879,19 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           : d.seller_key || "",
       qty,
     });
+    const priceText = exact
+      ? chosen
+        ? money(chosen.price)
+        : lo === hi
+          ? money(lo)
+          : `${money(lo)} – ${money(hi)}`
+      : d?.from > 0
+        ? `${tr("From", "ចាប់ពី", "起价")} ${money(d.from)}`
+        : "";
+    const openSheet = (mode) => {
+      setAskPick(false);
+      setSheet(mode);
+    };
     const need = () => {
       if (chosen && buyable(chosen)) return false;
       setAskPick(true);
@@ -56426,6 +56899,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       return true;
     };
     const add = () => {
+      document.activeElement?.blur?.(); // no focus ring left on the button
       if (need()) return;
       const l = line();
       const had = cart.find((x) => shopSame(x, l));
@@ -56442,18 +56916,17 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       saveCart(
         had
           ? cart.map((x) =>
-              shopSame(x, l) ? { ...l, qty: Math.min(99, x.qty + qty) } : x,
+              shopSame(x, l) ? { ...l, qty: Math.min(maxQty, x.qty + qty) } : x,
             )
           : [l, ...cart],
       );
-      emitCBToast(
-        "ok",
-        tr("Added to cart", "បានដាក់ក្នុងកន្ត្រក", "已加入购物车"),
-        d.title,
-      );
+      setAdded((n) => n + 1);
+      flyToCart(l.image, thumbRef.current || galRef.current);
+      setSheet("");
     };
     const buy = () => {
       if (need()) return;
+      setSheet("");
       nav(P("/indo-shop/checkout"), { state: { lines: [line()] } });
     };
     const chat = () =>
@@ -56480,6 +56953,16 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       );
     return (
       <div className="pb-4">
+        {/* Stays on screen while the page scrolls: the cart is always one tap away. */}
+        <div className="sticky top-0 z-20 h-0">
+          <div
+            style={{ top: "max(14px, env(safe-area-inset-top))" }}
+            className="absolute inset-x-4 flex justify-between pointer-events-none [&>*]:pointer-events-auto"
+          >
+            <ShopBack glass />
+            <ShopCartBtn glass />
+          </div>
+        </div>
         <div className="relative">
           <div
             ref={galRef}
@@ -56494,173 +56977,332 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
             className="flex overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] bg-white"
           >
             {(gallery.length ? gallery : [""]).map((src, i) => (
-              <ShopImg
+              <button
                 key={src + i}
-                src={src}
-                alt={i === 0 ? d.title || "" : ""}
-                className="block w-full shrink-0 snap-center aspect-square"
-              />
+                type="button"
+                disabled={!src}
+                aria-label={tr("Open the photo", "បើករូប", "查看图片")}
+                onClick={() => setViewer({ images: gallery, start: i })}
+                className="block w-full shrink-0 snap-center"
+              >
+                <ShopImg
+                  src={src}
+                  alt={i === 0 ? d.title || "" : ""}
+                  className="block w-full aspect-square"
+                />
+              </button>
             ))}
           </div>
-          <div className="absolute inset-x-4 top-5 flex justify-between">
-            <ShopBack />
-            <ShopCartBtn />
-          </div>
           {gallery.length > 1 && (
-            <span className="absolute bottom-3 right-3 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white">
+            <span className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs font-semibold text-white">
               {Math.min(photo + 1, gallery.length)}/{gallery.length}
             </span>
           )}
         </div>
-        <div className="px-4 mt-4 space-y-4">
-          <Card className="p-5">
-            {exact ? (
-              <p className="text-[24px] font-bold text-slate-900 leading-tight">
-                {chosen
-                  ? money(chosen.price)
-                  : lo === hi
-                    ? money(lo)
-                    : `${money(lo)} – ${money(hi)}`}
-              </p>
-            ) : ready || waiting ? (
-              <div>
-                {d.from > 0 ? (
-                  <p className="text-[24px] font-bold text-slate-900 leading-tight">
-                    <span className="text-sm font-medium text-slate-500">
-                      {tr("From", "ចាប់ពី", "起价")}{" "}
-                    </span>
-                    {money(d.from)}
-                  </p>
-                ) : (
-                  d.price === "running" && (
-                    <span
-                      className="block w-28"
-                      role="status"
-                      aria-label={tr(
-                        "Loading the price",
-                        "កំពុងទាញតម្លៃ",
-                        "正在加载价格",
-                      )}
-                    >
-                      <Skeleton className="block h-7 w-full rounded-lg" />
-                    </span>
-                  )
+        <section className="bg-white px-4 pt-3.5 pb-1">
+          <h1 className="text-[16px] font-medium leading-snug text-slate-900 break-words">
+            <span
+              className="mr-2 inline-block rounded-md px-1.5 align-[1px] text-[12px] font-semibold leading-5"
+              style={{
+                background: SHOP_LOOK[shopSite(shop)]?.card,
+                color: "#fff",
+              }}
+            >
+              {shopSite(shop)}
+            </span>
+            {d.title || tr("Product", "ទំនិញ", "商品")}
+          </h1>
+          {exact || ((ready || waiting) && d.from > 0) ? (
+            <p className="mt-2 text-[22px] font-semibold leading-tight text-red-600">
+              {priceText}
+            </p>
+          ) : ready || waiting ? (
+            d.price === "running" && (
+              <span
+                className="mt-2 block w-28"
+                role="status"
+                aria-label={tr(
+                  "Loading the price",
+                  "កំពុងទាញតម្លៃ",
+                  "正在加载价格",
                 )}
-                <p className="text-xs text-slate-500 mt-1">
+              >
+                <Skeleton className="block h-7 w-full rounded-lg" />
+              </span>
+            )
+          ) : (
+            <div className="mt-3">
+              <p className="text-sm text-slate-700">
+                {err || d.detail === "budget"
+                  ? shopErr(err || d.detail, tr)
+                  : tr(
+                      "We could not open this product.",
+                      "យើងបើកទំនិញនេះមិនបានទេ។",
+                      "无法打开该商品。",
+                    )}
+              </p>
+              <button
+                type="button"
+                onClick={() => setAgain((n) => n + 1)}
+                className="mt-3 h-11 px-5 rounded-xl bg-[#111] text-[#FFD43B] text-sm font-bold"
+              >
+                {tr("Try again", "ព្យាយាមម្តងទៀត", "重试")}
+              </button>
+            </div>
+          )}
+          {!exact && (ready || waiting) && (
+            <p className="text-xs text-slate-500 mt-1">
+              {tr(
+                "You see the exact price before you pay.",
+                "អ្នកនឹងឃើញតម្លៃពិត មុនពេលបង់ប្រាក់។",
+                "付款前会显示准确价格。",
+              )}
+            </p>
+          )}
+          {soldOut && (
+            <p className="mt-3 rounded-xl bg-red-50 text-red-700 text-sm font-semibold px-3 py-2.5">
+              {tr("Out of stock", "អស់ស្តុក", "缺货")}
+            </p>
+          )}
+          <div className="mt-3 text-[14px]">
+            {d.shop_name && (
+              <div className="flex min-h-[44px] items-center justify-between gap-4 border-t border-slate-100">
+                <span className="shrink-0 text-slate-700">
+                  {tr("Shop", "ហាង", "店铺")}
+                </span>
+                <span className="min-w-0 truncate text-slate-900">
+                  {d.shop_name}
+                </span>
+              </div>
+            )}
+            {(waiting || (can && tiers.length > 0)) && (
+              <button
+                type="button"
+                onClick={() => openSheet("add")}
+                className="flex min-h-[48px] w-full items-center justify-between gap-4 border-t border-slate-100 text-left"
+              >
+                <span className="shrink-0 text-slate-700">
+                  {tr("Options", "ប្រភេទ", "款式")}
+                </span>
+                <span className="flex min-w-0 items-center gap-1 text-slate-900">
+                  <span className="truncate">
+                    {waiting
+                      ? tr("Loading…", "កំពុងទាញ…", "加载中…")
+                      : sel.filter(Boolean).length
+                        ? sel.filter(Boolean).join(" · ")
+                        : tr("Choose", "ជ្រើសរើស", "请选择")}
+                  </span>
+                  <Icons.ChevronRight
+                    size={16}
+                    className="shrink-0 text-slate-400"
+                  />
+                </span>
+              </button>
+            )}
+            <div className="flex min-h-[44px] items-center justify-between gap-4 border-t border-slate-100">
+              <span className="shrink-0 text-slate-700">
+                {tr("Shipping to Cambodia", "ថ្លៃដឹកមកកម្ពុជា", "运到柬埔寨")}
+              </span>
+              <span className="min-w-0 text-right text-slate-900">
+                {tr(
+                  "By KG, paid later",
+                  "គិតតាម KG បង់ពេលក្រោយ",
+                  "按公斤，稍后支付",
+                )}
+              </span>
+            </div>
+          </div>
+        </section>
+        {fromLink && d.detail === "ok" && d.title && (
+          <div className="px-4 pt-4 space-y-4">
+            {Object.keys(SHOP_LOOK)
+              .filter((x) => x !== shopSite(shop))
+              .map((x) => (
+                <ShopAlso key={x} title={d.title} site={x} />
+              ))}
+          </div>
+        )}
+        <ShopRecommend self={key} title={d.title || ""} />
+        {(d.description?.trim() || images.length > 1) && (
+          <section className="mt-2 bg-white">
+            <h2 className="flex min-h-[50px] items-center gap-2.5 px-4 text-[15px] font-medium text-slate-900">
+              <Icons.FileText size={18} />
+              {tr("Product details", "ព័ត៌មានលម្អិត", "商品详情")}
+            </h2>
+            {d.description?.trim() && (
+              <div className="px-4 pb-4">
+                <p
+                  className={`text-sm leading-relaxed text-slate-600 whitespace-pre-wrap break-words ${longText ? "" : "line-clamp-6"}`}
+                >
+                  {d.description.trim()}
+                </p>
+                {(d.description.trim().length > 260 ||
+                  d.description.trim().split("\n").length > 6) && (
+                  <button
+                    type="button"
+                    onClick={() => setLongText((v) => !v)}
+                    className="mt-1 min-h-[44px] text-sm font-semibold text-slate-900"
+                  >
+                    {longText
+                      ? tr("Show less", "បង្រួម", "收起")
+                      : tr("Read more", "អានបន្ថែម", "展开")}
+                  </button>
+                )}
+              </div>
+            )}
+            {images.length > 1 &&
+              images.map((src, i) => (
+                <button
+                  key={src + i}
+                  type="button"
+                  aria-label={tr("Open the photo", "បើករូប", "查看图片")}
+                  onClick={() => setViewer({ images, start: i })}
+                  className="block w-full"
+                >
+                  <ShopImg src={src} className="block w-full min-h-[160px]" />
+                </button>
+              ))}
+          </section>
+        )}
+        {(can || waiting) && (
+          <div className={`jz-glass-bar ${barOff && !sheet ? "is-off" : ""}`}>
+            {feat("chat") && (
+              <button
+                type="button"
+                aria-label={tr("Chat with us", "ជជែកជាមួយយើង", "联系我们")}
+                onClick={chat}
+                style={{ width: 54 }}
+                className="jz-glass grid shrink-0 place-items-center rounded-full"
+              >
+                <Icons.MessageCircle size={21} />
+              </button>
+            )}
+            <div className="jz-glass flex min-w-0 items-center rounded-full px-1.5">
+              <button
+                type="button"
+                data-haptic
+                onClick={() => openSheet("add")}
+                className="flex items-center gap-2 px-3.5"
+              >
+                <span role="status" className="flex items-center gap-2">
+                  {added > 0 ? (
+                    <Icons.Check
+                      size={19}
+                      strokeWidth={2.6}
+                      className="text-green-600"
+                    />
+                  ) : (
+                    <Icons.ShoppingCart size={19} className="text-red-600" />
+                  )}
+                  {added > 0
+                    ? tr("Added", "ដាក់រួច", "已加入")
+                    : tr("Add to cart", "ដាក់កន្ត្រក", "加入购物车")}
+                </span>
+              </button>
+              <span
+                aria-hidden="true"
+                className="h-6 w-px bg-current opacity-20"
+              />
+              <button
+                type="button"
+                data-haptic
+                onClick={() => openSheet("buy")}
+                className="flex items-center gap-2 px-3.5"
+              >
+                <Icons.ShoppingBag size={19} className="text-[#E0A800]" />
+                {tr("Buy now", "ទិញឥឡូវ", "立即购买")}
+              </button>
+            </div>
+          </div>
+        )}
+        {sheet && (
+          <ShopBuySheet
+            onClose={() => setSheet("")}
+            image={pickedImg || images[0] || ""}
+            thumbRef={thumbRef}
+            onPhoto={() =>
+              setViewer({
+                images: gallery,
+                start: Math.max(0, gallery.indexOf(pickedImg)),
+              })
+            }
+            price={priceText}
+            note={
+              sel.some(Boolean)
+                ? tiers
+                    .map(
+                      (t, i) =>
+                        sel[i] &&
+                        `${t.name || tr("Option", "ប្រភេទ", "款式")}: ${sel[i]}`,
+                    )
+                    .filter(Boolean)
+                    .join(" · ")
+                : d.title
+            }
+            total={
+              chosen?.price > 0
+                ? money(chosen.price * qty)
+                : (exact ? lo : d.from) > 0
+                  ? `${tr("From", "ចាប់ពី", "起价")} ${money((exact ? lo : d.from) * qty)}`
+                  : "—"
+            }
+            stock={shopLeft(chosen, tr)}
+            max={maxQty}
+            qty={qty}
+            setQty={setQty}
+            buy={sheet === "buy"}
+            on={!!chosen && buyable(chosen)}
+            wait={!ready}
+            onOk={sheet === "buy" ? buy : add}
+          >
+            <div ref={optRef}>
+              {askPick && (
+                <p
+                  role="alert"
+                  className="mb-3 text-sm font-semibold text-red-600"
+                >
                   {tr(
-                    "You see the exact price before you pay.",
-                    "អ្នកនឹងឃើញតម្លៃពិត មុនពេលបង់ប្រាក់។",
-                    "付款前会显示准确价格。",
+                    "Please choose an option first.",
+                    "សូមជ្រើសរើសប្រភេទជាមុនសិន។",
+                    "请先选择款式。",
                   )}
                 </p>
-              </div>
-            ) : (
-              <div>
-                <p className="text-sm text-slate-700">
-                  {err || d.detail === "budget"
-                    ? shopErr(err || d.detail, tr)
-                    : tr(
-                        "We could not open this product.",
-                        "យើងបើកទំនិញនេះមិនបានទេ។",
-                        "无法打开该商品。",
-                      )}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setAgain((n) => n + 1)}
-                  className="mt-3 h-11 px-5 rounded-xl bg-[#111] text-[#FFD43B] text-sm font-bold"
-                >
-                  {tr("Try again", "ព្យាយាមម្តងទៀត", "重试")}
-                </button>
-              </div>
-            )}
-            <h1 className="mt-2.5 text-[16px] font-semibold leading-snug text-slate-900 break-words">
-              {d.title || tr("Product", "ទំនិញ", "商品")}
-            </h1>
-            <p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-500">
-              <Icons.Store size={13} />{" "}
-              {[shopSite(shop), d.shop_name].filter(Boolean).join(" · ")}
-            </p>
-            {soldOut && (
-              <p className="mt-3 rounded-xl bg-red-50 text-red-700 text-sm font-semibold px-3 py-2.5">
-                {tr("Out of stock", "អស់ស្តុក", "缺货")}
-              </p>
-            )}
-            <div ref={optRef}>
+              )}
               {waiting && (
                 <div
-                  className="mt-4"
                   role="status"
                   aria-label={tr(
                     "Loading the options",
                     "កំពុងទាញប្រភេទទំនិញ",
                     "正在加载款式",
                   )}
+                  className="space-y-2"
                 >
-                  <p className="text-[13px] text-slate-500 mb-2">
+                  <p className="text-[13px] text-slate-500">
                     {tr(
                       "Loading the options…",
                       "កំពុងទាញប្រភេទទំនិញ…",
                       "正在加载款式…",
                     )}
                   </p>
-                  <div className="flex flex-wrap gap-2">
-                    {[88, 112, 76].map((w, i) => (
-                      <span key={w} style={{ width: w }}>
-                        <Skeleton
-                          className="block h-11 w-full rounded-xl"
-                          delay={i * 80}
-                        />
-                      </span>
-                    ))}
-                  </div>
+                  {[0, 1, 2, 3].map((i) => (
+                    <Skeleton
+                      key={i}
+                      className="block h-12 w-full rounded-lg"
+                      delay={i * 80}
+                    />
+                  ))}
                 </div>
               )}
-              {tiers.map((t, ti) => (
-                <div key={ti} className="mt-4">
-                  <p className="text-[13px] text-slate-500 mb-2">
-                    {t.name || tr("Option", "ប្រភេទ", "款式")}
-                    {sel[ti] ? `: ${sel[ti]}` : ""}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {t.options.map((o, oi) => {
-                      const on = sel[ti] === o,
-                        ok = optionOn(ti, o);
-                      return (
-                        <button
-                          key={o + oi}
-                          type="button"
-                          aria-pressed={on}
-                          disabled={!ok && !on}
-                          onClick={() => pick(ti, o)}
-                          style={
-                            on
-                              ? {
-                                  borderColor: "#E0AC00",
-                                  background: "rgba(255,212,59,.22)",
-                                }
-                              : undefined
-                          }
-                          className={`min-h-[44px] max-w-full rounded-xl border px-3 text-left text-[13px] font-medium inline-flex items-center gap-2 ${ok || on ? "border-slate-200 text-slate-900" : "border-slate-100 bg-slate-100 text-slate-400 line-through"}`}
-                        >
-                          {t.images?.[oi] && (
-                            <ShopImg
-                              small
-                              src={t.images[oi]}
-                              className="w-8 h-8 rounded-lg shrink-0 -ml-1"
-                            />
-                          )}
-                          <span className="break-words min-w-0">{o}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
+              {!ready && !waiting && (
+                <p className="text-sm text-slate-700">
+                  {shopErr(err || d.detail, tr)}
+                </p>
+              )}
               {ready && d.stock === "running" && (
                 <p
                   role="status"
-                  className="mt-3 flex items-center gap-2 text-xs text-slate-500"
+                  className="mb-3 flex items-center gap-2 text-xs text-slate-500"
                 >
                   <AuthSpinner size={13} />
                   {tr(
@@ -56670,83 +57312,33 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                   )}
                 </p>
               )}
-              {askPick && (
-                <p
-                  role="alert"
-                  className="mt-3 text-sm font-semibold text-red-600"
-                >
-                  {tr(
-                    "Please choose an option first.",
-                    "សូមជ្រើសរើសប្រភេទជាមុនសិន។",
-                    "请先选择款式。",
-                  )}
-                </p>
-              )}
+              {tiers.map((t, ti) => (
+                <ShopTier
+                  key={ti}
+                  t={t}
+                  picked={sel[ti]}
+                  can={(o) => optionOn(ti, o)}
+                  variantOf={(o) => {
+                    const want = tiers.map((_, j) => (j === ti ? o : sel[j]));
+                    return want.every(Boolean)
+                      ? variants.find((v) => v.name === nameOf(want))
+                      : null;
+                  }}
+                  onPick={(o) => pick(ti, o)}
+                />
+              ))}
             </div>
-            <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between">
-              <span className="text-slate-700">
-                {tr("Quantity", "ចំនួន", "数量")}
-              </span>
-              <ShopQty value={qty} onChange={setQty} />
-            </div>
-          </Card>
-          {fromLink &&
-            d.detail === "ok" &&
-            d.title &&
-            Object.keys(SHOP_LOOK)
-              .filter((x) => x !== shopSite(shop))
-              .map((x) => <ShopAlso key={x} title={d.title} site={x} />)}
-          {d.description?.trim() && (
-            <Card className="p-5">
-              <CustSecHead icon={Icons.FileText}>
-                {tr("Product details", "ព័ត៌មានលម្អិត", "商品详情")}
-              </CustSecHead>
-              <details>
-                <summary className="cursor-pointer min-h-[44px] flex items-center text-sm font-semibold text-slate-700">
-                  {tr(
-                    "Read the shop's description",
-                    "អានការពណ៌នារបស់ហាង",
-                    "查看店铺描述",
-                  )}
-                </summary>
-                <p className="mt-1 text-sm leading-relaxed text-slate-600 whitespace-pre-wrap break-words">
-                  {d.description.trim()}
-                </p>
-              </details>
-            </Card>
-          )}
-        </div>
-        <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex gap-2.5 items-stretch">
-          {feat("chat") && (
-            <button
-              type="button"
-              aria-label={tr("Chat with us", "ជជែកជាមួយយើង", "联系我们")}
-              onClick={chat}
-              style={{ width: 52, flex: "0 0 52px", padding: 0 }}
-              className="bg-white border border-slate-200 text-slate-900 grid place-items-center"
-            >
-              <Icons.MessageCircle size={20} />
-            </button>
-          )}
-          <button
-            type="button"
-            data-haptic
-            disabled={!can}
-            onClick={add}
-            className="bg-white border border-slate-300 text-slate-900 disabled:opacity-40"
-          >
-            {tr("Add to cart", "ដាក់កន្ត្រក", "加入购物车")}
-          </button>
-          <button
-            type="button"
-            data-haptic
-            disabled={!can}
-            onClick={buy}
-            className="jz-shop-cta disabled:opacity-40"
-          >
-            {tr("Buy now", "ទិញឥឡូវ", "立即购买")}
-          </button>
-        </div>
+          </ShopBuySheet>
+        )}
+        {viewer && (
+          <AirImageViewer
+            images={viewer.images
+              .filter(Boolean)
+              .map((u) => ({ id: u, url: u, name: d.title || "" }))}
+            start={viewer.start}
+            onClose={() => setViewer(null)}
+          />
+        )}
       </div>
     );
   }
