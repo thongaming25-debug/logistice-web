@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.75";
+const APP_VERSION = "1.0.80";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -48752,9 +48752,9 @@ const CUSTOMER_FEATURES = [
   {
     group: "Home dashboard",
     key: "indo_shop",
-    label: "Shopee Indonesia shop",
-    kh: "ហាង Shopee ឥណ្ឌូនេស៊ី",
-    desc: "Customers browse Shopee Indonesia, choose an option and place an AIR order. The stock check finishes by itself, then the customer pays from the wallet. Needs AIR Indonesia Orders.",
+    label: "Shopee & Tokopedia shop",
+    kh: "ហាង Shopee និង Tokopedia",
+    desc: "Customers browse Shopee and Tokopedia Indonesia, choose an option and place an AIR order. The stock check finishes by itself, then the customer pays from the wallet. Needs AIR Indonesia Orders.",
   },
   {
     group: "Bottom navigation",
@@ -48768,7 +48768,7 @@ const CUSTOMER_FEATURES = [
     key: "home_search",
     label: "Search box",
     kh: "ប្រអប់ស្វែងរក",
-    desc: "Search products or paste a Shopee link at the top of Home. Needs Shopee Indonesia shop.",
+    desc: "Search products or paste a Shopee or Tokopedia link at the top of Home. Needs Shopee & Tokopedia shop.",
   },
   {
     group: "Home dashboard",
@@ -54413,6 +54413,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               <ChevronRight size={18} className="text-slate-300" />
             </Card>
           )}
+          {shopOn && <ShopSiteCards />}
           <JzCustomerBanners
             lang={lang}
             title={
@@ -55223,9 +55224,15 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       );
     if (/bad_link/.test(c))
       return tr(
-        "This is not a Shopee Indonesia product link.",
-        "Link នេះមិនមែនជាទំនិញ Shopee Indonesia ទេ។",
-        "这不是 Shopee 印尼的商品链接。",
+        "This is not a Shopee or Tokopedia product link.",
+        "Link នេះមិនមែនជាទំនិញ Shopee ឬ Tokopedia ឥណ្ឌូនេស៊ីទេ។",
+        "这不是 Shopee 或 Tokopedia 的商品链接。",
+      );
+    if (/bad_toko_link/.test(c))
+      return tr(
+        "We could not open this Tokopedia link. Open the product on tokopedia.com, then copy its link again.",
+        "បើក link Tokopedia នេះមិនបានទេ។ សូមបើកទំនិញនៅ tokopedia.com រួច Copy link ម្តងទៀត។",
+        "无法打开此 Tokopedia 链接。请在 tokopedia.com 打开商品后重新复制链接。",
       );
     if (/out_of_stock/.test(c))
       return tr(
@@ -55306,6 +55313,116 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
   const shopListCache = new Map(); // query -> items (kept for Back)
   const shopItemCache = new Map(); // "shop.item" -> detail
   const shopKey = (x) => `${x.shop}.${x.item}`;
+  // Tokopedia products have shop 0 (the server keeps their link).
+  const shopSite = (shop) => (Number(shop) === 0 ? "Tokopedia" : "Shopee");
+  // Platform logos (images given by the owner): they only say where the goods come from.
+  const SHOPEE_LOGO =
+    "data:image/webp;base64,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";
+  const TOKOPEDIA_ICON =
+    "data:image/webp;base64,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";
+  const SHOP_LOOK = {
+    Shopee: {
+      site: "shopee",
+      card: "linear-gradient(180deg,#FB4F2F 0%,#FF6533 100%)",
+    },
+    Tokopedia: {
+      site: "tokopedia",
+      card: "linear-gradient(135deg,#17A34A 0%,#0A8234 60%,#066427 100%)",
+    },
+  };
+  const ShopFlag = ({ size }) => (
+    <span aria-hidden="true" className="inline-flex shrink-0">
+      <OriginFlag indo size={size} />
+    </span>
+  );
+  // One stored search of one platform. site "" = switched off.
+  function useShopList(site, q, again = 0) {
+    const key = site && q ? `${site}:${q}` : "";
+    const [st, setSt] = useState({});
+    useEffect(() => {
+      if (!key) return undefined;
+      setSt({});
+      return shopPoll(
+        { action: "search", q, ...(site === "tokopedia" && { site }) },
+        (d) => {
+          if (d.items?.length) {
+            shopListCache.set(key, d.items);
+            setSt({ key, items: d.items });
+          } else if (d.state !== "running")
+            setSt({ key, err: d.state === "budget" ? "budget" : "failed" });
+        },
+        (e) => !shopListCache.has(key) && setSt({ key, err: e }),
+        (d) => d.items?.length > 0 || d.state !== "running",
+      );
+    }, [key, again]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!key) return { off: true };
+    const now = st.key === key ? st : {};
+    const items = now.items || shopListCache.get(key);
+    return items ? { items } : now.err ? { err: now.err } : { wait: true };
+  }
+  // Both platforms in turn. The first goods on screen stay where they are when
+  // the slower platform arrives.
+  const shopMix = (a = [], b = [], lead = []) => {
+    const kept = new Set(lead.map(shopKey));
+    const out = [...lead];
+    for (let i = 0; i < Math.max(a.length, b.length); i++)
+      [a[i], b[i]].forEach((x) => x && !kept.has(shopKey(x)) && out.push(x));
+    return out;
+  };
+  // Shopee / Tokopedia cards on Home.
+  const ShopSiteCards = () => {
+    const { tr } = useApp();
+    const nav = useNavigate();
+    return (
+      <div className="grid grid-cols-2 gap-3">
+        {Object.entries(SHOP_LOOK).map(([name, x]) => (
+          <button
+            key={name}
+            type="button"
+            data-haptic
+            onClick={() => nav(P(`/indo-shop?s=${x.site}`))}
+            style={{ background: x.card, color: "#fff", minHeight: 104 }}
+            className="overflow-hidden rounded-2xl px-3.5 py-4 text-left active:opacity-90"
+          >
+            <span className="flex h-10 items-center gap-2">
+              {name === "Shopee" ? (
+                <img
+                  src={SHOPEE_LOGO}
+                  alt="Shopee"
+                  style={{ height: 34, width: "auto", maxWidth: "100%" }}
+                />
+              ) : (
+                <>
+                  <img
+                    src={TOKOPEDIA_ICON}
+                    alt=""
+                    className="shrink-0"
+                    style={{ height: 38, width: 38 }}
+                  />
+                  <b
+                    className="min-w-0 truncate leading-6"
+                    style={{
+                      color: "#fff",
+                      fontSize: "calc(17px - max(0px, (352px - 100vw) * 0.12))",
+                    }}
+                  >
+                    {name}
+                  </b>
+                </>
+              )}
+            </span>
+            <span
+              className="mt-2.5 flex items-center gap-2 text-[13px] font-medium leading-5"
+              style={{ color: "#fff" }}
+            >
+              <ShopFlag size={20} />
+              {tr("From Indonesia", "ពីឥណ្ឌូនេស៊ី", "印尼直购")}
+            </span>
+          </button>
+        ))}
+      </div>
+    );
+  };
   const shopPath = (x) => P(`/indo-shop/p/${x.shop}/${x.item}`);
 
   // Cart: kept on this phone, one per customer.
@@ -55554,7 +55671,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     );
   };
   // One box for both: words search the shop, a pasted link opens that product.
-  function ShopSearch({ typed = "" }) {
+  function ShopSearch({ typed = "", site = "" }) {
     const { tr } = useApp();
     const nav = useNavigate();
     const [text, setText] = useState(typed);
@@ -55575,7 +55692,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       setBusy(true);
       setHint("");
       try {
-        nav(shopPath(await shopCall({ action: "link", url })));
+        nav(shopPath(await shopCall({ action: "link", url })), {
+          state: { link: true },
+        });
       } catch (x) {
         setHint(shopErr(x.message, tr));
       }
@@ -55587,10 +55706,13 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       const v = text.trim();
       setHint("");
       if (!v) {
-        if (typed) nav(P("/indo-shop"), { replace: true });
+        if (typed)
+          nav(P(`/indo-shop${site ? `?s=${site}` : ""}`), { replace: true });
         return box.current?.focus();
       }
       if (/https?:\/\//i.test(v)) return openLink(v);
+      if (/^(www\.|m\.)?tokopedia\.com\/|^tokopedia\.link\//i.test(v))
+        return openLink(`https://${v}`);
       const q = shopKhmer(v);
       if (q.length < 2)
         return setHint(
@@ -55601,7 +55723,11 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           ),
         );
       document.activeElement?.blur?.();
-      nav(P(`/indo-shop?${new URLSearchParams({ q: q.toLowerCase(), t: v })}`));
+      nav(
+        P(
+          `/indo-shop?${new URLSearchParams({ ...(site && { s: site }), q: q.toLowerCase(), t: v })}`,
+        ),
+      );
     };
     // A pasted link opens at once, without pressing Search.
     const onPaste = (e) => {
@@ -55768,32 +55894,64 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     const [sp, setSp] = useSearchParams();
     const query = sp.get("q") || SHOP_CATS[0][0];
     const typed = sp.get("t") || ""; // what the customer typed (may be Khmer)
-    const [items, setItems] = useState(() => shopListCache.get(query) || null);
-    const [err, setErr] = useState("");
+    const site = ["shopee", "tokopedia"].includes(sp.get("s"))
+      ? sp.get("s")
+      : ""; // "" = both
     const [again, setAgain] = useState(0);
-    useEffect(() => {
-      const had = shopListCache.get(query);
-      setItems(had || null);
-      setErr("");
-      return shopPoll(
-        { action: "search", q: query },
-        (d) => {
-          if (d.items?.length) {
-            shopListCache.set(query, d.items);
-            setItems(d.items);
-          } else if (d.state !== "running")
-            setErr(d.state === "budget" ? "budget" : "failed");
-        },
-        (e) => !had && setErr(e),
-        (d) => d.items?.length > 0 || d.state !== "running",
-      );
-    }, [query, again]);
+    const sho = useShopList(site === "tokopedia" ? "" : "shopee", query, again);
+    const tok = useShopList(site === "shopee" ? "" : "tokopedia", query, again);
+    const lead = useRef({});
+    const listKey = `${site}:${query}`;
+    const items = React.useMemo(() => {
+      if (!sho.items && !tok.items) return null;
+      if (lead.current.key !== listKey) lead.current = { key: listKey };
+      const first = lead.current.first || [];
+      if (!sho.items || !tok.items)
+        lead.current.first = (sho.items || tok.items).slice(0, 8);
+      return shopMix(sho.items, tok.items, sho.items && tok.items ? first : []);
+    }, [listKey, sho.items, tok.items]);
+    const waiting = [sho.wait && "Shopee", tok.wait && "Tokopedia"]
+      .filter(Boolean)
+      .join(" + ");
+    const err = items || waiting ? "" : sho.err || tok.err || "";
     return (
       <div className="px-4 pt-5 pb-8 space-y-4">
         <div className="flex items-start gap-2.5">
           <ShopBack to={P()} />
-          <ShopSearch typed={typed} />
+          <ShopSearch typed={typed} site={site} />
           <ShopCartBtn />
+        </div>
+        <div
+          role="group"
+          aria-label={tr("Shop", "ហាង", "商店")}
+          className="flex gap-1 rounded-2xl border border-slate-100 bg-white p-1"
+        >
+          {["", "Shopee", "Tokopedia"].map((x) => {
+            const on = site === x.toLowerCase();
+            return (
+              <button
+                key={x}
+                type="button"
+                data-haptic
+                aria-pressed={on}
+                onClick={() =>
+                  !on &&
+                  setSp(
+                    {
+                      ...(x && { s: x.toLowerCase() }),
+                      ...(sp.get("q") && { q: query }),
+                      ...(typed && { t: typed }),
+                    },
+                    { replace: true },
+                  )
+                }
+                className={`flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-1 text-[14px] font-semibold ${on ? "bg-[#FFD43B] text-black" : "text-slate-600"}`}
+              >
+                {x && <ShopFlag size={18} />}
+                {x || tr("All", "ទាំងអស់", "全部")}
+              </button>
+            );
+          })}
         </div>
         <div
           data-haptic-tabs
@@ -55804,7 +55962,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               key={q}
               type="button"
               aria-pressed={query === q}
-              onClick={() => setSp({ q }, { replace: true })}
+              onClick={() =>
+                setSp({ ...(site && { s: site }), q }, { replace: true })
+              }
               className={`shrink-0 px-4 h-9 rounded-full text-[13px] font-semibold whitespace-nowrap ${query === q ? "bg-[#111] text-[#FFD43B]" : "bg-white text-slate-600"}`}
             >
               {lang === "km" ? km : lang === "zh" ? zh : en}
@@ -55828,27 +55988,111 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           <>
             <p className="flex items-center gap-2 text-sm text-slate-500">
               <AuthSpinner size={15} />
-              {tr(
-                "Getting products from Shopee. The first search can take 1 to 2 minutes.",
-                "កំពុងទាញទំនិញពី Shopee។ ការស្វែងរកលើកដំបូងអាចប្រើពេល 1 ទៅ 2 នាទី។",
-                "正在从 Shopee 获取商品，首次搜索可能需要 1 到 2 分钟。",
-              )}
+              {site !== "shopee"
+                ? tr(
+                    "Getting the products. The first ones can take 10 to 20 seconds.",
+                    "កំពុងទាញទំនិញ។ ទំនិញដំបូងអាចប្រើពេល 10 ទៅ 20 វិនាទី។",
+                    "正在获取商品，首批可能需要 10 到 20 秒。",
+                  )
+                : tr(
+                    "Getting products from Shopee. The first search can take 1 to 2 minutes.",
+                    "កំពុងទាញទំនិញពី Shopee។ ការស្វែងរកលើកដំបូងអាចប្រើពេល 1 ទៅ 2 នាទី។",
+                    "正在从 Shopee 获取商品，首次搜索可能需要 1 到 2 分钟。",
+                  )}
             </p>
             <ShopGrid />
           </>
         ) : (
-          <ShopGrid items={items} />
+          <>
+            {waiting && (
+              <p
+                role="status"
+                className="flex items-center gap-2 text-sm text-slate-500"
+              >
+                <AuthSpinner size={15} />
+                {tr(
+                  `More from ${waiting} is loading…`,
+                  `កំពុងទាញទំនិញពី ${waiting} បន្ថែម…`,
+                  `正在加载更多 ${waiting} 商品…`,
+                )}
+              </p>
+            )}
+            <ShopGrid items={items} />
+          </>
         )}
       </div>
     );
   }
 
+  // A pasted link opens one product: the same kind of goods on the other platform
+  // are shown below it, only when there are any.
+  function ShopAlso({ title, site }) {
+    const { tr } = useApp();
+    const words = React.useMemo(
+      () =>
+        [
+          ...new Set(
+            title
+              .toLowerCase()
+              .replace(/[^\p{L}\p{N}]+/gu, " ")
+              .split(" ")
+              .filter((w) => w.length > 2),
+          ),
+        ].slice(0, 5),
+      [title],
+    );
+    const list = useShopList(
+      words.length > 1 ? site.toLowerCase() : "",
+      words.join(" "),
+    );
+    const items = (list.items || [])
+      .filter(
+        (x) =>
+          words.filter((w) => x.title.toLowerCase().includes(w)).length >=
+          Math.min(2, words.length),
+      )
+      .slice(0, 6);
+    if (!list.wait && !items.length) return null;
+    return (
+      <section className="space-y-3 pt-1">
+        <h2 className="flex items-center gap-2 font-bold">
+          <ShopFlag size={20} />
+          {tr(
+            `Similar on ${site}`,
+            `ទំនិញស្រដៀងនៅ ${site}`,
+            `${site} 类似商品`,
+          )}
+        </h2>
+        {list.wait ? (
+          <p
+            role="status"
+            className="flex items-center gap-2 text-sm text-slate-500"
+          >
+            <AuthSpinner size={15} />
+            {tr(
+              `Looking on ${site}…`,
+              `កំពុងរកនៅ ${site}…`,
+              `正在 ${site} 查找…`,
+            )}
+          </p>
+        ) : (
+          <ShopGrid items={items} />
+        )}
+      </section>
+    );
+  }
+
   // ----- 2. product detail -----
+  // One product can open another (similar goods): each gets its own fresh page.
   function IndoShopItem() {
     const { shop, item } = useParams();
+    return <IndoShopProduct key={`${shop}.${item}`} shop={shop} item={item} />;
+  }
+  function IndoShopProduct({ shop, item }) {
     const { tr } = useApp();
     const feat = useCustomerFeatures();
     const nav = useNavigate();
+    const fromLink = !!useLocation().state?.link;
     const key = `${shop}.${item}`;
     const [d, setD] = useState(() => shopItemCache.get(key) || null);
     const [err, setErr] = useState("");
@@ -55996,7 +56240,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     const chat = () =>
       nav(P("/chat"), {
         state: {
-          draft: `${tr("I want to ask about this product:", "ខ្ញុំចង់សួរអំពីទំនិញនេះ៖", "我想咨询这个商品：")}\n${d?.title || ""}\nhttps://shopee.co.id/product/${shop}/${item}`,
+          draft: `${tr("I want to ask about this product:", "ខ្ញុំចង់សួរអំពីទំនិញនេះ៖", "我想咨询这个商品：")}\n${d?.title || ""}\n${d?.url || `https://shopee.co.id/product/${shop}/${item}`}`,
         },
       });
     if (!d)
@@ -56114,11 +56358,10 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
             <h1 className="mt-2.5 text-[16px] font-semibold leading-snug text-slate-900 break-words">
               {d.title || tr("Product", "ទំនិញ", "商品")}
             </h1>
-            {d.shop_name && (
-              <p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-500">
-                <Icons.Store size={13} /> {d.shop_name}
-              </p>
-            )}
+            <p className="mt-1.5 flex items-center gap-1.5 text-xs text-slate-500">
+              <Icons.Store size={13} />{" "}
+              {[shopSite(shop), d.shop_name].filter(Boolean).join(" · ")}
+            </p>
             {soldOut && (
               <p className="mt-3 rounded-xl bg-red-50 text-red-700 text-sm font-semibold px-3 py-2.5">
                 {tr("Out of stock", "អស់ស្តុក", "缺货")}
@@ -56215,6 +56458,12 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               <ShopQty value={qty} onChange={setQty} />
             </div>
           </Card>
+          {fromLink && d.detail === "ok" && d.title && (
+            <ShopAlso
+              title={d.title}
+              site={Number(shop) === 0 ? "Shopee" : "Tokopedia"}
+            />
+          )}
           {d.description?.trim() && (
             <Card className="p-5">
               <CustSecHead icon={Icons.FileText}>
@@ -58623,6 +58872,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     const dueAll =
       (refunded ? 0 : outstanding) + (hasShipFee && shipPayable ? shipDue : 0);
     // Same card as Parse Link: one product line per AIR item, USD prices.
+    const sites = [
+      ...new Set(lines.map((it) => SHOP_SITES[it.source]).filter(Boolean)),
+    ];
     const productRow = {
       id: row.id,
       order_id: row.order_id,
@@ -58632,8 +58884,8 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       platform: row.shop_order_id ? `#${row.shop_order_id}` : null,
       cn_order_items: lines.map((it) => ({
         product_name: it.product_name,
-        // The Shopee page shows Rupiah: customers only see our USD price.
-        product_url: it.source === "shopee" ? null : it.product_url,
+        // The shop page shows Rupiah: customers only see our USD price.
+        product_url: SHOP_SITES[it.source] ? null : it.product_url,
         image_url: it.image_url,
         variant: it.variant,
         quantity: Number(it.quantity) || 1,
@@ -58746,16 +58998,31 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                       </span>
                     )}
                   </div>
-                  {row.shop_name && (
+                  {sites.length > 0 && (
                     <div className={rowCls}>
-                      <span className="text-slate-500">
-                        {tr("Shop", "ហាង")}
-                      </span>
+                      <span className="text-slate-500">Platform</span>
                       <span className="font-semibold text-slate-900 text-right">
-                        {row.shop_name}
+                        {sites.join(" + ")}
                       </span>
                     </div>
                   )}
+                  {row.shop_name &&
+                    !sites.includes(row.shop_name) &&
+                    row.shop_name !== sites.join(" + ") && (
+                      <div className={rowCls}>
+                        <span className="text-slate-500">
+                          {tr("Shop", "ហាង")}
+                        </span>
+                        <span className="font-semibold text-slate-900 text-right">
+                          {sites.length
+                            ? row.shop_name.replace(
+                                /^(Shopee|Tokopedia) · /,
+                                "",
+                              )
+                            : row.shop_name}
+                        </span>
+                      </div>
+                    )}
                   {row.shop_order_id && (
                     <div className={rowCls}>
                       <span className="text-slate-500">
@@ -73418,12 +73685,14 @@ function airOutstanding(r) {
     (Number(r?.total_due_usd) || 0) - (Number(r?.amount_paid_usd) || 0),
   );
 }
-// A Shopee order placed by the customer in the app: staff check the stock
+// A Shopee / Tokopedia order placed by the customer in the app: staff check the stock
 // first (air_stock_result); nothing can be paid until then (the DB refuses it).
 // Placed before the exact Shopee price was known; the database replaces it.
 const airEstimated = (r) =>
   Array.isArray(r?.items) && r.items.some((x) => x?.estimated);
 const AIR_CHECKING_STOCK = "Checking Stock";
+// Shops that customers order from in the app (items[].source).
+const SHOP_SITES = { shopee: "Shopee", tokopedia: "Tokopedia" };
 function airStockChecking(r) {
   return (
     r?.stock_check === "checking" &&
@@ -78913,6 +79182,10 @@ function AirStockPanel({ row, cost, canConfirm, onDone }) {
     (!!row.stock_note ||
       Date.now() - new Date(row.created_at).getTime() > 4 * 60_000);
   const items = airItemsOf(row);
+  const site =
+    [...new Set(items.map((x) => SHOP_SITES[x.source]).filter(Boolean))].join(
+      " + ",
+    ) || "Shop";
   const totalIdr = (cost?.lines || []).reduce(
     (n, l) => n + (Number(l.unit_price_idr) || 0) * (Number(l.quantity) || 1),
     0,
@@ -78924,12 +79197,12 @@ function AirStockPanel({ row, cost, canConfirm, onDone }) {
           "Open the link and check the option, then choose In stock or Out of stock.",
         ]
       : [
-          "Reading the stock from Shopee",
+          `Reading the stock from ${site === "Shop" ? "the shop" : site}`,
           "The order moves to Waiting Payment by itself in a few seconds when the option is in stock.",
         ]
     : row.stock_check === "ok"
       ? [
-          airNeedsPayment(row) ? "Waiting Payment" : "Shopee order",
+          airNeedsPayment(row) ? "Waiting Payment" : `${site} order`,
           airNeedsPayment(row)
             ? airEstimated(row)
               ? "This is the shop's list price; the option can cost more. Open the link to check it. You can change it with Edit items until the customer pays."
@@ -79039,7 +79312,8 @@ function AirStockPanel({ row, cost, canConfirm, onDone }) {
                     rel="noreferrer"
                     className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 px-3 font-semibold text-blue-600 hover:bg-slate-50"
                   >
-                    <Icons.ExternalLink size={15} /> Open on Shopee
+                    <Icons.ExternalLink size={15} /> Open on{" "}
+                    {SHOP_SITES[it.source] || "the shop"}
                   </a>
                 )}
               </div>
@@ -79049,10 +79323,9 @@ function AirStockPanel({ row, cost, canConfirm, onDone }) {
       )}
       {totalIdr > 0 && (
         <p className="border-t border-slate-100 bg-slate-50 px-5 py-2.5 text-sm text-slate-600">
-          {cost.listed ? "Shopee list price" : "Shopee total"}{" "}
-          {shopRp(totalIdr)} · rate{" "}
-          {Number(cost.idr_per_usd).toLocaleString("en-US")} per $1. Customers
-          do not see this.
+          {site} {cost.listed ? "list price" : "total"} {shopRp(totalIdr)} ·
+          rate {Number(cost.idr_per_usd).toLocaleString("en-US")} per $1.
+          Customers do not see this.
         </p>
       )}
       {photo >= 0 && (
@@ -80027,7 +80300,7 @@ function AirShipmentDetailPage() {
                     <th className="px-4 py-3.5 text-right">Qty</th>
                     {showRp && (
                       <th className="px-4 py-3.5 text-right">
-                        Shopee price (Rp)
+                        Shop price (Rp)
                       </th>
                     )}
                     <th className="px-4 py-3.5 text-right">Unit price</th>
@@ -80084,7 +80357,7 @@ function AirShipmentDetailPage() {
                               <b className="block text-base font-semibold leading-snug text-slate-900">
                                 {item.product_name || `Item ${index + 1}`}
                               </b>
-                              {item.source === "shopee" ? (
+                              {SHOP_SITES[item.source] ? (
                                 <ShopOptionChips value={item.variant} />
                               ) : (
                                 item.variant && (
@@ -80093,15 +80366,15 @@ function AirShipmentDetailPage() {
                                   </span>
                                 )
                               )}
-                              {item.source === "shopee" && item.product_url ? (
+                              {SHOP_SITES[item.source] && item.product_url ? (
                                 <a
                                   href={item.product_url}
                                   target="_blank"
                                   rel="noreferrer"
                                   className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-blue-600 hover:bg-slate-50"
                                 >
-                                  <Icons.ExternalLink size={14} /> Open on
-                                  Shopee
+                                  <Icons.ExternalLink size={14} /> Open on{" "}
+                                  {SHOP_SITES[item.source]}
                                 </a>
                               ) : (
                                 item.product_url && (
@@ -99492,8 +99765,8 @@ function SettingsPage() {
               )}
               {AIR_ENABLED &&
                 section(
-                  "Shopee Indonesia shop — product data",
-                  "The customer shop reads Shopee products through Apify (your account). Each new product costs a little; a product opened again within 24 hours is free. Prices use the Rupiah rate and the AIR service fee on this page.",
+                  "Shopee & Tokopedia shop — product data",
+                  "The customer shop reads Shopee and Tokopedia products through Apify (your account). Each new product costs a little; a product opened again within 24 hours is free. Prices use the Rupiah rate and the AIR service fee on this page.",
                   <ShopeeDataUsage />,
                 )}
               {[
