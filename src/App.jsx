@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.80";
+const APP_VERSION = "1.0.81";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -56198,6 +56198,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       image: pickedImg || images[0] || "",
       price: chosen.price > 0 ? chosen.price : null,
       from: d.from || null,
+      seller: d.shop_name || "",
+      sellerKey:
+        Number(shop) === 0 ? String(d.url || "").split("/")[3] || "" : "",
       qty,
     });
     const need = () => {
@@ -56520,6 +56523,42 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
   }
 
   // ----- cart -----
+  // One order is one shop: the cart shows the goods the way they will be ordered.
+  const shopGroups = (cart) => {
+    const by = new Map();
+    cart.forEach((x) => {
+      const k =
+        Number(x.shop) === 0 ? `t:${x.sellerKey || x.item}` : `s:${x.shop}`;
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push(x);
+    });
+    return [...by].map(([key, lines]) => ({
+      key,
+      lines,
+      site: shopSite(lines[0].shop),
+      seller: lines.find((x) => x.seller)?.seller || "",
+    }));
+  };
+  const ShopSeller = ({ site, seller }) => (
+    <p className="flex min-w-0 items-center gap-2 text-[14px] font-semibold text-slate-900">
+      <Icons.Store size={16} className="shrink-0 text-slate-500" />
+      <span className="min-w-0 truncate">
+        {[site, seller].filter(Boolean).join(" · ")}
+      </span>
+    </p>
+  );
+  const ShopSplitNote = ({ n }) => {
+    const { tr } = useApp();
+    return (
+      <p className="rounded-xl bg-amber-50 text-amber-800 text-[13px] leading-relaxed px-3 py-2.5">
+        {tr(
+          `Your goods come from ${n} shops, so they become ${n} orders. Each order has its own number and is paid separately.`,
+          `ទំនិញរបស់អ្នកមកពី ${n} ហាង ដូច្នេះនឹងបំបែកជា ${n} Order។ Order នីមួយៗមានលេខផ្សេងគ្នា ហើយបង់ប្រាក់ដោយឡែក។`,
+          `您的商品来自 ${n} 家店铺，将分为 ${n} 个订单，每个订单单独付款。`,
+        )}
+      </p>
+    );
+  };
   const ShopLine = ({ x, children }) => (
     <div className="flex gap-3">
       <ShopImg small src={x.image} className="w-16 h-16 rounded-xl shrink-0" />
@@ -56545,6 +56584,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       0,
     );
     const about = cart.some((x) => !(x.price > 0));
+    const groups = shopGroups(cart);
     return (
       <div className="px-4 pt-5 pb-8 space-y-4">
         <ShopHead
@@ -56563,56 +56603,72 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
             )}
           </ShopNote>
         ) : (
-          cart.map((x) => (
-            <Card key={shopKey(x) + x.variant} className="p-4">
-              <div className="cursor-pointer" onClick={() => nav(shopPath(x))}>
-                <ShopLine x={x}>
-                  <p className="mt-1 font-bold text-slate-900">
-                    {x.price > 0 ? (
-                      money(x.price)
-                    ) : (
-                      <>
-                        {x.from > 0 && (
-                          <span className="text-xs font-medium text-slate-500">
-                            {tr("From", "ចាប់ពី", "起价")}{" "}
-                          </span>
-                        )}
-                        {x.from > 0 ? (
-                          money(x.from)
-                        ) : (
-                          <span className="text-sm font-medium text-slate-500">
-                            {tr(
-                              "Price before you pay",
-                              "តម្លៃបង្ហាញមុនពេលបង់",
-                              "付款前显示价格",
-                            )}
-                          </span>
-                        )}
-                      </>
-                    )}
-                  </p>
-                </ShopLine>
-              </div>
-              <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => saveCart(cart.filter((y) => !shopSame(x, y)))}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-semibold text-red-600"
+          groups.map((g) => (
+            <Card key={g.key} className="p-4">
+              <ShopSeller site={g.site} seller={g.seller} />
+              {g.lines.map((x) => (
+                <div
+                  key={shopKey(x) + x.variant}
+                  className="mt-3 border-t border-slate-100 pt-3"
                 >
-                  <Icons.Trash2 size={16} /> {tr("Remove", "ដកចេញ", "移除")}
-                </button>
-                <ShopQty
-                  value={x.qty}
-                  onChange={(n) =>
-                    saveCart(
-                      cart.map((y) => (shopSame(x, y) ? { ...y, qty: n } : y)),
-                    )
-                  }
-                />
-              </div>
+                  <div
+                    className="cursor-pointer"
+                    onClick={() => nav(shopPath(x))}
+                  >
+                    <ShopLine x={x}>
+                      <p className="mt-1 font-bold text-slate-900">
+                        {x.price > 0 ? (
+                          money(x.price)
+                        ) : (
+                          <>
+                            {x.from > 0 && (
+                              <span className="text-xs font-medium text-slate-500">
+                                {tr("From", "ចាប់ពី", "起价")}{" "}
+                              </span>
+                            )}
+                            {x.from > 0 ? (
+                              money(x.from)
+                            ) : (
+                              <span className="text-sm font-medium text-slate-500">
+                                {tr(
+                                  "Price before you pay",
+                                  "តម្លៃបង្ហាញមុនពេលបង់",
+                                  "付款前显示价格",
+                                )}
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </p>
+                    </ShopLine>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        saveCart(cart.filter((y) => !shopSame(x, y)))
+                      }
+                      className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-semibold text-red-600"
+                    >
+                      <Icons.Trash2 size={16} /> {tr("Remove", "ដកចេញ", "移除")}
+                    </button>
+                    <ShopQty
+                      value={x.qty}
+                      onChange={(n) =>
+                        saveCart(
+                          cart.map((y) =>
+                            shopSame(x, y) ? { ...y, qty: n } : y,
+                          ),
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+              ))}
             </Card>
           ))
         )}
+        {groups.length > 1 && <ShopSplitNote n={groups.length} />}
         {cart.length > 0 && (
           <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex">
             <button
@@ -56731,6 +56787,23 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       }
       if (fromCart) saveCart([]);
       loadAirShips?.();
+      const made = data.order_ids?.length || 1;
+      if (made > 1) {
+        emitCBToast(
+          "ok",
+          tr(
+            `${made} orders placed`,
+            `បានដាក់ ${made} Order`,
+            `已提交 ${made} 个订单`,
+          ),
+          tr(
+            "One order for each shop.",
+            "ហាងមួយ Order មួយ។",
+            "每家店铺一个订单。",
+          ),
+        );
+        return nav(P("/air-shipments"), { replace: true });
+      }
       nav(P("/air-shipments/" + encodeURIComponent(data.order_id)), {
         replace: true,
       });
@@ -56746,6 +56819,14 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           est: !!i.estimated,
         }))
       : lines.map((x) => ({ ...x, line: null }));
+    // The server decides which goods belong to one shop.
+    const orders =
+      quote?.orders ||
+      shopGroups(lines).map((g) => ({
+        platform: g.site,
+        shop_name: g.seller,
+        lines: g.lines.map((x) => lines.indexOf(x)),
+      }));
     return (
       <div className="px-4 pt-5 pb-8 space-y-4">
         <ShopHead
@@ -56773,29 +56854,55 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               showEmpty
               shipMethod="Air"
             />
-            <Card className="p-5">
-              <CustSecHead icon={Icons.ShoppingCart}>
-                {tr("Products", "ទំនិញ", "商品")}
-              </CustSecHead>
-              <div className="space-y-4">
-                {shown.map((x, i) => (
-                  <ShopLine key={i} x={x}>
-                    <div className="mt-1 flex items-center justify-between text-sm">
-                      <span className="text-slate-500">
-                        {tr("Qty", "ចំនួន", "数量")}: {x.qty}
+            {orders.length > 1 && <ShopSplitNote n={orders.length} />}
+            {orders.map((o, n) => (
+              <Card key={o.lines.join("-")} className="p-5">
+                <CustSecHead icon={Icons.ShoppingCart}>
+                  {orders.length > 1
+                    ? `Order ${n + 1}`
+                    : tr("Products", "ទំនិញ", "商品")}
+                </CustSecHead>
+                <div className="space-y-4">
+                  <ShopSeller site={o.platform} seller={o.shop_name} />
+                  {o.lines.map((i) => (
+                    <ShopLine key={i} x={shown[i]}>
+                      <div className="mt-1 flex items-center justify-between text-sm">
+                        <span className="text-slate-500">
+                          {tr("Qty", "ចំនួន", "数量")}: {shown[i].qty}
+                        </span>
+                        <b className="text-slate-900">
+                          {shown[i].line != null
+                            ? `${shown[i].est ? "≈ " : ""}${money(shown[i].line)}`
+                            : quote
+                              ? "—"
+                              : "…"}
+                        </b>
+                      </div>
+                    </ShopLine>
+                  ))}
+                </div>
+                {orders.length > 1 && o.total != null && !o.no_price && (
+                  <div className="mt-4 border-t border-slate-100 pt-3 text-sm">
+                    <div className="flex items-center justify-between text-slate-500">
+                      <span>{tr("Service fee", "ថ្លៃសេវា")}</span>
+                      <span>
+                        {o.estimated ? "≈ " : ""}
+                        {money(o.fee)}
                       </span>
-                      <b className="text-slate-900">
-                        {x.line != null
-                          ? `${x.est ? "≈ " : ""}${money(x.line)}`
-                          : quote
-                            ? "—"
-                            : "…"}
-                      </b>
                     </div>
-                  </ShopLine>
-                ))}
-              </div>
-            </Card>
+                    <div className="mt-1.5 flex items-center justify-between font-bold text-slate-900">
+                      <span>
+                        {tr("Order total", "សរុប Order នេះ", "订单合计")}
+                      </span>
+                      <span>
+                        {o.estimated ? "≈ " : ""}
+                        {money(o.total)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </Card>
+            ))}
             <Card className="p-5">
               <CustSecHead icon={Icons.ReceiptText}>
                 {tr("Price", "តម្លៃ", "价格")}
@@ -56890,7 +56997,13 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                 className="jz-shop-cta disabled:opacity-40 flex items-center justify-center gap-2"
               >
                 {busy && <AuthSpinner size={18} />}
-                {tr("Place order", "ដាក់ Order", "提交订单")}
+                {orders.length > 1
+                  ? tr(
+                      `Place ${orders.length} orders`,
+                      `ដាក់ ${orders.length} Order`,
+                      `提交 ${orders.length} 个订单`,
+                    )
+                  : tr("Place order", "ដាក់ Order", "提交订单")}
                 {quote && !quote.estimated ? ` · ${money(quote.total)}` : ""}
               </button>
             </div>
