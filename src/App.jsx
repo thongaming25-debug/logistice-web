@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.81";
+const APP_VERSION = "1.0.82";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -48752,9 +48752,9 @@ const CUSTOMER_FEATURES = [
   {
     group: "Home dashboard",
     key: "indo_shop",
-    label: "Shopee & Tokopedia shop",
-    kh: "ហាង Shopee និង Tokopedia",
-    desc: "Customers browse Shopee and Tokopedia Indonesia, choose an option and place an AIR order. The stock check finishes by itself, then the customer pays from the wallet. Needs AIR Indonesia Orders.",
+    label: "Indonesia shop (Shopee, Tokopedia, Lazada)",
+    kh: "ហាង Shopee, Tokopedia និង Lazada",
+    desc: "Customers browse Shopee, Tokopedia and Lazada Indonesia, choose an option and place an AIR order. The stock check finishes by itself, then the customer pays from the wallet. Needs AIR Indonesia Orders.",
   },
   {
     group: "Bottom navigation",
@@ -48768,7 +48768,7 @@ const CUSTOMER_FEATURES = [
     key: "home_search",
     label: "Search box",
     kh: "ប្រអប់ស្វែងរក",
-    desc: "Search products or paste a Shopee or Tokopedia link at the top of Home. Needs Shopee & Tokopedia shop.",
+    desc: "Search products or paste a Shopee, Tokopedia or Lazada link at the top of Home. Needs Indonesia shop.",
   },
   {
     group: "Home dashboard",
@@ -55224,9 +55224,15 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       );
     if (/bad_link/.test(c))
       return tr(
-        "This is not a Shopee or Tokopedia product link.",
-        "Link នេះមិនមែនជាទំនិញ Shopee ឬ Tokopedia ឥណ្ឌូនេស៊ីទេ។",
-        "这不是 Shopee 或 Tokopedia 的商品链接。",
+        "This is not a Shopee, Tokopedia or Lazada Indonesia product link.",
+        "Link នេះមិនមែនជាទំនិញ Shopee, Tokopedia ឬ Lazada ឥណ្ឌូនេស៊ីទេ។",
+        "这不是 Shopee、Tokopedia 或 Lazada 印尼站的商品链接。",
+      );
+    if (/bad_laz_link/.test(c))
+      return tr(
+        "We could not open this Lazada link. Open the product on lazada.co.id, then copy its link again.",
+        "បើក link Lazada នេះមិនបានទេ។ សូមបើកទំនិញនៅ lazada.co.id រួច Copy link ម្តងទៀត។",
+        "无法打开此 Lazada 链接。请在 lazada.co.id 打开商品后重新复制链接。",
       );
     if (/bad_toko_link/.test(c))
       return tr(
@@ -55313,8 +55319,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
   const shopListCache = new Map(); // query -> items (kept for Back)
   const shopItemCache = new Map(); // "shop.item" -> detail
   const shopKey = (x) => `${x.shop}.${x.item}`;
-  // Tokopedia products have shop 0 (the server keeps their link).
-  const shopSite = (shop) => (Number(shop) === 0 ? "Tokopedia" : "Shopee");
+  // Tokopedia products have shop 0 and Lazada products shop -1 (the server keeps their link).
+  const shopSite = (shop) =>
+    ({ 0: "Tokopedia", "-1": "Lazada" })[Number(shop)] || "Shopee";
   // Platform logos (images given by the owner): they only say where the goods come from.
   const SHOPEE_LOGO =
     "data:image/webp;base64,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";
@@ -55328,6 +55335,10 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     Tokopedia: {
       site: "tokopedia",
       card: "linear-gradient(135deg,#17A34A 0%,#0A8234 60%,#066427 100%)",
+    },
+    Lazada: {
+      site: "lazada",
+      card: "linear-gradient(135deg,#1B2A8F 0%,#0F146D 55%,#0A0E4F 100%)",
     },
   };
   const ShopFlag = ({ size }) => (
@@ -55343,7 +55354,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       if (!key) return undefined;
       setSt({});
       return shopPoll(
-        { action: "search", q, ...(site === "tokopedia" && { site }) },
+        { action: "search", q, ...(site !== "shopee" && { site }) },
         (d) => {
           if (d.items?.length) {
             shopListCache.set(key, d.items);
@@ -55360,50 +55371,56 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     const items = now.items || shopListCache.get(key);
     return items ? { items } : now.err ? { err: now.err } : { wait: true };
   }
-  // Both platforms in turn. The first goods on screen stay where they are when
-  // the slower platform arrives.
-  const shopMix = (a = [], b = [], lead = []) => {
+  // The platforms in turn. The first goods on screen stay where they are when
+  // a slower platform arrives.
+  const shopMix = (lists, lead = []) => {
     const kept = new Set(lead.map(shopKey));
     const out = [...lead];
-    for (let i = 0; i < Math.max(a.length, b.length); i++)
-      [a[i], b[i]].forEach((x) => x && !kept.has(shopKey(x)) && out.push(x));
+    for (let i = 0; i < Math.max(...lists.map((l) => l.length)); i++)
+      lists.forEach((l) => l[i] && !kept.has(shopKey(l[i])) && out.push(l[i]));
     return out;
   };
-  // Shopee / Tokopedia cards on Home.
+  // Shopee / Tokopedia / Lazada cards on Home.
   const ShopSiteCards = () => {
     const { tr } = useApp();
     const nav = useNavigate();
     return (
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-3 gap-2.5">
         {Object.entries(SHOP_LOOK).map(([name, x]) => (
           <button
             key={name}
             type="button"
             data-haptic
             onClick={() => nav(P(`/indo-shop?s=${x.site}`))}
-            style={{ background: x.card, color: "#fff", minHeight: 104 }}
-            className="overflow-hidden rounded-2xl px-3.5 py-4 text-left active:opacity-90"
+            style={{ background: x.card, color: "#fff", minHeight: 96 }}
+            className="flex min-w-0 flex-col items-center justify-center gap-2 overflow-hidden rounded-2xl px-1.5 py-3 active:opacity-90"
           >
-            <span className="flex h-10 items-center gap-2">
+            <span className="flex h-9 w-full items-center justify-center gap-1.5">
               {name === "Shopee" ? (
                 <img
                   src={SHOPEE_LOGO}
                   alt="Shopee"
-                  style={{ height: 34, width: "auto", maxWidth: "100%" }}
+                  className="object-contain"
+                  style={{ height: 32, width: "auto", maxWidth: "94%" }}
                 />
               ) : (
                 <>
-                  <img
-                    src={TOKOPEDIA_ICON}
-                    alt=""
-                    className="shrink-0"
-                    style={{ height: 38, width: 38 }}
-                  />
+                  {name === "Tokopedia" && (
+                    <img
+                      src={TOKOPEDIA_ICON}
+                      alt=""
+                      className="shrink-0"
+                      style={{ height: 26, width: 26 }}
+                    />
+                  )}
                   <b
-                    className="min-w-0 truncate leading-6"
+                    className="leading-6"
                     style={{
                       color: "#fff",
-                      fontSize: "calc(17px - max(0px, (352px - 100vw) * 0.12))",
+                      fontSize:
+                        name === "Lazada"
+                          ? 20
+                          : "clamp(11px, calc(3.9vw - 1px), 16px)",
                     }}
                   >
                     {name}
@@ -55412,11 +55429,11 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               )}
             </span>
             <span
-              className="mt-2.5 flex items-center gap-2 text-[13px] font-medium leading-5"
+              className="flex items-center gap-1.5 whitespace-nowrap text-[12px] font-medium leading-4"
               style={{ color: "#fff" }}
             >
-              <ShopFlag size={20} />
-              {tr("From Indonesia", "ពីឥណ្ឌូនេស៊ី", "印尼直购")}
+              <ShopFlag size={16} />
+              {tr("Indonesia", "ឥណ្ឌូនេស៊ី", "印尼")}
             </span>
           </button>
         ))}
@@ -55463,7 +55480,13 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
   const ShopImg = ({ src, small, className = "", alt = "" }) => {
     const [step, setStep] = useState(0); // 0 thumbnail, 1 full size, 2 icon
     useEffect(() => setStep(0), [src]);
-    const thumb = small && /susercontent\.com\/file\/[^/?]+$/.test(src || "");
+    const slim =
+      small && /susercontent\.com\/file\/[^/?]+$/.test(src || "")
+        ? "_tn"
+        : small && /slatic\.net\/.+\.jpg$/.test(src || "")
+          ? "_400x400q80.jpg"
+          : "";
+    const thumb = !!slim;
     if (!src || step > 1)
       return (
         <span
@@ -55474,7 +55497,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       );
     return (
       <img
-        src={thumb && step === 0 ? `${src}_tn` : src}
+        src={thumb && step === 0 ? src + slim : src}
         alt={alt}
         loading="lazy"
         referrerPolicy="no-referrer"
@@ -55711,7 +55734,11 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         return box.current?.focus();
       }
       if (/https?:\/\//i.test(v)) return openLink(v);
-      if (/^(www\.|m\.)?tokopedia\.com\/|^tokopedia\.link\//i.test(v))
+      if (
+        /^(www\.|m\.)?tokopedia\.com\/|^tokopedia\.link\/|^(www\.|s\.)?lazada\.co\.id\//i.test(
+          v,
+        )
+      )
         return openLink(`https://${v}`);
       const q = shopKhmer(v);
       if (q.length < 2)
@@ -55799,7 +55826,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       if (had && shopHome.at && Date.now() - shopHome.at < 5 * 60000)
         return undefined;
       return shopPoll(
-        { action: "home" },
+        { action: "home", laz: true },
         (d) => {
           if (!d.items?.length) return;
           shopHome.at = Date.now();
@@ -55894,26 +55921,32 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     const [sp, setSp] = useSearchParams();
     const query = sp.get("q") || SHOP_CATS[0][0];
     const typed = sp.get("t") || ""; // what the customer typed (may be Khmer)
-    const site = ["shopee", "tokopedia"].includes(sp.get("s"))
-      ? sp.get("s")
-      : ""; // "" = both
+    const site = SHOP_SITES[sp.get("s")] ? sp.get("s") : ""; // "" = all
     const [again, setAgain] = useState(0);
-    const sho = useShopList(site === "tokopedia" ? "" : "shopee", query, again);
-    const tok = useShopList(site === "shopee" ? "" : "tokopedia", query, again);
+    const only = (x) => (!site || site === x ? x : "");
+    const sho = useShopList(only("shopee"), query, again);
+    const tok = useShopList(only("tokopedia"), query, again);
+    const laz = useShopList(only("lazada"), query, again);
+    const lists = [sho, tok, laz];
     const lead = useRef({});
     const listKey = `${site}:${query}`;
     const items = React.useMemo(() => {
-      if (!sho.items && !tok.items) return null;
-      if (lead.current.key !== listKey) lead.current = { key: listKey };
-      const first = lead.current.first || [];
-      if (!sho.items || !tok.items)
-        lead.current.first = (sho.items || tok.items).slice(0, 8);
-      return shopMix(sho.items, tok.items, sho.items && tok.items ? first : []);
-    }, [listKey, sho.items, tok.items]);
-    const waiting = [sho.wait && "Shopee", tok.wait && "Tokopedia"]
+      const got = lists.filter((l) => l.items);
+      if (!got.length) return null;
+      if (lead.current.key !== listKey)
+        lead.current = { key: listKey, first: [] };
+      const all = shopMix(
+        got.map((l) => l.items),
+        lead.current.first,
+      );
+      if (lists.some((l) => l.wait)) lead.current.first = all.slice(0, 8);
+      return all;
+    }, [listKey, sho.items, tok.items, laz.items]); // eslint-disable-line react-hooks/exhaustive-deps
+    const waiting = lists
+      .map((l, i) => l.wait && ["Shopee", "Tokopedia", "Lazada"][i])
       .filter(Boolean)
       .join(" + ");
-    const err = items || waiting ? "" : sho.err || tok.err || "";
+    const err = items || waiting ? "" : sho.err || tok.err || laz.err || "";
     return (
       <div className="px-4 pt-5 pb-8 space-y-4">
         <div className="flex items-start gap-2.5">
@@ -55926,7 +55959,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           aria-label={tr("Shop", "ហាង", "商店")}
           className="flex gap-1 rounded-2xl border border-slate-100 bg-white p-1"
         >
-          {["", "Shopee", "Tokopedia"].map((x) => {
+          {["", ...Object.keys(SHOP_LOOK)].map((x) => {
             const on = site === x.toLowerCase();
             return (
               <button
@@ -55945,9 +55978,10 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                     { replace: true },
                   )
                 }
-                className={`flex h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-1 text-[14px] font-semibold ${on ? "bg-[#FFD43B] text-black" : "text-slate-600"}`}
+                style={{ fontSize: "clamp(12px, 3.6vw, 14px)" }}
+                className={`flex h-11 flex-auto items-center justify-center gap-1 whitespace-nowrap rounded-xl px-1 font-semibold ${on ? "bg-[#FFD43B] text-black" : "text-slate-600"}`}
               >
-                {x && <ShopFlag size={18} />}
+                {x && <ShopFlag size={14} />}
                 {x || tr("All", "ទាំងអស់", "全部")}
               </button>
             );
@@ -56113,7 +56147,10 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           setD(x);
         },
         (m) => shopItemCache.get(key)?.detail !== "ok" && setErr(m),
-        (x) => x.detail !== "running" && x.price !== "running",
+        (x) =>
+          x.detail !== "running" &&
+          x.price !== "running" &&
+          x.stock !== "running",
       );
     }, [key, again]); // eslint-disable-line react-hooks/exhaustive-deps
     const variants = d?.variants || [];
@@ -56200,7 +56237,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       from: d.from || null,
       seller: d.shop_name || "",
       sellerKey:
-        Number(shop) === 0 ? String(d.url || "").split("/")[3] || "" : "",
+        Number(shop) === 0
+          ? String(d.url || "").split("/")[3] || ""
+          : d.seller_key || "",
       qty,
     });
     const need = () => {
@@ -56441,6 +56480,19 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                   </div>
                 </div>
               ))}
+              {ready && d.stock === "running" && (
+                <p
+                  role="status"
+                  className="mt-3 flex items-center gap-2 text-xs text-slate-500"
+                >
+                  <AuthSpinner size={13} />
+                  {tr(
+                    "Checking the stock of each option…",
+                    "កំពុងពិនិត្យស្តុកនៃប្រភេទនីមួយៗ…",
+                    "正在核对各款式库存…",
+                  )}
+                </p>
+              )}
               {askPick && (
                 <p
                   role="alert"
@@ -56461,12 +56513,12 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               <ShopQty value={qty} onChange={setQty} />
             </div>
           </Card>
-          {fromLink && d.detail === "ok" && d.title && (
-            <ShopAlso
-              title={d.title}
-              site={Number(shop) === 0 ? "Shopee" : "Tokopedia"}
-            />
-          )}
+          {fromLink &&
+            d.detail === "ok" &&
+            d.title &&
+            Object.keys(SHOP_LOOK)
+              .filter((x) => x !== shopSite(shop))
+              .map((x) => <ShopAlso key={x} title={d.title} site={x} />)}
           {d.description?.trim() && (
             <Card className="p-5">
               <CustSecHead icon={Icons.FileText}>
@@ -56528,7 +56580,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     const by = new Map();
     cart.forEach((x) => {
       const k =
-        Number(x.shop) === 0 ? `t:${x.sellerKey || x.item}` : `s:${x.shop}`;
+        Number(x.shop) > 0
+          ? `s:${x.shop}`
+          : `${x.shop}:${x.sellerKey || x.item}`;
       if (!by.has(k)) by.set(k, []);
       by.get(k).push(x);
     });
@@ -59129,7 +59183,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                         <span className="font-semibold text-slate-900 text-right">
                           {sites.length
                             ? row.shop_name.replace(
-                                /^(Shopee|Tokopedia) · /,
+                                /^(Shopee|Tokopedia|Lazada) · /,
                                 "",
                               )
                             : row.shop_name}
@@ -73798,14 +73852,18 @@ function airOutstanding(r) {
     (Number(r?.total_due_usd) || 0) - (Number(r?.amount_paid_usd) || 0),
   );
 }
-// A Shopee / Tokopedia order placed by the customer in the app: staff check the stock
+// A Shopee / Tokopedia / Lazada order placed by the customer in the app: staff check the stock
 // first (air_stock_result); nothing can be paid until then (the DB refuses it).
 // Placed before the exact Shopee price was known; the database replaces it.
 const airEstimated = (r) =>
   Array.isArray(r?.items) && r.items.some((x) => x?.estimated);
 const AIR_CHECKING_STOCK = "Checking Stock";
 // Shops that customers order from in the app (items[].source).
-const SHOP_SITES = { shopee: "Shopee", tokopedia: "Tokopedia" };
+const SHOP_SITES = {
+  shopee: "Shopee",
+  tokopedia: "Tokopedia",
+  lazada: "Lazada",
+};
 function airStockChecking(r) {
   return (
     r?.stock_check === "checking" &&
@@ -99878,8 +99936,8 @@ function SettingsPage() {
               )}
               {AIR_ENABLED &&
                 section(
-                  "Shopee & Tokopedia shop — product data",
-                  "The customer shop reads Shopee and Tokopedia products through Apify (your account). Each new product costs a little; a product opened again within 24 hours is free. Prices use the Rupiah rate and the AIR service fee on this page.",
+                  "Shopee, Tokopedia & Lazada shop — product data",
+                  "The customer shop reads Shopee, Tokopedia and Lazada products through Apify (your account). Each new product costs a little; a product opened again within 24 hours is free. Prices use the Rupiah rate and the AIR service fee on this page.",
                   <ShopeeDataUsage />,
                 )}
               {[
