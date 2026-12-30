@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.83";
+const APP_VERSION = "1.0.85";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -49461,6 +49461,14 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
 .jz-customer .bg-white:has(>.jz-sec-head){position:relative;overflow:hidden;}
 .jz-customer .jz-sec-ic{position:absolute;top:0;right:0;width:52px;height:46px;display:grid;place-items:center;border-bottom-left-radius:22px;background:#FFD43B;color:#111;}
 .jz-customer .jz-sec-head+*{margin-top:12px;}
+.jz-customer .jz-pay-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:50px;padding:10px 0;border-top:1px solid var(--jz-c-border);font-size:15px;}
+.jz-customer .jz-pay-chip>span{display:inline-block;border:0;border-radius:10px;padding:6px 12px;font-size:13px;font-weight:500;line-height:1.4;}
+.jz-customer .jz-pay-line{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--jz-c-border);}
+.jz-customer .jz-pay-card .jz-pay-btn{margin-top:6px;}
+.jz-customer .jz-shop-action-bar>button.jz-pay-btn{height:52px;padding:0 6px;font-size:clamp(12.5px,3.9vw,15px);line-height:1.35;}
+.jz-customer button.jz-pay-btn,.jz-customer a.jz-pay-btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:48px;padding:0 12px;border-radius:14px;border:1.5px solid #111;background:transparent;box-shadow:none;color:#111;font-weight:600;font-size:15px;transition:transform .15s;}
+.jz-customer .jz-pay-btn:active{transform:scale(.98);}
+.jz-customer.cb-cust-dark button.jz-pay-btn,.jz-customer.cb-cust-dark a.jz-pay-btn{border-color:#FFD43B;color:#FFD43B;}
 .jz-customer .jz-sec-head+.jz-rows{margin-top:0;}
 .jz-customer .jz-rows{font-size:15px;}
 .jz-customer .jz-rows>*{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;padding:12px 0;border-top:1px solid var(--jz-c-border);}
@@ -54624,6 +54632,149 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       </div>
     );
   }
+  // Card of an order the customer has to pay now: number, status, date,
+  // every product, the amount and one Pay button.
+  const PAY_CARD_LINES = 3;
+  function OrderPayCard({
+    orderId,
+    idLabel,
+    createdAt,
+    dateLabel,
+    waiting = false,
+    chip,
+    tracking,
+    lines,
+    imgLoading,
+    FallbackIcon,
+    feeLabel,
+    amount,
+    onOpen,
+  }) {
+    const { tr } = useApp();
+    const shown = lines.slice(0, PAY_CARD_LINES);
+    const more = lines.length - shown.length;
+    const at = createdAt ? new Date(createdAt) : null;
+    const hm =
+      at && !Number.isNaN(at.getTime())
+        ? ` ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`
+        : "";
+    return (
+      <Card
+        onClick={onOpen}
+        className="jz-pay-card relative overflow-hidden px-4 pb-4 cursor-pointer active:bg-slate-50"
+      >
+        <span className="jz-sec-ic" aria-hidden="true">
+          <Icons.ShoppingBag size={20} strokeWidth={1.9} />
+        </span>
+        <div className="py-3.5 pr-14">
+          <p className="text-[13px] text-slate-500">
+            {idLabel || tr("Order ID", "លេខ Order", "订单号")}
+          </p>
+          <TapCopy
+            v={orderId}
+            className="block max-w-full truncate text-left font-semibold text-[16px] text-slate-900"
+          />
+        </div>
+        <div className="jz-pay-row">
+          <span className="shrink-0 text-slate-700">
+            {tr("Status", "ស្ថានភាព", "状态")}
+          </span>
+          <span className="jz-pay-chip min-w-0 text-right">
+            {waiting ? (
+              <span className="bg-red-50 text-red-600">
+                {tr("Waiting Payment", "រង់ចាំបង់ប្រាក់", "等待付款")}
+              </span>
+            ) : (
+              chip
+            )}
+          </span>
+        </div>
+        {createdAt && (
+          <div className="jz-pay-row">
+            <span className="shrink-0 text-slate-700">
+              {dateLabel || tr("Order date", "ថ្ងៃបញ្ជាទិញ", "下单时间")}
+            </span>
+            <span className="text-slate-900">
+              {fmtDate(createdAt)}
+              {hm}
+            </span>
+          </div>
+        )}
+        {tracking && (
+          <div className="jz-pay-row">
+            <span className="shrink-0 text-slate-700">
+              {tr("Tracking", "លេខតាមដាន")}
+            </span>
+            <TapCopy
+              v={tracking}
+              className="break-all text-right font-medium text-slate-900"
+            />
+          </div>
+        )}
+        {shown.map((l, i) => (
+          <div key={i} className="jz-pay-line">
+            {imgLoading && !l.img ? (
+              <Skeleton className="w-[84px] h-[84px] rounded-xl shrink-0" />
+            ) : (
+              <AirImg
+                src={l.img}
+                alt={l.name || orderId}
+                className="w-[84px] h-[84px] rounded-xl"
+                fallbackSize={26}
+                FallbackIcon={FallbackIcon}
+              />
+            )}
+            <div className="min-w-0 flex-1 flex flex-col">
+              {l.name && (
+                <p className="text-[15px] leading-snug text-slate-900 truncate">
+                  {l.name}
+                </p>
+              )}
+              {l.sub && (
+                <p className="mt-1 text-[13px] text-slate-500 truncate">
+                  {l.sub}
+                </p>
+              )}
+              <div className="mt-auto pt-1 text-right">
+                {l.price != null && (
+                  <p className="text-[15px] text-slate-900">{l.price}</p>
+                )}
+                {l.qty > 0 && (
+                  <p className="text-[13px] text-slate-500">x{l.qty}</p>
+                )}
+              </div>
+            </div>
+          </div>
+        ))}
+        {more > 0 && (
+          <p className="pb-3 text-[13px] text-slate-500">
+            {tr(
+              `+ ${more} more items`,
+              `+ ${more} មុខទៀត`,
+              `另有 ${more} 件商品`,
+            )}
+          </p>
+        )}
+        <div className="jz-pay-row">
+          <span className="text-slate-700">{feeLabel}</span>
+          <span className="shrink-0 font-semibold text-[16px] text-red-600">
+            {amount}
+          </span>
+        </div>
+        <button
+          type="button"
+          data-haptic
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpen && onOpen();
+          }}
+          className="jz-pay-btn"
+        >
+          {tr("Pay Now", "បង់ប្រាក់ឥឡូវនេះ", "立即付款")}
+        </button>
+      </Card>
+    );
+  }
   function OrderCard({
     orderId,
     date,
@@ -54645,10 +54796,26 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     hint,
     actionLabel,
     onOpen,
+    pay = null,
   }) {
     const { tr } = useApp();
     const name = ordClean(title);
     const sub = ordClean(meta);
+    if (need && pay)
+      return (
+        <OrderPayCard
+          orderId={orderId}
+          chip={chip}
+          tracking={tracking}
+          imgLoading={imgLoading}
+          FallbackIcon={FallbackIcon}
+          onOpen={onOpen}
+          {...pay}
+          lines={
+            pay.lines && pay.lines.length ? pay.lines : [{ img, name, sub }]
+          }
+        />
+      );
     return (
       <Card
         onClick={onOpen}
@@ -54992,6 +55159,13 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                           `បង់ថ្លៃដឹក · ${money(s.fee?.due)}`,
                         )}
                         onOpen={() => nav(P("/shipments/" + s.tk))}
+                        pay={{
+                          idLabel: s.orderNo ? "" : tr("Tracking", "លេខតាមដាន"),
+                          createdAt: s.createdAt,
+                          dateLabel: tr("Shipped", "ថ្ងៃផ្ញើ"),
+                          feeLabel: tr("Shipping fee", "ថ្លៃដឹក", "运费"),
+                          amount: money(s.fee?.due),
+                        }}
                       />
                     </div>
                   ))}
@@ -57406,6 +57580,25 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                                 ),
                               )
                             }
+                            pay={{
+                              createdAt: r.created_at,
+                              lines: lines.map((l, i) => ({
+                                img:
+                                  l?.image_url || (i === 0 ? r.cover_url : ""),
+                                name: ordClean(l?.product_name),
+                                sub: ordClean(l?.variant),
+                                price:
+                                  Number(l?.unit_price_usd) > 0
+                                    ? money(l.unit_price_usd)
+                                    : null,
+                                qty: Number(l?.quantity) || 0,
+                              })),
+                              waiting: wait,
+                              feeLabel: wait
+                                ? tr("Total to pay", "សរុបត្រូវបង់", "应付总额")
+                                : tr("Shipping fee", "ថ្លៃដឹក", "运费"),
+                              amount: money(wait ? airOutstanding(r) : shipDue),
+                            }}
                           />
                         </div>
                       );
@@ -58815,6 +59008,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
             <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex gap-2.5 items-stretch">
               <OrderChatBtn />
               <Btn
+                className="jz-pay-btn"
                 data-haptic
                 loading={paying}
                 disabled={paying || !canPayShip}
@@ -59511,6 +59705,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex gap-2.5 items-stretch">
             <OrderChatBtn />
             <Btn
+              className="jz-pay-btn"
               data-haptic
               loading={payBusy}
               disabled={payBusy || !shipCanPay}
@@ -59543,6 +59738,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex gap-2.5 items-stretch">
             <OrderChatBtn draft={shopDraft} />
             <Btn
+              className="jz-pay-btn"
               data-haptic
               loading={payBusy}
               disabled={payBusy || !walletCanPay}
@@ -61263,7 +61459,8 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                   data-haptic
                   disabled={busy}
                   onClick={createPayment}
-                  className="flex-1 rounded-2xl bg-blue-600 py-4 text-[15px] font-bold text-white disabled:opacity-60 active:bg-blue-700"
+                  style={{ flex: 1, width: "auto", height: "auto" }}
+                  className="jz-pay-btn disabled:opacity-60"
                 >
                   {busy ? (
                     <span className="inline-flex items-center gap-2">
@@ -61454,7 +61651,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                                 setShowQr(true);
                             }, 2500);
                           }}
-                          className="mt-4 block w-full rounded-2xl bg-blue-600 py-3.5 text-[15px] font-bold text-white active:bg-blue-700"
+                          className="jz-pay-btn mt-4"
                         >
                           {tr("Open ABA Mobile", "បើក ABA Mobile")}
                         </a>
@@ -66305,6 +66502,29 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                                 ),
                               )
                             }
+                            pay={{
+                              createdAt: r.created_at,
+                              lines: (Array.isArray(r.cn_order_items)
+                                ? r.cn_order_items
+                                : []
+                              ).map((l, i) => ({
+                                img: i === 0 ? r.cover_url : "",
+                                name: ordClean(l?.product_name),
+                                sub: ordClean(l?.variant),
+                                price:
+                                  Number(l?.unit_price_usd) > 0
+                                    ? money(l.unit_price_usd)
+                                    : null,
+                                qty: Number(l?.quantity) || 0,
+                              })),
+                              waiting: true,
+                              feeLabel: tr(
+                                "Total to pay",
+                                "សរុបត្រូវបង់",
+                                "应付总额",
+                              ),
+                              amount: money(due),
+                            }}
                           />
                         </div>
                       );
@@ -67161,6 +67381,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex gap-2.5 items-stretch">
             <OrderChatBtn />
             <Btn
+              className="jz-pay-btn"
               data-haptic
               loading={walletPayBusy}
               disabled={walletPayBusy || !walletCanPay}
@@ -67192,6 +67413,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
             <div className="jz-shop-action-bar jz-shop-action-bar--flush z-30 flex gap-2.5 items-stretch">
               <OrderChatBtn />
               <Btn
+                className="jz-pay-btn"
                 data-haptic
                 loading={shipPayBusy}
                 disabled={shipPayBusy || !feesCanPay}
