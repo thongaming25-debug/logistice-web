@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.88";
+const APP_VERSION = "1.0.89";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -56781,7 +56781,8 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         (x) =>
           x.detail !== "running" &&
           x.price !== "running" &&
-          x.stock !== "running",
+          x.stock !== "running" &&
+          x.photos !== "running",
       );
     }, [key, again]); // eslint-disable-line react-hooks/exhaustive-deps
     const variants = d?.variants || [];
