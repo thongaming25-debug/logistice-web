@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.96";
+const APP_VERSION = "1.0.97";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -6398,7 +6398,7 @@ function TermsSettingsPanel({ settings, update }) {
     (lang === "km" ? t.titleKm || t.title : t.title) || "Terms & Conditions";
   return (
     <div className="space-y-5">
-      <div className="rounded-2xl border border-slate-200 bg-white p-5">
+      <div className="p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-slate-900">
@@ -6544,8 +6544,8 @@ function SupportSettingsPanel({ settings, update }) {
           Support. Customers tap a number to call, or a link to open the chat.
         </p>
       </div>
-      <div className="p-6 space-y-8">
-        <label className="block">
+      <div className="cbx-set-two p-6">
+        <label className="col-span-full block">
           <span className="text-sm font-semibold text-slate-700">
             Intro text
           </span>
@@ -26137,6 +26137,16 @@ const ADMIN_KM_EXTRA = {
   "In Transit": "កំពុងដឹកជញ្ជូន",
   "In-Transit": "កំពុងដឹកជញ្ជូន",
   "Approved Purchase": "បានយល់ព្រមបញ្ជាទិញ",
+  "Company Profile": "ព័ត៌មានក្រុមហ៊ុន",
+  "Terms & Policy": "លក្ខខណ្ឌ និងគោលការណ៍",
+  Pricing: "តម្លៃ",
+  "Shipping & Pricing": "ការដឹកជញ្ជូន និងតម្លៃ",
+  "Policy History": "ប្រវត្តិគោលការណ៍តម្លៃ",
+  "Late rules (SLA)": "ច្បាប់យឺត (SLA)",
+  "Transport SLA": "SLA ដឹកជញ្ជូន",
+  "Warehouse Update SLA": "SLA ឃ្លាំង",
+  Alerts: "ការរំលឹក",
+  "Customer Push": "ការជូនដំណឹងអតិថិជន",
   "Pending Order Payment": "រង់ចាំការបង់ប្រាក់ការបញ្ជាទិញ",
   "Pending Shipping Payment": "រង់ចាំការបង់ថ្លៃដឹកជញ្ជូន",
 };
@@ -28978,7 +28988,7 @@ function Layout() {
         >
           <div
             key={pathname}
-            className={`cb-page-enter${pathname === "/settings" || pathname === "/shop/settings" ? " is-settings" : ""}${pathname === "/cn-orders" || pathname === "/order-auditing" || pathname === "/packages" || pathname === "/wh-arrived" || pathname === "/shipping-to-branch" || pathname === "/wh-received" || pathname === "/inbound-origin" || pathname === "/outbound-origin" ? " is-wide" : ""}${/^\/(customers|air-shipments(\/[^/]+)?|cn-orders\/[^/]+|packages\/[^/]+)\/?$/.test(pathname) ? " is-full" : ""}`}
+            className={`cb-page-enter${pathname === "/shop/settings" ? " is-settings" : ""}${pathname === "/cn-orders" || pathname === "/order-auditing" || pathname === "/packages" || pathname === "/wh-arrived" || pathname === "/shipping-to-branch" || pathname === "/wh-received" || pathname === "/inbound-origin" || pathname === "/outbound-origin" ? " is-wide" : ""}${/^\/(settings|customers|air-shipments(\/[^/]+)?|cn-orders\/[^/]+|packages\/[^/]+)\/?$/.test(pathname) ? " is-full" : ""}`}
           >
             <Outlet />
           </div>
@@ -100119,8 +100129,8 @@ function CustomerPushSettingsPanel({ notify }) {
         const list = rows.filter((r) => pushEventGroup(r.event_key) === g.key);
         if (!list.length) return null;
         return (
-          <section key={g.key} className="space-y-3">
-            <div className="pt-2">
+          <section key={g.key} className="cbx-set-two is-tight">
+            <div className="col-span-full pt-2">
               <h3 className="text-sm font-bold uppercase tracking-wide text-slate-700">
                 {g.title}
               </h3>
@@ -100129,7 +100139,7 @@ function CustomerPushSettingsPanel({ notify }) {
             {list.map((r) => (
               <div
                 key={r.event_key}
-                className="rounded-2xl border border-slate-200 bg-white"
+                className={`rounded-2xl border border-slate-200 bg-white ${open === r.event_key ? "col-span-full" : ""}`}
               >
                 <div className="flex items-center gap-4 p-4">
                   <button
@@ -100455,18 +100465,39 @@ function SettingsPage() {
     }
   };
 
-  const tabs = [
-    ["company", "Company Profile", Icons.Building2],
-    ["support", "Help & Support", Icons.Headset],
-    ["terms", "Terms & Policy", Icons.ShieldCheck],
-    ["shipping", "Shipping & Pricing", Icons.BadgeDollarSign],
-    ["history", "Policy History", Icons.History],
-    ["label", "Print Label", Icons.Printer],
-    ["slaTransport", "Transport SLA", Icons.Truck],
-    ["slaWarehouse", "Warehouse Update SLA", Icons.Warehouse],
-    ["slaNotif", "Notifications", Icons.Bell],
-    ["pushCustomer", "Customer Push", Icons.BellRing || Icons.Bell],
-    ["slaLog", "SLA Change Log", Icons.ClipboardList],
+  // Settings menu: [group, [[id, label, icon]]]
+  const tabGroups = [
+    [
+      "General",
+      [
+        ["company", "Company Profile", Icons.Building2],
+        ["support", "Help & Support", Icons.Headset],
+        ["terms", "Terms & Policy", Icons.ShieldCheck],
+        ["label", "Print Label", Icons.Printer],
+      ],
+    ],
+    [
+      "Pricing",
+      [
+        ["shipping", "Shipping & Pricing", Icons.BadgeDollarSign],
+        ["history", "Policy History", Icons.History],
+      ],
+    ],
+    [
+      "Late rules (SLA)",
+      [
+        ["slaTransport", "Transport SLA", Icons.Truck],
+        ["slaWarehouse", "Warehouse Update SLA", Icons.Warehouse],
+        ["slaLog", "SLA Change Log", Icons.ClipboardList],
+      ],
+    ],
+    [
+      "Alerts",
+      [
+        ["slaNotif", "Notifications", Icons.Bell],
+        ["pushCustomer", "Customer Push", Icons.BellRing || Icons.Bell],
+      ],
+    ],
   ];
   const input =
     "mt-1.5 w-full h-11 rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-800 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10";
@@ -100501,7 +100532,7 @@ function SettingsPage() {
   };
   // Left: title + hint.  Right: the fields.  (classic-style settings row)
   const section = (title, desc, children) => (
-    <div className="grid gap-4 border-b border-slate-100 px-6 py-7 last:border-b-0 lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-10">
+    <div className="cbx-set-sec border-b border-slate-100 px-6 py-6 last:border-b-0">
       <div>
         <h3 className="text-sm font-bold text-slate-900">{title}</h3>
         {desc && (
@@ -100544,9 +100575,9 @@ function SettingsPage() {
   const cur = settings.shipping.currency;
 
   return (
-    <div className="min-h-full bg-slate-50/70">
-      <div className="p-5 md:p-7 max-w-[1400px] mx-auto">
-        <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <div>
+        <div className="cbx-set-head mb-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
@@ -100606,189 +100637,143 @@ function SettingsPage() {
           </div>
         )}
 
-        {/* Horizontal tabs */}
-        <div className="mb-5 overflow-x-auto border-b border-slate-200">
-          <div className="flex min-w-max gap-1">
-            {tabs.map(([id, label, I]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                className={`-mb-px inline-flex items-center gap-2 whitespace-nowrap cbx-tabline border-b-2 px-4 py-3 text-sm font-semibold transition ${tab === id ? "border-blue-600 text-blue-700" : "border-transparent text-slate-500 hover:border-blue-600 hover:text-blue-700"}`}
-              >
-                <I size={16} />
-                {label}
-              </button>
+        <div className="cbx-set">
+          {/* Settings menu: on the left; one swipeable row on small screens */}
+          <nav aria-label="Settings" className="cbx-set-nav cb-nav-noscrollbar">
+            {tabGroups.map(([group, list]) => (
+              <div key={group} className="cbx-set-group">
+                <div className="cbx-set-gname">{group}</div>
+                {list.map(([id, label, I]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-current={tab === id ? "page" : undefined}
+                    onClick={(ev) => {
+                      setTab(id);
+                      ev.currentTarget.scrollIntoView({
+                        block: "nearest",
+                        inline: "center",
+                      });
+                    }}
+                    className={`cbx-set-tab ${tab === id ? "is-active" : ""}`}
+                  >
+                    <I size={18} />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </div>
             ))}
-          </div>
-        </div>
+          </nav>
 
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          {tab === "company" && (
-            <>
-              {cardHeader(
-                "Company Profile",
-                "This information is shared across browsers and used on printed labels.",
-              )}
-              {section(
-                "Company Logo",
-                "PNG, JPG or SVG · Maximum 2 MB · stored in Supabase Storage",
-                <div className="flex items-center gap-5">
-                  <div className="grid h-24 w-24 shrink-0 place-items-center overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                    {logoSrc ? (
-                      <img
-                        src={logoSrc}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="grid h-12 w-12 place-items-center rounded-xl bg-blue-600 text-white">
-                        <Icons.GitBranch size={24} />
+          <div className="cbx-set-body overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            {tab === "company" && (
+              <>
+                {cardHeader(
+                  "Company Profile",
+                  "This information is shared across browsers and used on printed labels.",
+                )}
+                {section(
+                  "Company Logo",
+                  "PNG, JPG or SVG · Maximum 2 MB · stored in Supabase Storage",
+                  <div className="flex items-center gap-5">
+                    <div className="grid h-24 w-24 shrink-0 place-items-center overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                      {logoSrc ? (
+                        <img
+                          src={logoSrc}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="grid h-12 w-12 place-items-center rounded-xl bg-blue-600 text-white">
+                          <Icons.GitBranch size={24} />
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">
+                        <Icons.Upload size={16} /> Upload Logo
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={onLogo}
+                          disabled={saving}
+                        />
+                      </label>
+                      {logoSrc && (
+                        <button
+                          type="button"
+                          onClick={removeLogo}
+                          disabled={saving}
+                          className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>,
+                )}
+                {section(
+                  "Company Information",
+                  "Name shown in the app and on labels. Admin Tab Name is only for the browser tab of this admin website.",
+                  <div className="cbx-set-fields">
+                    {[
+                      ["name", "Company Name", "Cargo Bridge"],
+                      ["shortName", "Short Name", "CB"],
+                      ["adminTabTitle", "Admin Tab Name", ADMIN_TAB_TITLE],
+                    ].map(([k, l, ph]) => (
+                      <div key={k}>
+                        {field(
+                          l,
+                          <input
+                            className={input}
+                            placeholder={ph}
+                            value={settings.company[k] || ""}
+                            onChange={(e) =>
+                              update("company", k, e.target.value)
+                            }
+                          />,
+                        )}
                       </div>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">
-                      <Icons.Upload size={16} /> Upload Logo
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={onLogo}
-                        disabled={saving}
-                      />
-                    </label>
-                    {logoSrc && (
-                      <button
-                        type="button"
-                        onClick={removeLogo}
-                        disabled={saving}
-                        className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                </div>,
-              )}
-              {section(
-                "Company Information",
-                "Name shown in the app and on labels. Admin Tab Name is only for the browser tab of this admin website.",
-                <div className="grid gap-5 md:grid-cols-2">
-                  {[
-                    ["name", "Company Name", "Cargo Bridge"],
-                    ["shortName", "Short Name", "CB"],
-                    ["adminTabTitle", "Admin Tab Name", ADMIN_TAB_TITLE],
-                  ].map(([k, l, ph]) => (
-                    <div key={k}>
-                      {field(
-                        l,
-                        <input
-                          className={input}
-                          placeholder={ph}
-                          value={settings.company[k] || ""}
-                          onChange={(e) => update("company", k, e.target.value)}
-                        />,
-                      )}
-                    </div>
-                  ))}
-                </div>,
-              )}
-              {section(
-                "Contact",
-                "Shown to customers and printed on labels when enabled.",
-                <div className="grid gap-5 md:grid-cols-2">
-                  {[
-                    ["phone", "Phone", "+855 ..."],
-                    ["email", "Email", "company@example.com"],
-                    ["website", "Website", "https://..."],
-                  ].map(([k, l, ph]) => (
-                    <div key={k}>
-                      {field(
-                        l,
-                        <input
-                          className={input}
-                          placeholder={ph}
-                          value={settings.company[k] || ""}
-                          onChange={(e) => update("company", k, e.target.value)}
-                        />,
-                      )}
-                    </div>
-                  ))}
-                </div>,
-              )}
-              {section(
-                "Currency & Address",
-                "Default currency and the company address.",
-                <div className="grid gap-5 md:grid-cols-2">
-                  {field(
-                    "Currency",
-                    <select
-                      className={input}
-                      value={settings.company.currency}
-                      onChange={(e) =>
-                        update("company", "currency", e.target.value)
-                      }
-                    >
-                      <option>USD</option>
-                      <option>KHR</option>
-                      <option>THB</option>
-                      <option>CNY</option>
-                    </select>,
-                  )}
-                  <div className="md:col-span-2">
-                    {field(
-                      "Address",
-                      <textarea
-                        className="mt-1.5 min-h-24 w-full rounded-xl border border-slate-200 bg-white p-3.5 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
-                        value={settings.company.address || ""}
-                        onChange={(e) =>
-                          update("company", "address", e.target.value)
-                        }
-                      />,
-                    )}
-                  </div>
-                </div>,
-              )}
-            </>
-          )}
-          {tab === "shipping" && (
-            <>
-              {cardHeader(
-                "Shipping & Pricing Policy",
-                "Small Package uses one shared S / M / L fixed-price table. Dimension Based uses actual CBM with separate Normal and Sensitive rates.",
-              )}
-              {section(
-                "Policy",
-                "Name, effective date and currency of this pricing policy.",
-                <div className="space-y-4">
-                  <div className="grid gap-5 md:grid-cols-3">
-                    {field(
-                      "Policy Name",
-                      <input
-                        className={input}
-                        value={settings.shipping.policyName}
-                        onChange={(e) =>
-                          setShip({ policyName: e.target.value })
-                        }
-                      />,
-                    )}
-                    {field(
-                      "Effective Date",
-                      <input
-                        type="date"
-                        className={input}
-                        value={settings.shipping.effectiveDate}
-                        onChange={(e) =>
-                          setShip({ effectiveDate: e.target.value })
-                        }
-                      />,
-                    )}
+                    ))}
+                  </div>,
+                )}
+                {section(
+                  "Contact",
+                  "Shown to customers and printed on labels when enabled.",
+                  <div className="cbx-set-fields">
+                    {[
+                      ["phone", "Phone", "+855 ..."],
+                      ["email", "Email", "company@example.com"],
+                      ["website", "Website", "https://..."],
+                    ].map(([k, l, ph]) => (
+                      <div key={k}>
+                        {field(
+                          l,
+                          <input
+                            className={input}
+                            placeholder={ph}
+                            value={settings.company[k] || ""}
+                            onChange={(e) =>
+                              update("company", k, e.target.value)
+                            }
+                          />,
+                        )}
+                      </div>
+                    ))}
+                  </div>,
+                )}
+                {section(
+                  "Currency & Address",
+                  "Default currency and the company address.",
+                  <div className="cbx-set-fields">
                     {field(
                       "Currency",
                       <select
                         className={input}
-                        value={settings.shipping.currency}
-                        onChange={(e) => setShip({ currency: e.target.value })}
+                        value={settings.company.currency}
+                        onChange={(e) =>
+                          update("company", "currency", e.target.value)
+                        }
                       >
                         <option>USD</option>
                         <option>KHR</option>
@@ -100796,234 +100781,265 @@ function SettingsPage() {
                         <option>CNY</option>
                       </select>,
                     )}
-                  </div>
-                  <div className="flex items-start gap-2 rounded-xl border border-blue-100 bg-blue-50/60 px-4 py-3 text-xs text-blue-800">
-                    <Icons.Info size={16} className="mt-0.5 shrink-0" />
-                    <span>
-                      <b>Small Package:</b> select only S / M / L.{" "}
-                      <b>Dimension Based:</b> enter actual Length × Width ×
-                      Height and the system calculates CBM.
-                    </span>
-                  </div>
-                </div>,
-              )}
-              {section(
-                "Small Package",
-                "S / M / L are shared fixed prices. They are not Normal or Sensitive.",
-                <div className="grid gap-5 sm:grid-cols-3">
-                  {["S", "M", "L"].map((size) => (
-                    <div key={size}>
+                    <div className="col-span-full">
                       {field(
-                        `Size ${size}`,
+                        "Address",
+                        <textarea
+                          className="mt-1.5 min-h-24 w-full rounded-xl border border-slate-200 bg-white p-3.5 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+                          value={settings.company.address || ""}
+                          onChange={(e) =>
+                            update("company", "address", e.target.value)
+                          }
+                        />,
+                      )}
+                    </div>
+                  </div>,
+                )}
+              </>
+            )}
+            {tab === "shipping" && (
+              <>
+                {cardHeader(
+                  "Shipping & Pricing Policy",
+                  "Small Package uses one shared S / M / L fixed-price table. Dimension Based uses actual CBM with separate Normal and Sensitive rates.",
+                )}
+                {section(
+                  "Policy",
+                  "Name, effective date and currency of this pricing policy.",
+                  <div className="space-y-4">
+                    <div className="cbx-set-fields">
+                      {field(
+                        "Policy Name",
+                        <input
+                          className={input}
+                          value={settings.shipping.policyName}
+                          onChange={(e) =>
+                            setShip({ policyName: e.target.value })
+                          }
+                        />,
+                      )}
+                      {field(
+                        "Effective Date",
+                        <input
+                          type="date"
+                          className={input}
+                          value={settings.shipping.effectiveDate}
+                          onChange={(e) =>
+                            setShip({ effectiveDate: e.target.value })
+                          }
+                        />,
+                      )}
+                      {field(
+                        "Currency",
+                        <select
+                          className={input}
+                          value={settings.shipping.currency}
+                          onChange={(e) =>
+                            setShip({ currency: e.target.value })
+                          }
+                        >
+                          <option>USD</option>
+                          <option>KHR</option>
+                          <option>THB</option>
+                          <option>CNY</option>
+                        </select>,
+                      )}
+                    </div>
+                    <div className="flex items-start gap-2 rounded-xl border border-blue-100 bg-blue-50/60 px-4 py-3 text-xs text-blue-800">
+                      <Icons.Info size={16} className="mt-0.5 shrink-0" />
+                      <span>
+                        <b>Small Package:</b> select only S / M / L.{" "}
+                        <b>Dimension Based:</b> enter actual Length × Width ×
+                        Height and the system calculates CBM.
+                      </span>
+                    </div>
+                  </div>,
+                )}
+                {section(
+                  "Small Package",
+                  "S / M / L are shared fixed prices. They are not Normal or Sensitive.",
+                  <div className="cbx-set-fields is-small">
+                    {["S", "M", "L"].map((size) => (
+                      <div key={size}>
+                        {field(
+                          `Size ${size}`,
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            className={input}
+                            value={settings.shipping.sizeRates?.[size] ?? 0}
+                            onChange={(e) =>
+                              setShip({
+                                sizeRates: {
+                                  ...settings.shipping.sizeRates,
+                                  [size]: Number(e.target.value || 0),
+                                },
+                              })
+                            }
+                          />,
+                          `${cur} · fixed price`,
+                        )}
+                      </div>
+                    ))}
+                  </div>,
+                )}
+                {section(
+                  "Air — Weight Based",
+                  "Air orders are charged by weight: KG × Air rate. Land and Sea use the Small Package / CBM rules.",
+                  <div className="max-w-xs">
+                    {field(
+                      "Air Rate",
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        className={input}
+                        value={settings.shipping.airRatePerKg ?? 0}
+                        onChange={(e) =>
+                          setShip({ airRatePerKg: Number(e.target.value || 0) })
+                        }
+                      />,
+                      `${cur} / KG`,
+                    )}
+                  </div>,
+                )}
+                {AIR_ENABLED &&
+                  section(
+                    "AIR Indonesia — Shipping Fee per KG",
+                    "AIR Indonesia orders: staff enter the weight (KG) when the goods reach the warehouse, then shipping fee = weight (or the minimum) × rate. The customer pays it from the wallet, like the China shipping fee. No weight yet = Need check.",
+                    <div className="cbx-set-fields">
+                      {field(
+                        "Rate",
                         <input
                           type="number"
                           min="0"
                           step="0.01"
                           className={input}
-                          value={settings.shipping.sizeRates?.[size] ?? 0}
+                          value={settings.shipping.airIndoRatePerKg ?? 0}
                           onChange={(e) =>
                             setShip({
-                              sizeRates: {
-                                ...settings.shipping.sizeRates,
-                                [size]: Number(e.target.value || 0),
-                              },
+                              airIndoRatePerKg: Number(e.target.value || 0),
                             })
                           }
                         />,
-                        `${cur} · fixed price`,
+                        `${cur} / KG`,
                       )}
-                    </div>
-                  ))}
-                </div>,
-              )}
-              {section(
-                "Air — Weight Based",
-                "Air orders are charged by weight: KG × Air rate. Land and Sea use the Small Package / CBM rules.",
-                <div className="max-w-xs">
-                  {field(
-                    "Air Rate",
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      className={input}
-                      value={settings.shipping.airRatePerKg ?? 0}
-                      onChange={(e) =>
-                        setShip({ airRatePerKg: Number(e.target.value || 0) })
-                      }
-                    />,
-                    `${cur} / KG`,
+                      {field(
+                        "Minimum Weight",
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          className={input}
+                          value={settings.shipping.airIndoMinKg ?? 0}
+                          onChange={(e) =>
+                            setShip({
+                              airIndoMinKg: Number(e.target.value || 0),
+                            })
+                          }
+                        />,
+                        "KG (0 = no minimum)",
+                      )}
+                      {field(
+                        "Exchange Rate (Rupiah)",
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          className={input}
+                          value={settings.shipping.idrPerUsd ?? 0}
+                          onChange={(e) =>
+                            setShip({ idrPerUsd: Number(e.target.value || 0) })
+                          }
+                        />,
+                        "IDR per 1 USD · staff can type AIR prices in Rupiah",
+                      )}
+                    </div>,
                   )}
-                </div>,
-              )}
-              {AIR_ENABLED &&
-                section(
-                  "AIR Indonesia — Shipping Fee per KG",
-                  "AIR Indonesia orders: staff enter the weight (KG) when the goods reach the warehouse, then shipping fee = weight (or the minimum) × rate. The customer pays it from the wallet, like the China shipping fee. No weight yet = Need check.",
-                  <div className="grid gap-5 sm:grid-cols-2">
+                {section(
+                  "Parse Link (China) — Exchange Rate",
+                  "Default CNY per 1 USD on every new Parse Link order priced in CNY. Staff can still change it on one order.",
+                  <div className="max-w-xs">
                     {field(
-                      "Rate",
+                      "Exchange Rate (Yuan)",
                       <input
                         type="number"
                         min="0"
-                        step="0.01"
+                        step="0.0001"
                         className={input}
-                        value={settings.shipping.airIndoRatePerKg ?? 0}
+                        value={settings.shipping.cnyPerUsd ?? 0}
                         onChange={(e) =>
-                          setShip({
-                            airIndoRatePerKg: Number(e.target.value || 0),
-                          })
+                          setShip({ cnyPerUsd: Number(e.target.value || 0) })
                         }
                       />,
-                      `${cur} / KG`,
-                    )}
-                    {field(
-                      "Minimum Weight",
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        className={input}
-                        value={settings.shipping.airIndoMinKg ?? 0}
-                        onChange={(e) =>
-                          setShip({ airIndoMinKg: Number(e.target.value || 0) })
-                        }
-                      />,
-                      "KG (0 = no minimum)",
-                    )}
-                    {field(
-                      "Exchange Rate (Rupiah)",
-                      <input
-                        type="number"
-                        min="0"
-                        step="1"
-                        className={input}
-                        value={settings.shipping.idrPerUsd ?? 0}
-                        onChange={(e) =>
-                          setShip({ idrPerUsd: Number(e.target.value || 0) })
-                        }
-                      />,
-                      "IDR per 1 USD · staff can type AIR prices in Rupiah",
+                      "CNY per 1 USD (0 = last rate used)",
                     )}
                   </div>,
                 )}
-              {section(
-                "Parse Link (China) — Exchange Rate",
-                "Default CNY per 1 USD on every new Parse Link order priced in CNY. Staff can still change it on one order.",
-                <div className="max-w-xs">
-                  {field(
-                    "Exchange Rate (Yuan)",
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.0001"
-                      className={input}
-                      value={settings.shipping.cnyPerUsd ?? 0}
-                      onChange={(e) =>
-                        setShip({ cnyPerUsd: Number(e.target.value || 0) })
-                      }
-                    />,
-                    "CNY per 1 USD (0 = last rate used)",
+                {AIR_ENABLED &&
+                  section(
+                    "Shopee, Tokopedia & Lazada shop — product data",
+                    "The customer shop reads Shopee, Tokopedia and Lazada products through Apify (your account). Each new product costs a little; a product opened again within 24 hours is free. Prices use the Rupiah rate and the AIR service fee on this page.",
+                    <ShopeeDataUsage />,
                   )}
-                </div>,
-              )}
-              {AIR_ENABLED &&
-                section(
-                  "Shopee, Tokopedia & Lazada shop — product data",
-                  "The customer shop reads Shopee, Tokopedia and Lazada products through Apify (your account). Each new product costs a little; a product opened again within 24 hours is free. Prices use the Rupiah rate and the AIR service fee on this page.",
-                  <ShopeeDataUsage />,
-                )}
-              {[
-                ...(AIR_ENABLED
-                  ? [
-                      [
-                        "airServiceFee",
-                        "AIR Indonesia — Service Fee (buying service)",
-                        "AIR order",
-                      ],
-                    ]
-                  : []),
-                [
-                  "cnServiceFee",
-                  "Parse Link (China) — Service Fee (buying service)",
-                  "Parse Link order",
-                ],
-              ].map(([feeKey, feeTitle, feeWhat]) => (
-                <React.Fragment key={feeKey}>
-                  {section(
-                    feeTitle,
-                    `Each row is a % of the goods total (USD) or a fixed $ amount. The highest row whose "From" is reached is used. Staff can still change it or tick Free on each new ${feeWhat}. Example: from $0 → $1 fixed, from $20 → 5%.`,
-                    (() => {
-                      const tiers = settings.shipping[feeKey]?.tiers || [];
-                      const setTiers = (next) =>
-                        setShip({
-                          [feeKey]: {
-                            ...(settings.shipping[feeKey] || {}),
-                            tiers: next,
-                          },
-                        });
-                      return (
-                        <div className="space-y-3">
-                          {tiers.length === 0 && (
-                            <p className="text-sm text-slate-500">
-                              No tiers yet: staff type the % on each order.
-                            </p>
-                          )}
-                          {tiers.map((t, i) => (
-                            <div
-                              key={i}
-                              className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-start gap-3 rounded-xl border border-slate-100 bg-slate-50/60 p-3 sm:max-w-xl"
-                            >
-                              <div className="min-w-0">
-                                {field(
-                                  "From goods total",
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="0.01"
-                                    className={input}
-                                    value={t.from ?? 0}
-                                    onChange={(e) =>
-                                      setTiers(
-                                        tiers.map((x, j) =>
-                                          j === i
-                                            ? {
-                                                ...x,
-                                                from: Number(
-                                                  e.target.value || 0,
-                                                ),
-                                              }
-                                            : x,
-                                        ),
-                                      )
-                                    }
-                                  />,
-                                  `${cur} and above`,
-                                )}
-                              </div>
-                              <div className="min-w-0">
-                                {field(
-                                  "Service fee",
-                                  <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-2">
+                {[
+                  ...(AIR_ENABLED
+                    ? [
+                        [
+                          "airServiceFee",
+                          "AIR Indonesia — Service Fee (buying service)",
+                          "AIR order",
+                        ],
+                      ]
+                    : []),
+                  [
+                    "cnServiceFee",
+                    "Parse Link (China) — Service Fee (buying service)",
+                    "Parse Link order",
+                  ],
+                ].map(([feeKey, feeTitle, feeWhat]) => (
+                  <React.Fragment key={feeKey}>
+                    {section(
+                      feeTitle,
+                      `Each row is a % of the goods total (USD) or a fixed $ amount. The highest row whose "From" is reached is used. Staff can still change it or tick Free on each new ${feeWhat}. Example: from $0 → $1 fixed, from $20 → 5%.`,
+                      (() => {
+                        const tiers = settings.shipping[feeKey]?.tiers || [];
+                        const setTiers = (next) =>
+                          setShip({
+                            [feeKey]: {
+                              ...(settings.shipping[feeKey] || {}),
+                              tiers: next,
+                            },
+                          });
+                        return (
+                          <div className="space-y-3">
+                            {tiers.length === 0 && (
+                              <p className="text-sm text-slate-500">
+                                No tiers yet: staff type the % on each order.
+                              </p>
+                            )}
+                            {tiers.map((t, i) => (
+                              <div
+                                key={i}
+                                className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-start gap-3 rounded-xl border border-slate-100 bg-slate-50/60 p-3 sm:max-w-xl"
+                              >
+                                <div className="min-w-0">
+                                  {field(
+                                    "From goods total",
                                     <input
                                       type="number"
                                       min="0"
                                       step="0.01"
-                                      className={`${input} min-w-0`}
-                                      value={
-                                        t.mode === "fixed"
-                                          ? (t.amount ?? 0)
-                                          : (t.pct ?? 0)
-                                      }
+                                      className={input}
+                                      value={t.from ?? 0}
                                       onChange={(e) =>
                                         setTiers(
                                           tiers.map((x, j) =>
                                             j === i
                                               ? {
                                                   ...x,
-                                                  [x.mode === "fixed"
-                                                    ? "amount"
-                                                    : "pct"]: Number(
+                                                  from: Number(
                                                     e.target.value || 0,
                                                   ),
                                                 }
@@ -101031,282 +101047,325 @@ function SettingsPage() {
                                           ),
                                         )
                                       }
-                                    />
-                                    <select
-                                      className={`${input} px-2`}
-                                      value={
-                                        t.mode === "fixed" ? "fixed" : "pct"
-                                      }
-                                      onChange={(e) =>
-                                        setTiers(
-                                          tiers.map((x, j) =>
-                                            j === i
-                                              ? { ...x, mode: e.target.value }
-                                              : x,
-                                          ),
-                                        )
-                                      }
-                                    >
-                                      <option value="pct">%</option>
-                                      <option value="fixed">$ fixed</option>
-                                    </select>
-                                  </div>,
-                                  t.mode === "fixed"
-                                    ? `${cur} per order`
-                                    : "% of goods total",
-                                )}
+                                    />,
+                                    `${cur} and above`,
+                                  )}
+                                </div>
+                                <div className="min-w-0">
+                                  {field(
+                                    "Service fee",
+                                    <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-2">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        className={`${input} min-w-0`}
+                                        value={
+                                          t.mode === "fixed"
+                                            ? (t.amount ?? 0)
+                                            : (t.pct ?? 0)
+                                        }
+                                        onChange={(e) =>
+                                          setTiers(
+                                            tiers.map((x, j) =>
+                                              j === i
+                                                ? {
+                                                    ...x,
+                                                    [x.mode === "fixed"
+                                                      ? "amount"
+                                                      : "pct"]: Number(
+                                                      e.target.value || 0,
+                                                    ),
+                                                  }
+                                                : x,
+                                            ),
+                                          )
+                                        }
+                                      />
+                                      <select
+                                        className={`${input} px-2`}
+                                        value={
+                                          t.mode === "fixed" ? "fixed" : "pct"
+                                        }
+                                        onChange={(e) =>
+                                          setTiers(
+                                            tiers.map((x, j) =>
+                                              j === i
+                                                ? { ...x, mode: e.target.value }
+                                                : x,
+                                            ),
+                                          )
+                                        }
+                                      >
+                                        <option value="pct">%</option>
+                                        <option value="fixed">$ fixed</option>
+                                      </select>
+                                    </div>,
+                                    t.mode === "fixed"
+                                      ? `${cur} per order`
+                                      : "% of goods total",
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  aria-label="Remove"
+                                  onClick={() =>
+                                    setTiers(tiers.filter((_, j) => j !== i))
+                                  }
+                                  className="mt-[26px] grid h-11 w-11 place-items-center rounded-xl border border-slate-200 bg-white text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <Icons.Trash2 size={16} />
+                                </button>
                               </div>
-                              <button
-                                type="button"
-                                aria-label="Remove"
-                                onClick={() =>
-                                  setTiers(tiers.filter((_, j) => j !== i))
-                                }
-                                className="mt-[26px] grid h-11 w-11 place-items-center rounded-xl border border-slate-200 bg-white text-slate-400 hover:bg-red-50 hover:text-red-600"
-                              >
-                                <Icons.Trash2 size={16} />
-                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const last = tiers[tiers.length - 1];
+                                setTiers([
+                                  ...tiers,
+                                  {
+                                    from: last
+                                      ? Number(last.from || 0) + 100
+                                      : 0,
+                                    mode:
+                                      last?.mode === "fixed" ? "fixed" : "pct",
+                                    pct: last ? last.pct || 0 : 0,
+                                    amount: last ? last.amount || 0 : 0,
+                                  },
+                                ]);
+                              }}
+                              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-dashed border-blue-300 px-4 text-sm font-semibold text-blue-600 hover:bg-blue-50"
+                            >
+                              <Icons.Plus size={16} /> Add tier
+                            </button>
+                          </div>
+                        );
+                      })(),
+                    )}
+                  </React.Fragment>
+                ))}
+                {["Normal", "Sensitive"].map((cargoType) => (
+                  <React.Fragment key={cargoType}>
+                    {section(
+                      `${cargoType} — Dimension Based`,
+                      `Actual Length × Width × Height → CBM × ${cargoType} rate. If the actual weight is heavier: KG ÷ KG per 1 CBM × rate. Minimum is optional.`,
+                      <div className="space-y-5">
+                        <div className="cbx-set-fields is-even">
+                          {[
+                            ["CBM Rate", "cbmRate", `${cur} / CBM`],
+                            [
+                              "KG per 1 CBM",
+                              "kgPerCbm",
+                              "KG = 1 CBM (0 = off)",
+                            ],
+                            ["Minimum Freight", "minimumFreight", cur],
+                            ["Weight Rate", "weightRate", `${cur} / KG`],
+                            ["Handling / Service Fee", "handlingFee", cur],
+                            ["Delivery Fee", "deliveryFee", cur],
+                            ["Branch Delivery Fee", "branchDeliveryFee", cur],
+                          ].map(([label, key, unit]) => (
+                            <div key={key}>
+                              {field(
+                                label,
+                                moneyInput(
+                                  settings.shipping.cargoPolicies?.[
+                                    cargoType
+                                  ]?.[key],
+                                  (v) => setCargo(cargoType, key, v),
+                                ),
+                                unit,
+                              )}
                             </div>
                           ))}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const last = tiers[tiers.length - 1];
-                              setTiers([
-                                ...tiers,
-                                {
-                                  from: last ? Number(last.from || 0) + 100 : 0,
-                                  mode:
-                                    last?.mode === "fixed" ? "fixed" : "pct",
-                                  pct: last ? last.pct || 0 : 0,
-                                  amount: last ? last.amount || 0 : 0,
-                                },
-                              ]);
-                            }}
-                            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-dashed border-blue-300 px-4 text-sm font-semibold text-blue-600 hover:bg-blue-50"
-                          >
-                            <Icons.Plus size={16} /> Add tier
-                          </button>
                         </div>
-                      );
-                    })(),
-                  )}
-                </React.Fragment>
-              ))}
-              {["Normal", "Sensitive"].map((cargoType) => (
-                <React.Fragment key={cargoType}>
-                  {section(
-                    `${cargoType} — Dimension Based`,
-                    `Actual Length × Width × Height → CBM × ${cargoType} rate. If the actual weight is heavier: KG ÷ KG per 1 CBM × rate. Minimum is optional.`,
-                    <div className="space-y-5">
-                      <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-                        {[
-                          ["CBM Rate", "cbmRate", `${cur} / CBM`],
-                          ["KG per 1 CBM", "kgPerCbm", "KG = 1 CBM (0 = off)"],
-                          ["Minimum Freight", "minimumFreight", cur],
-                          ["Weight Rate", "weightRate", `${cur} / KG`],
-                          ["Handling / Service Fee", "handlingFee", cur],
-                          ["Delivery Fee", "deliveryFee", cur],
-                          ["Branch Delivery Fee", "branchDeliveryFee", cur],
-                        ].map(([label, key, unit]) => (
-                          <div key={key}>
-                            {field(
-                              label,
-                              moneyInput(
-                                settings.shipping.cargoPolicies?.[cargoType]?.[
-                                  key
-                                ],
-                                (v) => setCargo(cargoType, key, v),
-                              ),
-                              unit,
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/50 px-4 py-3">
-                        <input
-                          type="checkbox"
-                          className="mt-1 h-4 w-4 accent-blue-600"
-                          checked={
-                            settings.shipping.cargoPolicies?.[cargoType]
-                              ?.applyMinimumFreight === true
-                          }
-                          onChange={(e) =>
-                            setCargo(
-                              cargoType,
-                              "applyMinimumFreight",
-                              e.target.checked,
-                            )
-                          }
-                        />
-                        <div>
-                          <div className="text-sm font-semibold text-amber-900">
-                            Apply Minimum Freight
-                          </div>
-                          <div className="mt-0.5 text-xs text-amber-800/75">
-                            Default OFF. Enable only for a special pricing case.
-                            Normal calculation is always Actual CBM × Rate.
-                          </div>
-                        </div>
-                      </label>
-                    </div>,
-                  )}
-                </React.Fragment>
-              ))}
-              <div className="flex gap-3 border-t border-blue-100 bg-blue-50 px-6 py-4 text-sm text-blue-800">
-                <Icons.Info size={18} className="mt-0.5 shrink-0" />
-                <span>
-                  Pricing is stored in Supabase. Existing packages keep their
-                  recorded freight. New packages read the current
-                  Normal/Sensitive policy at the time they are saved.
-                </span>
-              </div>
-            </>
-          )}
-          {tab === "history" && (
-            <>
-              <div className="p-6 border-b border-slate-100">
-                <h2 className="text-lg font-bold text-slate-900">
-                  Shipping Policy History
-                </h2>
-                <p className="text-sm text-slate-500 mt-1">
-                  This history is shared across devices from Supabase.
-                </p>
-              </div>
-              <div className="p-6">
-                {loading ? (
-                  <div className="py-16 text-center text-slate-400">
-                    <Icons.Loader2
-                      className="mx-auto mb-3 animate-spin"
-                      size={28}
-                    />
-                    Loading policy history...
-                  </div>
-                ) : policyHistory.length ? (
-                  <div className="space-y-3">
-                    {policyHistory.map((x) => (
-                      <div
-                        key={x.id}
-                        className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-slate-200 p-4"
-                      >
-                        <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 grid place-items-center">
-                          <Icons.History size={18} />
-                        </div>
-                        <div className="flex-1">
-                          <div className="font-bold text-slate-900">
-                            {x.name}
-                          </div>
-                          <div className="text-xs text-slate-500 mt-1">
-                            Effective {x.effectiveDate} · Saved{" "}
-                            {formatIso(x.savedAt)}
-                          </div>
-                        </div>
-                        <div className="text-xs text-slate-600 text-right">
-                          <div>
-                            Normal: S {x.rates?.Normal?.sizeRates?.S ?? 0} · M{" "}
-                            {x.rates?.Normal?.sizeRates?.M ?? 0} · L{" "}
-                            {x.rates?.Normal?.sizeRates?.L ?? 0}
-                          </div>
-                          <div className="mt-1">
-                            Sensitive: S {x.rates?.Sensitive?.sizeRates?.S ?? 0}{" "}
-                            · M {x.rates?.Sensitive?.sizeRates?.M ?? 0} · L{" "}
-                            {x.rates?.Sensitive?.sizeRates?.L ?? 0}
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="py-16 text-center text-slate-400">
-                    <Icons.History
-                      size={30}
-                      className="mx-auto mb-3 opacity-50"
-                    />
-                    No policy changes recorded yet.
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-          {tab === "support" && (
-            <SupportSettingsPanel settings={settings} update={update} />
-          )}
-          {tab === "terms" && (
-            <TermsSettingsPanel settings={settings} update={update} />
-          )}
-          {tab === "label" && (
-            <>
-              {cardHeader(
-                "Print Label Settings",
-                "Control which company and package information appears on printed labels.",
-              )}
-              {[
-                [
-                  "Company on Label",
-                  "Branding and contact details printed at the top of the label.",
-                  [
-                    ["showLogo", "Company Logo"],
-                    ["showCompanyName", "Company Name"],
-                    ["showPhone", "Phone"],
-                    ["showEmail", "Email"],
-                    ["showAddress", "Address"],
-                  ],
-                ],
-                [
-                  "Package on Label",
-                  "Shipment details and codes printed for each Tracking Number.",
-                  [
-                    ["showBarcode", "Barcode"],
-                    ["showQr", "QR Code"],
-                    ["showFreight", "Freight Fee"],
-                    ["showContainer", "Container"],
-                    ["showWeight", "Weight (kg)"],
-                    ["showMethod", "Shipping Method"],
-                  ],
-                ],
-              ].map(([title, desc, items]) => (
-                <React.Fragment key={title}>
-                  {section(
-                    title,
-                    desc,
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {items.map(([k, l]) => (
-                        <label
-                          key={k}
-                          className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 px-4 py-3 hover:bg-slate-50"
-                        >
-                          <span className="text-sm font-semibold text-slate-800">
-                            {l}
-                          </span>
+                        <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/50 px-4 py-3">
                           <input
                             type="checkbox"
-                            className="h-5 w-5 accent-blue-600"
-                            checked={!!settings.label[k]}
+                            className="mt-1 h-4 w-4 accent-blue-600"
+                            checked={
+                              settings.shipping.cargoPolicies?.[cargoType]
+                                ?.applyMinimumFreight === true
+                            }
                             onChange={(e) =>
-                              update("label", k, e.target.checked)
+                              setCargo(
+                                cargoType,
+                                "applyMinimumFreight",
+                                e.target.checked,
+                              )
                             }
                           />
+                          <div>
+                            <div className="text-sm font-semibold text-amber-900">
+                              Apply Minimum Freight
+                            </div>
+                            <div className="mt-0.5 text-xs text-amber-800/75">
+                              Default OFF. Enable only for a special pricing
+                              case. Normal calculation is always Actual CBM ×
+                              Rate.
+                            </div>
+                          </div>
                         </label>
+                      </div>,
+                    )}
+                  </React.Fragment>
+                ))}
+                <div className="flex gap-3 border-t border-blue-100 bg-blue-50 px-6 py-4 text-sm text-blue-800">
+                  <Icons.Info size={18} className="mt-0.5 shrink-0" />
+                  <span>
+                    Pricing is stored in Supabase. Existing packages keep their
+                    recorded freight. New packages read the current
+                    Normal/Sensitive policy at the time they are saved.
+                  </span>
+                </div>
+              </>
+            )}
+            {tab === "history" && (
+              <>
+                <div className="p-6 border-b border-slate-100">
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Shipping Policy History
+                  </h2>
+                  <p className="text-sm text-slate-500 mt-1">
+                    This history is shared across devices from Supabase.
+                  </p>
+                </div>
+                <div className="p-6">
+                  {loading ? (
+                    <div className="py-16 text-center text-slate-400">
+                      <Icons.Loader2
+                        className="mx-auto mb-3 animate-spin"
+                        size={28}
+                      />
+                      Loading policy history...
+                    </div>
+                  ) : policyHistory.length ? (
+                    <div className="space-y-3">
+                      {policyHistory.map((x) => (
+                        <div
+                          key={x.id}
+                          className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-slate-200 p-4"
+                        >
+                          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 grid place-items-center">
+                            <Icons.History size={18} />
+                          </div>
+                          <div className="flex-1">
+                            <div className="font-bold text-slate-900">
+                              {x.name}
+                            </div>
+                            <div className="text-xs text-slate-500 mt-1">
+                              Effective {x.effectiveDate} · Saved{" "}
+                              {formatIso(x.savedAt)}
+                            </div>
+                          </div>
+                          <div className="text-xs text-slate-600 text-right">
+                            <div>
+                              Normal: S {x.rates?.Normal?.sizeRates?.S ?? 0} · M{" "}
+                              {x.rates?.Normal?.sizeRates?.M ?? 0} · L{" "}
+                              {x.rates?.Normal?.sizeRates?.L ?? 0}
+                            </div>
+                            <div className="mt-1">
+                              Sensitive: S{" "}
+                              {x.rates?.Sensitive?.sizeRates?.S ?? 0} · M{" "}
+                              {x.rates?.Sensitive?.sizeRates?.M ?? 0} · L{" "}
+                              {x.rates?.Sensitive?.sizeRates?.L ?? 0}
+                            </div>
+                          </div>
+                        </div>
                       ))}
-                    </div>,
+                    </div>
+                  ) : (
+                    <div className="py-16 text-center text-slate-400">
+                      <Icons.History
+                        size={30}
+                        className="mx-auto mb-3 opacity-50"
+                      />
+                      No policy changes recorded yet.
+                    </div>
                   )}
-                </React.Fragment>
-              ))}
-            </>
-          )}
-          {tab === "slaTransport" && (
-            <SlaRulesPanel kind="transport" notify={notify} />
-          )}
-          {tab === "slaWarehouse" && (
-            <SlaRulesPanel kind="warehouse" notify={notify} />
-          )}
-          {tab === "slaLog" && <SlaChangeLogPanel notify={notify} />}
-          {tab === "slaNotif" && (
-            <SlaNotificationSettingsPanel notify={notify} />
-          )}
-          {tab === "pushCustomer" && (
-            <CustomerPushSettingsPanel notify={notify} />
-          )}
+                </div>
+              </>
+            )}
+            {tab === "support" && (
+              <SupportSettingsPanel settings={settings} update={update} />
+            )}
+            {tab === "terms" && (
+              <TermsSettingsPanel settings={settings} update={update} />
+            )}
+            {tab === "label" && (
+              <>
+                {cardHeader(
+                  "Print Label Settings",
+                  "Control which company and package information appears on printed labels.",
+                )}
+                {[
+                  [
+                    "Company on Label",
+                    "Branding and contact details printed at the top of the label.",
+                    [
+                      ["showLogo", "Company Logo"],
+                      ["showCompanyName", "Company Name"],
+                      ["showPhone", "Phone"],
+                      ["showEmail", "Email"],
+                      ["showAddress", "Address"],
+                    ],
+                  ],
+                  [
+                    "Package on Label",
+                    "Shipment details and codes printed for each Tracking Number.",
+                    [
+                      ["showBarcode", "Barcode"],
+                      ["showQr", "QR Code"],
+                      ["showFreight", "Freight Fee"],
+                      ["showContainer", "Container"],
+                      ["showWeight", "Weight (kg)"],
+                      ["showMethod", "Shipping Method"],
+                    ],
+                  ],
+                ].map(([title, desc, items]) => (
+                  <React.Fragment key={title}>
+                    {section(
+                      title,
+                      desc,
+                      <div className="cbx-set-fields is-even !gap-3">
+                        {items.map(([k, l]) => (
+                          <label
+                            key={k}
+                            className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 px-4 py-3 hover:bg-slate-50"
+                          >
+                            <span className="text-sm font-semibold text-slate-800">
+                              {l}
+                            </span>
+                            <input
+                              type="checkbox"
+                              className="h-5 w-5 accent-blue-600"
+                              checked={!!settings.label[k]}
+                              onChange={(e) =>
+                                update("label", k, e.target.checked)
+                              }
+                            />
+                          </label>
+                        ))}
+                      </div>,
+                    )}
+                  </React.Fragment>
+                ))}
+              </>
+            )}
+            {tab === "slaTransport" && (
+              <SlaRulesPanel kind="transport" notify={notify} />
+            )}
+            {tab === "slaWarehouse" && (
+              <SlaRulesPanel kind="warehouse" notify={notify} />
+            )}
+            {tab === "slaLog" && <SlaChangeLogPanel notify={notify} />}
+            {tab === "slaNotif" && (
+              <SlaNotificationSettingsPanel notify={notify} />
+            )}
+            {tab === "pushCustomer" && (
+              <CustomerPushSettingsPanel notify={notify} />
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -133968,6 +134027,40 @@ html.cb-admin-dark{
 .cb-page-enter.is-wide{max-width:none;}
 /* Customer list, AIR Orders and all order detail pages: also fill the width on big screens, cell padding unchanged */
 .cb-page-enter.is-full{max-width:none;}
+/* System Settings: menu on the left, content fills the rest of the screen.
+   The content block decides its own columns (container queries), so it stays
+   right with the sidebar open or closed. */
+.cbx-set{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;}
+.cbx-set-nav{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;}
+.cbx-set-group{display:flex;flex:none;gap:6px;}
+.cbx-set-gname{display:none;}
+.cbx-set-tab{display:inline-flex;align-items:center;gap:10px;flex:none;height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--cbx-border);background:var(--cbx-card);color:var(--cbx-muted);font-size:14px;font-weight:500;white-space:nowrap;text-align:left;transition:background-color .15s,color .15s;}
+.cbx-set-tab svg{flex:none;}
+.cbx-set-tab:hover{background:var(--cbx-hover);color:var(--cbx-text);}
+.cbx-set-tab.is-active{background:var(--cbx-blue-soft);color:var(--cbx-blue);border-color:transparent;font-weight:600;}
+.cbx-set-tab:focus-visible{outline:2px solid var(--cbx-blue);outline-offset:1px;}
+.cbx-set-body{container-type:inline-size;min-width:0;}
+.cbx-set-sec{display:grid;gap:16px;}
+.cbx-set-fields{display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));}
+.cbx-set-fields.is-even{grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));}
+.cbx-set-fields.is-small{grid-template-columns:repeat(3,minmax(0,1fr));}
+.cbx-set-two{display:grid;gap:28px;align-items:start;grid-template-columns:minmax(0,1fr);}
+.cbx-set-two.is-tight{gap:12px;}
+@container (min-width:760px){.cbx-set-sec{grid-template-columns:240px minmax(0,1fr);gap:32px;}}
+@container (min-width:1100px){.cbx-set-sec{grid-template-columns:300px minmax(0,1fr);gap:48px;}}
+@container (min-width:960px){.cbx-set-two{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(min-width:1024px){
+ .cbx-set{grid-template-columns:264px minmax(0,1fr);gap:24px;}
+ .cbx-set-nav{position:sticky;top:76px;flex-direction:column;gap:14px;overflow:visible;padding:12px;border:1px solid var(--cbx-border);border-radius:16px;background:var(--cbx-card);}
+ .cbx-set-group{flex-direction:column;gap:2px;}
+ .cbx-set-gname{display:block;padding:2px 12px 4px;font-size:12px;font-weight:600;color:var(--cbx-muted);}
+ .cbx-set-tab{width:100%;height:38px;padding:0 12px;border:0;background:transparent;}
+ .cbx-set-tab span{overflow:hidden;text-overflow:ellipsis;}
+ .cbx-set-head{position:sticky;top:-28px;z-index:5;margin-top:-12px;padding-block:12px;background:var(--cbx-set-bg,#fff);}
+ html.cb-admin-dark .cbx-set-head{--cbx-set-bg:#0f0f0f;}
+}
+@media(min-width:1024px) and (max-height:800px){.cbx-set-nav{position:static;}}
+html.cb-admin-dark .cbx-set-tab.is-active{background:rgba(255,143,58,.16);color:#ff8f3a;}
 /* One background colour for the whole app shell: sidebar, topbar, page area and cards are all white (light mode only; dark mode keeps its own palette) */
 html:not(.cb-admin-dark) div.cb-app{background:#fff;}
 /* Wide pages: tables fill the card, no inner horizontal scroll bar, compact cell padding so every column fits */
