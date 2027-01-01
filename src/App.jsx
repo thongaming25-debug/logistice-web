@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.97";
+const APP_VERSION = "1.0.99";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -75199,6 +75199,10 @@ function airOrderLocalWrite(rows) {
 function airOrderCustomerLabel(c) {
   return c ? `${fmtCustomerId(c.customer_code || c.id)} · ${c.name || ""}` : "";
 }
+// "Lazada · JIMS HONEY" -> "Lazada" for lists; the shop is in Order detail.
+// Anything else staff typed (no platform in front) is shown as it is.
+const airPlatformName = (name) =>
+  String(name || "").match(/^\s*(Shopee|Tokopedia|Lazada)\s*·/i)?.[1] || name;
 function AirStatusBadge({ status }) {
   const label = canonicalAirStatus(status);
   return (
@@ -79706,7 +79710,7 @@ function AirShipmentsPage() {
             </span>
             {r.shop_name && (
               <span className="rounded-md border border-orange-200 bg-orange-50 px-2 py-0.5 font-semibold text-orange-700">
-                {r.shop_name}
+                {airPlatformName(r.shop_name)}
               </span>
             )}
           </div>
@@ -79781,20 +79785,6 @@ function AirShipmentsPage() {
           </div>
         </div>
       ),
-    },
-    {
-      key: "shop_order",
-      label: "Shop Order ID",
-      render: (r) =>
-        r.shop_order_id ? (
-          <HoverCopy value={r.shop_order_id} label="Copy shop order ID">
-            <span className="font-mono text-xs text-ink-700">
-              {r.shop_order_id}
-            </span>
-          </HoverCopy>
-        ) : (
-          <span className="text-ink-600/40">—</span>
-        ),
     },
     {
       key: "total",
