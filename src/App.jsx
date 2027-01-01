@@ -83,7 +83,7 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.94";
+const APP_VERSION = "1.0.96";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
@@ -15309,7 +15309,7 @@ function CreatePackageModal({
     if (st !== "In Transit")
       return setError(
         ["Order Processing", "Waiting Order Payment"].includes(st)
-          ? `AIR Order ${airMatch.order_id} is not In Transit yet (Status: ${st}).`
+          ? `AIR Order ${airMatch.order_id} is not In Transit yet (Status: ${adminStageName(st)}).`
           : `AIR Order ${airMatch.order_id} is already "${st}".`,
       );
     if (f.weight !== "" && !(Number(f.weight) > 0))
@@ -22733,6 +22733,10 @@ function statusToneHex(label) {
 
 // Display-only: the TK stage that customers/Parse Link orders call "Arrive Destination".
 const TK_STAGE_DISPLAY = { "Arrived Destination": "Arrive Destination" };
+// Admin/Staff name of the unpaid stage. Display only: the value used in filters
+// and rules stays "Waiting Order Payment", and customers keep their own wording.
+const adminStageName = (s) =>
+  s === "Waiting Order Payment" ? "Pending Order Payment" : s;
 function StatusBadge({ label, indo = false }) {
   const shownLabel =
     (indo && INDO_STAGE_LABEL[label]) || TK_STAGE_DISPLAY[label] || label;
@@ -22747,7 +22751,7 @@ function StatusBadge({ label, indo = false }) {
     <span
       className={`inline-flex items-center rounded-md px-2.5 py-1 text-[13px] font-semibold leading-tight whitespace-nowrap ${cls}`}
     >
-      {shownLabel}
+      {adminStageName(shownLabel)}
     </span>
   );
 }
@@ -26454,6 +26458,7 @@ const ADMIN_ZH_ALL = {
   Intransit: "运输中",
   Purchased: "已采购",
   "Waiting Order Payment": "等待订单付款",
+  "Pending Order Payment": "等待订单付款",
   "Order Processing": "订单处理中",
   "Shipping to China WH": "运往中国仓库",
   Inbound: "入库",
@@ -36777,7 +36782,7 @@ function FinancialRevenueChart({ points, currency = "USD", onSelectPoint }) {
 // a Count view, because dollars and counts cannot share one axis.
 const FIN_MONTHLY_SERIES = [
   { key: "sales", label: "Paid Sales", color: "#2563eb" },
-  { key: "waiting", label: "Waiting Order Payment", color: "#f59e0b" },
+  { key: "waiting", label: "Pending Order Payment", color: "#f59e0b" },
   { key: "topup", label: "Top Up", color: "#06b6d4", unit: "top-ups" },
   { key: "complete", label: "Order Complete", color: "#10b981" },
   { key: "refund", label: "Order Refund", color: "#f43f5e" },
@@ -37315,7 +37320,7 @@ function FinancialMonthlyChart({
             </p>
           )}
           <p className="mt-3 text-[11px] leading-4 text-ink-600/50">
-            Paid Sales = orders the customer has paid (amount = paid). Waiting
+            Paid Sales = orders the customer has paid (amount = paid). Pending
             Order Payment = orders placed but not paid yet (amount still owed).
             Order Complete = orders with status Complete Order. Top Up is net of
             reversals. Click a box above to hide or show it; hover a bar for all
@@ -52149,6 +52154,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           status={status}
           partial={partial}
           cancelled={cancelled}
+          customer
         />
       );
     return (
@@ -75189,7 +75195,7 @@ function AirStatusBadge({ status }) {
     <span
       className={`inline-flex items-center rounded-md px-2.5 py-1 text-[13px] font-semibold leading-tight whitespace-nowrap ${airStatusTone(label)}`}
     >
-      {label}
+      {adminStageName(label)}
     </span>
   );
 }
@@ -75202,7 +75208,7 @@ function AirStatusTimeline({
   row = null,
   // Optional: the customer portal passes these to render one language.
   tr = (en) => en,
-  lab = (x) => x,
+  lab = adminStageName,
   fmt = formatDbTimestamp,
   // Admin only: show who made each step (" · staff email"), like Parse Link.
   showBy = false,
@@ -77771,7 +77777,7 @@ function AirOrderCreateModal({ open, onClose, onSaved }) {
   return (
     <CnModalShell
       title="New AIR Indonesia Order"
-      subtitle="Shipped by air from Indonesia. Starts at Waiting Order Payment; once paid it moves to Order Processing."
+      subtitle="Shipped by air from Indonesia. Starts at Pending Order Payment; once paid it moves to Order Processing."
       className="cbx-modal-fin cbx-modal-fin-lg"
       onClose={onClose}
       onSubmit={submit}
@@ -79656,7 +79662,7 @@ function AirShipmentsPage() {
           { label: "Total (USD)", key: "total_due_usd" },
           { label: "Paid (USD)", key: "amount_paid_usd" },
           { label: "Payment", key: "payment_status" },
-          { label: "Status", csv: (x) => airDisplayStatus(x) },
+          { label: "Status", csv: (x) => adminStageName(airDisplayStatus(x)) },
           { label: "Created", csv: (x) => formatIso(x.created_at) },
           { label: "Updated", csv: (x) => formatIso(x.updated_at) },
         ],
@@ -79784,26 +79790,18 @@ function AirShipmentsPage() {
       key: "total",
       label: "Total (USD)",
       align: "right",
-      render: (r) => {
-        const bal = r.payment_status === "Refunded" ? 0 : airOutstanding(r);
-        return (
-          <div>
-            <b className="block text-ink-900">
-              {r.total_due_usd != null ? money(r.total_due_usd) : "—"}
-            </b>
-            {r.payment_status && (
-              <span className="text-xs text-ink-600/60">
-                Paid {money(r.amount_paid_usd || 0)}
-              </span>
-            )}
-            {r.payment_status && bal > 0 && (
-              <span className="block text-xs font-semibold text-red-600">
-                Balance {money(bal)}
-              </span>
-            )}
-          </div>
-        );
-      },
+      render: (r) => (
+        <div>
+          <b className="block text-ink-900">
+            {r.total_due_usd != null ? money(r.total_due_usd) : "—"}
+          </b>
+          {r.payment_status && (
+            <span className="text-xs text-ink-600/60">
+              Paid {money(r.amount_paid_usd || 0)}
+            </span>
+          )}
+        </div>
+      ),
     },
     {
       key: "ship_fee",
@@ -80355,11 +80353,11 @@ function AirStockPanel({ row, cost, canConfirm, onDone }) {
         ]
       : [
           `Reading the stock from ${site === "Shop" ? "the shop" : site}`,
-          "The order moves to Waiting Payment by itself in a few seconds when the option is in stock.",
+          "The order moves to Pending Order Payment by itself in a few seconds when the option is in stock.",
         ]
     : row.stock_check === "ok"
       ? [
-          airNeedsPayment(row) ? "Waiting Payment" : `${site} order`,
+          airNeedsPayment(row) ? "Pending Order Payment" : `${site} order`,
           airNeedsPayment(row)
             ? airEstimated(row)
               ? "This is the shop's list price; the option can cost more. Open the link to check it. You can change it with Edit items until the customer pays."
@@ -81718,7 +81716,7 @@ function AirShipmentDetailPage() {
       {historyOpen && (
         <CnHistoryModal
           history={history}
-          status={shownStatus}
+          status={adminStageName(shownStatus)}
           onClose={() => setHistoryOpen(false)}
           timeline={
             <AirStatusTimeline
@@ -82460,13 +82458,19 @@ const cnIsCancelledUnpaid = (row) =>
   Number(row.amount_paid_usd) <= 0 &&
   row.payment_status !== "Refunded";
 
-function CnStatusBadge({ status, partial = false, cancelled = false }) {
+function CnStatusBadge({
+  status,
+  partial = false,
+  cancelled = false,
+  customer = false, // customer portal: keep the customer wording
+}) {
+  const label = cnStageLabel(status);
   return (
     <span className="inline-flex items-center gap-1.5">
       <span
         className={`inline-flex items-center rounded-md px-2.5 py-1 text-[13px] font-semibold leading-tight whitespace-nowrap ${cancelled ? "bg-slate-600 text-white" : cnStatusTone(status)}`}
       >
-        {cancelled ? "Cancelled" : cnStageLabel(status)}
+        {cancelled ? "Cancelled" : customer ? label : adminStageName(label)}
       </span>
       {partial && (
         <span className="rounded-full bg-amber-50 text-amber-700 px-2 py-0.5 text-[10px] font-bold">
@@ -86901,7 +86905,11 @@ function CnStatusTimeline({
                     : `text-[15px] font-medium leading-6 ${active ? "text-blue-700" : done ? "text-slate-900" : "text-slate-400"}`
                 }
               >
-                {cancelledUnpaid ? s : cnStageLabel(s)}
+                {cancelledUnpaid
+                  ? cv
+                    ? s
+                    : adminStageName(s)
+                  : cnStageLabel(s)}
               </p>
               {t && !cv ? (
                 <p className="text-sm text-slate-600 mt-0.5">
@@ -87505,7 +87513,9 @@ function FilterDropdown({ value, onChange, options, allLabel, icon: Ico }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
-  const items = options.filter((o) => String(o).toLowerCase().includes(needle));
+  const items = options.filter((o) =>
+    adminStageName(String(o)).toLowerCase().includes(needle),
+  );
   const showAll = !needle || allLabel.toLowerCase().includes(needle);
   const pick = (v) => {
     onChange(v);
@@ -87534,7 +87544,7 @@ function FilterDropdown({ value, onChange, options, allLabel, icon: Ico }) {
       >
         <span className="flex min-w-0 items-center gap-2">
           {Ico ? <Ico size={15} /> : <Icons.CircleDot size={15} />}
-          <span className="truncate">{value || allLabel}</span>
+          <span className="truncate">{adminStageName(value) || allLabel}</span>
         </span>
         <Icons.ChevronDown size={14} />
       </button>
@@ -87558,7 +87568,7 @@ function FilterDropdown({ value, onChange, options, allLabel, icon: Ico }) {
             />
             <div className="max-h-72 overflow-y-auto">
               {showAll && row(allLabel, "")}
-              {items.map((o) => row(o, o))}
+              {items.map((o) => row(adminStageName(o), o))}
               {!showAll && !items.length && (
                 <div className="px-3 py-5 text-center text-sm text-slate-400">
                   No matching option
@@ -88486,7 +88496,10 @@ function CnOrdersPage() {
         [
           { label: "Parse Link Order", key: "order_id" },
           { label: "Customer", key: "customer" },
-          { label: "Order Status", csv: (x) => cnStaffTableStatus(x) },
+          {
+            label: "Order Status",
+            csv: (x) => adminStageName(cnStaffTableStatus(x)),
+          },
           { label: "Customer Charges (USD)", csv: (x) => r2(x.total_due_usd) },
           { label: "Customer Paid (USD)", csv: (x) => r2(paidOf(x)) },
           {
@@ -88565,7 +88578,10 @@ function CnOrdersPage() {
                 : Math.max(0, (Number(x.total_due_usd) || 0) - paidOf(x)),
           },
           { label: "Payment", key: "payment_status" },
-          { label: "Status", csv: (x) => cnStaffTableStatus(x) },
+          {
+            label: "Status",
+            csv: (x) => adminStageName(cnStaffTableStatus(x)),
+          },
           { label: "Created", csv: (x) => formatIso(x.created_at) },
           { label: "Updated", csv: (x) => formatIso(x.updated_at) },
         ],
@@ -89069,21 +89085,12 @@ function CnOrdersPage() {
       align: "right",
       render: (r) => {
         const paidAmt = Math.max(0, Number(r.amount_paid_usd) || 0);
-        const balance =
-          r.payment_status === "Refunded"
-            ? 0
-            : Math.max(0, (Number(r.total_due_usd) || 0) - paidAmt);
         return (
           <div>
             <b className="block text-ink-900">{money(r.total_due_usd)}</b>
             <span className="text-xs text-ink-600/60">
               Paid {money(paidAmt)}
             </span>
-            {balance > 0 && (
-              <span className="block text-xs font-semibold text-red-600">
-                Balance {money(balance)}
-              </span>
-            )}
           </div>
         );
       },
@@ -109618,7 +109625,7 @@ function CnInvoiceModal({ row, onClose, air = false }) {
                     <b className="text-sm block truncate">{o.order_id}</b>
                     <span className="text-xs text-slate-500">
                       {air
-                        ? `${o.product_name || o.shop_name || "AIR Order"} · ${airDisplayStatus(o) || "—"}`
+                        ? `${o.product_name || o.shop_name || "AIR Order"} · ${adminStageName(airDisplayStatus(o)) || "—"}`
                         : `${o.product_name || o.shop_name || "Parse Link Order"} · ${o.status ? cnStageLabel(o.status) : "—"}`}
                     </span>
                     {air && o.ship_fee_usd != null && !airIsCancelled(o) && (
@@ -110843,7 +110850,9 @@ function CdTable({
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <FilterIcon size={15} />
-                  <span className="truncate">{stage || filterLabel}</span>
+                  <span className="truncate">
+                    {adminStageName(stage) || filterLabel}
+                  </span>
                 </span>
                 <Icons.ChevronDown size={14} />
               </button>
@@ -110870,7 +110879,7 @@ function CdTable({
                         const needle = statusQuery.trim().toLowerCase();
                         const flat = statusOptions.flatMap((g) => g.items);
                         const items = flat.filter((s) =>
-                          s.toLowerCase().includes(needle),
+                          adminStageName(s).toLowerCase().includes(needle),
                         );
                         const showAll =
                           !needle || filterLabel.toLowerCase().includes(needle);
@@ -110900,7 +110909,7 @@ function CdTable({
                         return (
                           <>
                             {showAll && row(filterLabel, "")}
-                            {items.map((s) => row(s, s))}
+                            {items.map((s) => row(adminStageName(s), s))}
                           </>
                         );
                       })()}
@@ -113241,7 +113250,7 @@ function CustomerDetailPage() {
     {
       key: "status",
       label: "Status",
-      search: (r) => airStatusOf(r),
+      search: (r) => adminStageName(airStatusOf(r)),
       render: (r) =>
         r._indoKind === "pkg" ? (
           <StatusBadge label={pkgDisplayStatus(r) || "—"} indo />
@@ -137189,7 +137198,7 @@ function StaffOrderDetail() {
         !shipBlocked;
       if (airStockChecking(row))
         blockMsg = tr(
-          "Checking stock. It moves to Waiting Payment by itself.",
+          "Checking stock. It moves to Pending Order Payment by itself.",
           "កំពុងពិនិត្យស្តុក។ វានឹងប្តូរទៅរង់ចាំបង់ប្រាក់ដោយខ្លួនឯង។",
         );
       else if (shipBlocked)
