@@ -83,10 +83,14 @@ import {
 
 // Version shown in the admin top bar. Raise it each time a new App.jsx is
 // deployed (or set VITE_APP_VERSION in Vercel, which wins).
-const APP_VERSION = "1.0.99";
+const APP_VERSION = "1.0.112";
 
 const Icons = {
   AlarmClock: LucideAll.AlarmClock,
+  ChevronsUpDown: LucideAll.ChevronsUpDown,
+  Pin: LucideAll.Pin,
+  PinOff: LucideAll.PinOff,
+  ChevronsDownUp: LucideAll.ChevronsDownUp,
   List: LucideAll.List,
   LayoutGrid: LucideAll.LayoutGrid,
   Maximize2: LucideAll.Maximize2,
@@ -6883,6 +6887,7 @@ const NAV_SECTIONS = [
   },
   {
     label: "Operations",
+    icon: "Package",
     items: [
       {
         label: "Packages / Tracking Number",
@@ -6927,6 +6932,7 @@ const NAV_SECTIONS = [
   },
   {
     label: "Cambodia",
+    icon: "Truck",
     items: [
       {
         label: "W.H Arrived (Destination)",
@@ -6949,6 +6955,7 @@ const NAV_SECTIONS = [
   },
   {
     label: "Customers",
+    icon: "Users",
     items: [
       { label: "Customers", icon: "Users", path: "/customers" },
       { label: "Customer Value", icon: "Crown", path: "/customer-value" },
@@ -6985,6 +6992,7 @@ const NAV_SECTIONS = [
   },
   {
     label: "Warehouse",
+    icon: "Warehouse",
     items: [
       { label: "Warehouse Management", icon: "Container", path: "/warehouses" },
       { label: "Address", icon: "MapPin", path: "/addresses" },
@@ -6992,6 +7000,7 @@ const NAV_SECTIONS = [
   },
   {
     label: "Finance",
+    icon: "Wallet",
     items: [
       { label: "Wallet Top Up", icon: "Wallet", path: "/wallet-top-up" },
       {
@@ -7022,6 +7031,7 @@ const NAV_SECTIONS = [
   },
   {
     label: "System",
+    icon: "Settings",
     items: [
       {
         label: "Users",
@@ -15308,7 +15318,7 @@ function CreatePackageModal({
     const st = canonicalAirStatus(airMatch.status);
     if (st !== "In Transit")
       return setError(
-        ["Order Processing", "Waiting Order Payment"].includes(st)
+        ["Order Processing", "Waiting Order Payment", "Purchased"].includes(st)
           ? `AIR Order ${airMatch.order_id} is not In Transit yet (Status: ${adminStageName(st)}).`
           : `AIR Order ${airMatch.order_id} is already "${st}".`,
       );
@@ -18992,6 +19002,12 @@ function WHArrivedListing({
     },
   ].filter(Boolean);
 
+  const tkBulk = useTkBulk({
+    path: isBranch ? "/shipping-to-branch" : "/wh-arrived",
+    rows: filtered,
+    onDone: onRefresh,
+  });
+
   return (
     <div className="space-y-4">
       {loading || spin ? (
@@ -19101,8 +19117,10 @@ function WHArrivedListing({
             {rowError}
           </div>
         )}
+        {tkBulk.ui}
         <DataTable
-          columns={columns}
+          columns={[tkBulk.col, ...columns]}
+          rowClassName={tkBulk.rowClassName}
           rows={filtered}
           loading={loading || (liveOn && live.loading)}
           skeletonRows={6}
@@ -22172,6 +22190,13 @@ function WHReceivedPage() {
     },
   ];
 
+  const tkBulk = useTkBulk({
+    path: "/wh-received",
+    rows: filtered,
+    resetKey: tab,
+    onDone: refetch,
+  });
+
   const tabBtn = (key, label, count) => (
     <button
       key={key}
@@ -22305,8 +22330,10 @@ function WHReceivedPage() {
               </button>
             </div>
           </div>
+          {tkBulk.ui}
           <DataTable
-            columns={columns}
+            columns={[tkBulk.col, ...columns]}
+            rowClassName={tkBulk.rowClassName}
             rows={filtered}
             loading={
               enter ||
@@ -22737,6 +22764,12 @@ const TK_STAGE_DISPLAY = { "Arrived Destination": "Arrive Destination" };
 // and rules stays "Waiting Order Payment", and customers keep their own wording.
 const adminStageName = (s) =>
   s === "Waiting Order Payment" ? "Pending Order Payment" : s;
+// Every "Cancelled" chip (admin and customer).
+const CANCELLED_TONE = "bg-red-100 text-red-700 border border-red-200";
+// Admin Tracking History only: the first step is called "Processing" there.
+// Lists, filters, Order detail and the customer app keep "Order Processing".
+const historyStageName = (s) =>
+  s === "Order Processing" ? "Processing" : adminStageName(s);
 function StatusBadge({ label, indo = false }) {
   const shownLabel =
     (indo && INDO_STAGE_LABEL[label]) || TK_STAGE_DISPLAY[label] || label;
@@ -23767,6 +23800,54 @@ function _staffEmailReady() {
   return !!_staffEmailMap || !supabase;
 }
 
+// ---- Who paid an order (Parse Link / AIR) ----
+// Paid by the customer in the app: "+855... (customer ID)". Paid by staff for
+// the customer: the staff email.
+const _payerCache = new Map(); // customer_id -> { phone, code }
+function usePayerLabel(row) {
+  const emailOf = useStaffEmailOf();
+  const id = row?.customer_id || null;
+  const [, bump] = useState(0);
+  useEffect(() => {
+    if (!supabase || !id || _payerCache.has(id)) return undefined;
+    let alive = true;
+    supabase
+      .from("customers")
+      .select("phone,customer_code")
+      .eq("id", id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!data) return;
+        _payerCache.set(id, { phone: data.phone, code: data.customer_code });
+        if (alive) bump((n) => n + 1);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+  return (raw) => {
+    const who = String(raw ?? "").trim();
+    if (!who) return "";
+    if (who !== "Customer" && who !== "Customer Wallet" && who !== id)
+      return emailOf(who);
+    const c = _payerCache.get(id);
+    const phone = c?.phone ? fmtPhone(c.phone) : "Customer";
+    return c?.code ? `${phone} (${c.code})` : phone;
+  };
+}
+// The raw name behind the payment: the history row written with it has the
+// staff email; the order itself only keeps the staff name.
+function orderPayer(row, history) {
+  const at = new Date(row?.paid_at || 0).getTime();
+  const near = (history || []).find(
+    (h) =>
+      String(h.created_by || "").includes("@") &&
+      /paid/i.test(h.note || "") &&
+      Math.abs(new Date(h.created_at || 0).getTime() - at) <= 10000,
+  );
+  return near?.created_by || row?.payment_received_by || "";
+}
+
 function Timeline({ steps, indo = false }) {
   const emailOf = useStaffEmailOf();
   return (
@@ -24622,6 +24703,21 @@ const ADMIN_KM_EXTRA = {
     "ទុកប្រអប់ទទេ ដើម្បីប្រើតម្លៃពណ៌ប្រផេះ។",
   selected: "បានជ្រើស",
   "Complete AIR Orders": "បញ្ចប់ការបញ្ជាទិញ AIR",
+  "Print invoice": "បោះពុម្ពវិក្កយបត្រ",
+  "Move to Outbound Origin": "ប្ដូរទៅ Outbound Origin",
+  "Receive in Cambodia": "ទទួលនៅកម្ពុជា",
+  "Move to Shipping To Branch": "ប្ដូរទៅ Shipping To Branch",
+  "Move to Inbound Warehouse": "ប្ដូរទៅ Inbound Warehouse",
+  "You do not have permission for this step.":
+    "អ្នកមិនមានសិទ្ធិសម្រាប់ជំហាននេះទេ។",
+  "No size yet. Scan it at W.H Arrived to enter the size.":
+    "មិនទាន់មានទំហំ។ សូមស្កេននៅ W.H Arrived ដើម្បីបញ្ចូលទំហំ។",
+  "No receiving branch. Scan it at W.H Received to choose one.":
+    "មិនមានសាខាទទួល។ សូមស្កេននៅ W.H Received ដើម្បីជ្រើសសាខា។",
+  "Complete its Parse Link Order instead.":
+    "សូមបញ្ចប់តាមការបញ្ជាទិញ Parse Link វិញ។",
+  "The selected goods have no shipping fee yet.":
+    "ទំនិញដែលបានជ្រើសមិនទាន់មានថ្លៃដឹកទេ។",
   "Complete Parse Link Orders": "បញ្ចប់ការបញ្ជាទិញ Parse Link",
   ready: "រួចរាល់",
   done: "បានធ្វើរួច",
@@ -26137,6 +26233,12 @@ const ADMIN_KM_EXTRA = {
   "In Transit": "កំពុងដឹកជញ្ជូន",
   "In-Transit": "កំពុងដឹកជញ្ជូន",
   "Approved Purchase": "បានយល់ព្រមបញ្ជាទិញ",
+  Menu: "ម៉ឺនុយ",
+  Pinned: "បានខ្ទាស់",
+  "Pin to top": "ខ្ទាស់នៅខាងលើ",
+  Unpin: "ដកការខ្ទាស់",
+  "Open all groups": "បើកក្រុមទាំងអស់",
+  "Close all groups": "បិទក្រុមទាំងអស់",
   "Company Profile": "ព័ត៌មានក្រុមហ៊ុន",
   "Terms & Policy": "លក្ខខណ្ឌ និងគោលការណ៍",
   Pricing: "តម្លៃ",
@@ -27548,6 +27650,27 @@ const readSidebarCollapsed = () => {
     return false;
   }
 };
+// Sidebar groups the user opened or closed: { [group]: true = open }.
+const NAV_GROUPS_KEY = "cb_nav_groups";
+const readNavGroups = () => {
+  try {
+    const v = JSON.parse(localStorage.getItem(NAV_GROUPS_KEY));
+    if (v && typeof v === "object") return v;
+  } catch {
+    /* first visit */
+  }
+  return { Operations: true };
+};
+// Menu pages the user pinned to the top, kept per user in this browser.
+const navPinsKey = (user) => `cb_nav_pins:${user?.id || "me"}`;
+const readNavPins = (user) => {
+  try {
+    const v = JSON.parse(localStorage.getItem(navPinsKey(user)));
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+};
 const isDesktopViewport = () =>
   typeof window !== "undefined" &&
   window.matchMedia("(min-width: 1024px)").matches;
@@ -27557,6 +27680,106 @@ function Sidebar({ open, onClose, collapsed = false, onToggleCollapse }) {
   const { t } = useAdminPrefs();
   const { pathname } = useLocation();
   const todo = useAdminTodoCounts(!!user);
+  const chatUnread = useChatUnread(canOpenPath(user, "/customer-chat"));
+  const navCount = (item) =>
+    item.path === "/customer-chat"
+      ? chatUnread
+      : Number(todo[ADMIN_TODO_NAV[item.path]]) || 0;
+  const sections = NAV_SECTIONS.map((x) => ({
+    ...x,
+    items: navItemsOf(x, user),
+  })).filter((x) => x.items.length);
+  // A section with one page is a plain line, not a group to open.
+  const isGroup = (x) => !!x.icon && x.items.length > 1;
+  const [groups, setGroups] = useState(readNavGroups);
+  const openGroups = (patch) =>
+    setGroups((g) => {
+      if (Object.keys(patch).every((k) => !!g[k] === patch[k])) return g;
+      const next = { ...g, ...patch };
+      try {
+        localStorage.setItem(NAV_GROUPS_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  const groupNames = sections.filter(isGroup).map((x) => x.label);
+  const [pins, setPins] = useState(() => readNavPins(user));
+  useEffect(() => setPins(readNavPins(user)), [user?.id]);
+  // Only pages this user can open; a hidden one keeps its pin.
+  const pinned = pins
+    .map((path) =>
+      sections.flatMap((x) => x.items).find((x) => x.path === path),
+    )
+    .filter(Boolean);
+  const togglePin = (path) => {
+    const next = pins.includes(path)
+      ? pins.filter((x) => x !== path)
+      : [...pins, path];
+    setPins(next);
+    try {
+      localStorage.setItem(navPinsKey(user), JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  };
+  const navLine = (item) => {
+    const label = t(item.label);
+    const onTab = item.tabs?.some((x) => x.path === pathname);
+    const isPinned = pins.includes(item.path);
+    const pinLabel = t(isPinned ? "Unpin" : "Pin to top");
+    const canPin = item.path !== "/";
+    return (
+      <div key={item.path} className={`cbx-nav-row ${canPin ? "can-pin" : ""}`}>
+        <NavLink
+          to={item.path}
+          end={item.path === "/"}
+          onClick={onClose}
+          aria-label={label}
+          onMouseEnter={(e) => showTip(e, label)}
+          onMouseLeave={hideTip}
+          onFocus={(e) => showTip(e, label)}
+          onBlur={hideTip}
+          className={({ isActive }) =>
+            `cbx-nav-link ${isActive || onTab ? "is-active" : ""}`
+          }
+        >
+          <Icon
+            name={item.icon}
+            size={20}
+            strokeWidth={2}
+            className="shrink-0"
+          />
+          <span className="cbx-label truncate">{label}</span>
+          <NavFlag code={item.flag} />
+          <NavCountBadge n={navCount(item)} />
+        </NavLink>
+        {canPin && (
+          <button
+            type="button"
+            className="cbx-nav-pin"
+            title={pinLabel}
+            aria-label={`${pinLabel}: ${label}`}
+            onClick={() => togglePin(item.path)}
+          >
+            <Icon name={isPinned ? "PinOff" : "Pin"} size={15} />
+          </button>
+        )}
+      </div>
+    );
+  };
+  const allOpen = groupNames.every((k) => groups[k]);
+  // The group of the page being opened is always unfolded.
+  useEffect(() => {
+    const own = NAV_SECTIONS.find(
+      (x) =>
+        x.icon &&
+        navPagesOf(x).some(
+          (p) => pathname === p.path || pathname.startsWith(`${p.path}/`),
+        ),
+    );
+    if (own) openGroups({ [own.label]: true });
+  }, [pathname]);
   const systemSettings = useSystemSettings();
   const company = systemSettings.company || DEFAULT_SYSTEM_SETTINGS.company;
   const sidebarLogo = brandMarkSrc(company);
@@ -27630,55 +27853,86 @@ function Sidebar({ open, onClose, collapsed = false, onToggleCollapse }) {
         </div>
 
         <nav className="cb-nav-noscrollbar flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 space-y-4">
-          {NAV_SECTIONS.map((section, i) => {
-            const items = navItemsOf(section, user);
-            if (items.length === 0) return null;
+          {sections.map((section, i) => {
+            const group = isGroup(section);
+            const isOpen = !group || !!groups[section.label];
+            const waiting = isOpen
+              ? 0
+              : section.items.reduce((n, item) => n + navCount(item), 0);
+            const inside = section.items.some((x) =>
+              [x, ...(x.tabs || [])].some(
+                (p) =>
+                  p.path !== "/" &&
+                  (pathname === p.path || pathname.startsWith(`${p.path}/`)),
+              ),
+            );
             return (
-              <div key={i}>
-                {section.label ? (
-                  <>
-                    <div className="cbx-side-group px-3 mb-1.5">
-                      {t(section.label)}
-                    </div>
+              <React.Fragment key={section.label || i}>
+                {i === 1 && pinned.length > 0 && (
+                  <div className="cbx-nav-pinned">
                     <div className="cbx-side-rule" aria-hidden="true" />
-                  </>
-                ) : null}
-                <div className="space-y-0.5">
-                  {items.map((item) => {
-                    const label = t(item.label);
-                    const onTab = item.tabs?.some((x) => x.path === pathname);
-                    return (
-                      <NavLink
-                        key={item.path}
-                        to={item.path}
-                        end={item.path === "/"}
-                        onClick={onClose}
-                        aria-label={label}
-                        onMouseEnter={(e) => showTip(e, label)}
-                        onMouseLeave={hideTip}
-                        onFocus={(e) => showTip(e, label)}
-                        onBlur={hideTip}
-                        className={({ isActive }) =>
-                          `cbx-nav-link ${isActive || onTab ? "is-active" : ""}`
-                        }
-                      >
-                        <Icon
-                          name={item.icon}
-                          size={20}
-                          strokeWidth={2}
-                          className="shrink-0"
-                        />
-                        <span className="cbx-label truncate">{label}</span>
-                        <NavFlag code={item.flag} />
-                        {item.path === "/customer-chat" && <ChatNavBadge />}
-                        {ADMIN_TODO_NAV[item.path] && (
-                          <NavCountBadge n={todo[ADMIN_TODO_NAV[item.path]]} />
-                        )}
-                      </NavLink>
-                    );
-                  })}
+                    <div className="cbx-side-group">{t("Pinned")}</div>
+                    <div className="space-y-0.5">{pinned.map(navLine)}</div>
+                  </div>
+                )}
+                {i === 1 && (
+                  <div className="cbx-side-group cbx-nav-all">
+                    <span>{t("Menu")}</span>
+                    <button
+                      type="button"
+                      title={t(
+                        allOpen ? "Close all groups" : "Open all groups",
+                      )}
+                      aria-label={t(
+                        allOpen ? "Close all groups" : "Open all groups",
+                      )}
+                      onClick={() =>
+                        openGroups(
+                          Object.fromEntries(
+                            groupNames.map((k) => [k, !allOpen]),
+                          ),
+                        )
+                      }
+                    >
+                      <Icon
+                        name={allOpen ? "ChevronsDownUp" : "ChevronsUpDown"}
+                        size={16}
+                      />
+                    </button>
+                  </div>
+                )}
+                <div
+                  className={`cbx-nav-sec ${group ? "is-group" : ""} ${isOpen ? "" : "is-folded"}`}
+                >
+                  {section.label && (
+                    <div className="cbx-side-rule" aria-hidden="true" />
+                  )}
+                  {group && (
+                    <button
+                      type="button"
+                      className={`cbx-nav-head ${inside ? "has-page" : ""}`}
+                      aria-expanded={isOpen}
+                      onClick={() => openGroups({ [section.label]: !isOpen })}
+                    >
+                      <Icon
+                        name={section.icon}
+                        size={20}
+                        className="shrink-0"
+                      />
+                      <span className="truncate">{t(section.label)}</span>
+                      <NavCountBadge n={waiting} />
+                      <Icons.ChevronRight
+                        size={16}
+                        aria-hidden="true"
+                        className="cbx-side-chev"
+                      />
+                    </button>
+                  )}
+                  <div className="cbx-nav-items space-y-0.5">
+                    {section.items.map((item) => navLine(item))}
+                  </div>
                 </div>
-              </div>
+              </React.Fragment>
             );
           })}
         </nav>
@@ -34194,6 +34448,18 @@ function ListPage({
         )
       : [...airShownRows, ...pagedRowsBase];
 
+  // Tick rows to print their shipping invoices or move them together.
+  const bulkOn =
+    !!supabase && PKG_SERVER_PATHS.includes(path) && user?.role !== "Customer";
+  const tkBulk = useTkBulk({
+    path,
+    rows: bulkOn ? pagedRows : [],
+    onDone: () => {
+      refetchPackages?.();
+      refreshPkgPage();
+    },
+  });
+
   // Only warehouse/admin roles create TKs and outbound scans; Customer
   // Service, Customer and the rest get the list read-only.
   // Create needs the module's own "create" permission (Super Admin always).
@@ -34884,8 +35150,14 @@ function ListPage({
             onClose={() => setQuickCustomer(null)}
           />
         )}
+        {bulkOn && tkBulk.ui}
         <DataTable
-          columns={tableColumns || columns}
+          columns={
+            bulkOn
+              ? [tkBulk.col, ...(tableColumns || columns)]
+              : tableColumns || columns
+          }
+          rowClassName={bulkOn ? tkBulk.rowClassName : undefined}
           rows={pagedRows}
           rowKey={(r, i) => r.id || r.tk || i}
           loading={listLoading}
@@ -36126,6 +36398,7 @@ function useAirDashboardRows() {
 
 const AIR_STAGE_ICONS = {
   "Order Processing": "ClipboardList",
+  Purchased: "ShoppingCart",
   "In Transit": "Plane",
   "Received at Indonesia Warehouse": "PackageCheck",
   "Departed Indonesia Warehouse": "PlaneTakeoff",
@@ -36153,6 +36426,7 @@ function AirDashboardSection() {
   }
   const stageShort = {
     "Order Processing": "Order Processing",
+    Purchased: "Purchased",
     "In Transit": "In Transit",
     "Received at Indonesia Warehouse": "Received at Indonesia WH",
     "Departed Indonesia Warehouse": "Departed Indonesia WH",
@@ -38520,7 +38794,7 @@ function useAdminTodoCounts(enabled = true) {
   useRealtimeRefresh(enabled ? ADMIN_TODO_TABLES : [], adminTodoFetch, 800);
   return data || {};
 }
-// Sidebar path -> to-do count key (Customer Chat keeps its own ChatNavBadge).
+// Sidebar path -> to-do count key.
 const ADMIN_TODO_NAV = {
   "/cn-orders": "cnReady",
   "/air-shipments": "airBuy",
@@ -45609,7 +45883,6 @@ html.cb-admin-dark .shipment-detail-page .shipment-card .text-slate-400,html.cb-
 
 function PackageDetail() {
   const { tk } = useParams();
-  const [showShipInvoice, setShowShipInvoice] = useState(false);
   const [showRollbackFee, setShowRollbackFee] = useState(false);
   const { user } = useAuth();
   const {
@@ -46216,12 +46489,6 @@ function PackageDetail() {
                 className="flex items-center gap-1.5 bg-white border border-mist-200 text-sm font-medium text-ink-700 px-3 py-1.5 rounded-md hover:bg-mist-50"
               />
               <RequestShipPayControl pkg={data} stage={currentStage} />
-              {showShipInvoice && (
-                <ShipmentInvoiceModal
-                  pkg={data}
-                  onClose={() => setShowShipInvoice(false)}
-                />
-              )}
               {showRollbackFee && (
                 <RollbackShippingFeeModal
                   tks={[{ tk: data.tk, paid_amount: data.paid_amount }]}
@@ -46244,7 +46511,7 @@ function PackageDetail() {
                   <ChevronDown size={14} className="text-ink-600/50" />
                 </button>
                 {actionMenuOpen && (
-                  <div className="absolute right-0 mt-2 w-max min-w-[16rem] max-w-[90vw] overflow-hidden bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-50">
+                  <div className="cbx-act-menu absolute right-0 mt-2 w-max min-w-[16rem] max-w-[90vw] overflow-hidden bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-50">
                     {canAdvanceStatus && (
                       <button
                         type="button"
@@ -46287,19 +46554,6 @@ function PackageDetail() {
                       >
                         <Icons.Printer size={18} />
                         Print Label
-                      </button>
-                    )}
-                    {shippingFeeOf(data).state !== "none" && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActionMenuOpen(false);
-                          setShowShipInvoice(true);
-                        }}
-                        className="w-full flex items-center gap-3 whitespace-nowrap px-4 py-3 text-sm font-semibold text-slate-900 hover:bg-slate-50 text-left"
-                      >
-                        <Icons.Printer size={18} />
-                        Invoice
                       </button>
                     )}
                     {canRollbackShippingFee(user, data) && (
@@ -49667,6 +49921,12 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
 .jz-customer .jz-shop-action-bar>button.jz-pay-btn{height:52px;padding:0 6px;font-size:clamp(12.5px,3.9vw,15px);line-height:1.35;}
 .jz-customer button.jz-pay-btn,.jz-customer a.jz-pay-btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:48px;padding:0 12px;border-radius:14px;border:1.5px solid #111;background:transparent;box-shadow:none;color:#111;font-weight:600;font-size:15px;transition:transform .15s;}
 .jz-customer .jz-pay-btn:active{transform:scale(.98);}
+.jz-customer .jz-pay-btn:disabled,.jz-customer .jz-pay-btn[aria-disabled="true"]{opacity:.6;}
+.jz-customer button.jz-fail-note{position:fixed;z-index:260;top:calc(12px + env(safe-area-inset-top));left:12px;right:12px;max-width:460px;margin:0 auto;display:flex;align-items:center;gap:12px;padding:14px 16px;border:0;border-radius:16px;background:#C2410C;color:#fff;text-align:left;box-shadow:0 14px 34px -10px rgba(0,0,0,.45);animation:jz-low-in .26s cubic-bezier(.2,.8,.2,1),jz-scr-shake .5s .26s;}
+@keyframes jz-low-in{from{opacity:0;transform:translateY(-16px)}to{opacity:1;transform:none}}
+@keyframes jz-scr-shake{0%,100%{transform:none}15%{transform:translateX(-12px)}30%{transform:translateX(12px)}45%{transform:translateX(-9px)}60%{transform:translateX(9px)}75%{transform:translateX(-5px)}90%{transform:translateX(4px)}}
+.jz-customer .jz-scr-shake{animation:jz-scr-shake .5s;}
+@media (prefers-reduced-motion:reduce){.jz-customer button.jz-fail-note,.jz-customer .jz-scr-shake{animation:none;}}
 .jz-customer.cb-cust-dark button.jz-pay-btn,.jz-customer.cb-cust-dark a.jz-pay-btn{border-color:#FFD43B;color:#FFD43B;}
 .jz-customer .jz-sec-head+.jz-rows{margin-top:0;}
 .jz-customer .jz-rows{font-size:15px;}
@@ -50355,6 +50615,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
   };
   const AIR_KM = {
     "Order Processing": "កំពុងរៀបចំការបញ្ជាទិញ",
+    Purchased: "បានទិញហើយ",
     "In Transit": "កំពុងដឹកជញ្ជូន",
     "Received at Indonesia Warehouse": "ទទួលនៅឃ្លាំងឥណ្ឌូនេស៊ី",
     "Departed Indonesia Warehouse": "ចេញពីឃ្លាំងឥណ្ឌូនេស៊ី",
@@ -50394,6 +50655,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       "មកដល់ឃ្លាំងកម្ពុជា",
     ],
     Processing: ["Processing", "កំពុងរៀបចំ"],
+    Purchased: ["Purchased", "បានទិញហើយ"],
     Refund: ["Refund", "សងប្រាក់វិញ"],
     "Waiting Payment": ["Waiting Payment", "រង់ចាំបង់ប្រាក់"],
   };
@@ -50540,6 +50802,10 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     "Order Processing": [
       "Your air order is being processed",
       "ការបញ្ជាទិញផ្លូវអាកាសកំពុងដំណើរការ",
+    ],
+    Purchased: [
+      "Your air order has been purchased",
+      "ទំនិញរបស់អ្នកត្រូវបានទិញរួចហើយ",
     ],
     "In Transit": [
       "Your air goods are in transit",
@@ -50806,13 +51072,87 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       };
     }, [me?.id]);
     // Resolves true once the customer entered the right PIN, false on cancel.
-    const requestPin = (amount) =>
+    // needFunds: after the right PIN the wallet is checked too; resolves "low"
+    // when there is not enough money (the customer was already told).
+    const requestPin = (amount, needFunds = false) =>
       new Promise((resolve) => {
         if (!pinStatus || pinStatus.unavailable) return resolve(true);
-        setPinReq({ amount, resolve });
+        setPinReq({ amount, needFunds, resolve });
       });
     const pinCancelledMsg = () =>
       tr("Payment cancelled.", "បានបោះបង់ការបង់ប្រាក់។");
+    // Failed payment notice: drops from the top, above the PIN screen too.
+    const [failNote, setFailNote] = useState(null); // { title, text, at }
+    const showFail = (title, text) =>
+      setFailNote({ title, text, at: Date.now() });
+    const lowFundsMsg = () =>
+      tr(
+        "Your wallet balance is not enough.",
+        "សមតុល្យកាបូបរបស់អ្នកមិនគ្រប់គ្រាន់ទេ។",
+        "您的钱包余额不足。",
+      );
+    const showLowFunds = (need = 0) => {
+      const more =
+        need > 0.005 ? money(Math.ceil(need * 100 - 0.001) / 100) : "";
+      showFail(
+        tr("Insufficient balance", "លុយមិនគ្រប់គ្រាន់", "余额不足"),
+        more
+          ? tr(
+              `You need ${more} more. Please top up your wallet, then pay again.`,
+              `អ្នកខ្វះ ${more} ទៀត។ សូមបញ្ចូលលុយក្នុងកាបូប រួចបង់ម្តងទៀត។`,
+              `还差 ${more}，请充值后再付款。`,
+            )
+          : tr(
+              "Please top up your wallet, then pay again.",
+              "សូមបញ្ចូលលុយក្នុងកាបូប រួចបង់ម្តងទៀត។",
+              "请充值后再付款。",
+            ),
+      );
+      return lowFundsMsg();
+    };
+    // null = enough money (the server still checks again), otherwise the error.
+    // The balance is read again first, in case staff just topped it up.
+    const checkFunds = async (amount) => {
+      const due = Number(amount) || 0;
+      if (Number(wallet?.balance || 0) + 0.005 >= due) return null;
+      const bal = await loadWallet();
+      if (bal == null || bal + 0.005 >= due) return null;
+      return showLowFunds(due - bal);
+    };
+    // Text for the red line on order detail: the notice already said "not enough".
+    const payErrText = (err) => (err === lowFundsMsg() ? "" : err || "");
+    // Pay button on an order card: pays right there and tells the result.
+    const payNowRef = useRef(false);
+    const payNow = async (run) => {
+      if (payNowRef.current) return;
+      payNowRef.current = true;
+      try {
+        const err = await run();
+        if (!err)
+          say(tr("Payment successful", "ការបង់ប្រាក់ជោគជ័យ", "付款成功"));
+        else if (err !== lowFundsMsg() && err !== pinCancelledMsg()) {
+          emitCBToast(
+            "err",
+            tr("Payment failed", "ការបង់ប្រាក់បរាជ័យ", "付款失败"),
+            err,
+          );
+          refreshMoney();
+        }
+      } catch (_e) {
+        emitCBToast(
+          "err",
+          tr("Payment failed", "ការបង់ប្រាក់បរាជ័យ", "付款失败"),
+          tr(
+            "Please check your connection and try again.",
+            "សូមពិនិត្យអ៊ីនធឺណិត ហើយព្យាយាមម្តងទៀត។",
+            "请检查网络后重试。",
+          ),
+        );
+        refreshMoney();
+      } finally {
+        payNowRef.current = false;
+      }
+    };
     const pinMissingMsg = () =>
       tr(
         "Please enter your PIN to pay.",
@@ -51022,7 +51362,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       const { data, error } = await supabase.rpc("customer_wallet");
       if (error || !data) {
         setWalletReady(true);
-        return;
+        return null;
       }
       setWalletReady(true);
       setWallet({
@@ -51036,11 +51376,14 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               t.type === "cn_order_payment_cash"),
         ),
       });
+      return Number(data.balance) || 0;
     };
     const refreshMoney = () =>
       Promise.all([loadShips(), loadAirShips(), loadCnOrders(), loadWallet()]);
     const payShipping = async (tk, amount) => {
-      if (!(await requestPin(amount))) return pinCancelledMsg();
+      const pin = await requestPin(amount, true);
+      if (pin === "low") return lowFundsMsg();
+      if (!pin) return pinCancelledMsg();
       const { error } = await supabase.rpc("pay_shipping_fee", {
         p_tk: tk,
         p_method: "wallet",
@@ -51049,17 +51392,16 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         return /pin_required/i.test(error.message)
           ? pinMissingMsg()
           : /insufficient/i.test(error.message)
-            ? tr(
-                "Your wallet balance is not enough.",
-                "សមតុល្យកាបូបមិនគ្រប់គ្រាន់ទេ។",
-              )
+            ? showLowFunds()
             : error.message || tr("Payment failed.", "ការបង់ប្រាក់បរាជ័យ។");
       await refreshMoney();
       return null;
     };
     // Pays several shipping fees after a single PIN entry (Parse Link order detail).
     const payShippingMany = async (tks, amount) => {
-      if (!(await requestPin(amount))) return pinCancelledMsg();
+      const pin = await requestPin(amount, true);
+      if (pin === "low") return lowFundsMsg();
+      if (!pin) return pinCancelledMsg();
       for (const tk of tks) {
         const { error } = await supabase.rpc("pay_shipping_fee", {
           p_tk: tk,
@@ -51070,10 +51412,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           return /pin_required/i.test(error.message)
             ? pinMissingMsg()
             : /insufficient/i.test(error.message)
-              ? tr(
-                  "Your wallet balance is not enough.",
-                  "សមតុល្យកាបូបមិនគ្រប់គ្រាន់ទេ។",
-                )
+              ? showLowFunds()
               : error.message || tr("Payment failed.", "ការបង់ប្រាក់បរាជ័យ។");
         }
       }
@@ -51089,7 +51428,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           "Payment service is unavailable.",
           "សេវាបង់ប្រាក់មិនអាចប្រើបានទេ។",
         );
-      if (!(await requestPin(amount))) return pinCancelledMsg();
+      const pin = await requestPin(amount, true);
+      if (pin === "low") return lowFundsMsg();
+      if (!pin) return pinCancelledMsg();
       const { error } = await supabase.rpc("pay_cn_order_from_wallet", {
         p_order_id: orderId,
       });
@@ -51104,10 +51445,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                 "មុខងារបង់ប្រាក់តាម Wallet មិនទាន់បើកប្រើទេ។ សូមទាក់ទងបុគ្គលិកដើម្បីបញ្ចប់ការដំឡើង។",
               )
             : /insufficient/i.test(error.message || "")
-              ? tr(
-                  "Your wallet balance is not enough. Please contact staff to top up.",
-                  "សមតុល្យកាបូបមិនគ្រប់គ្រាន់ទេ។ សូមទាក់ទងបុគ្គលិកដើម្បីបញ្ចូលប្រាក់។",
-                )
+              ? showLowFunds()
               : /not awaiting payment|order status/i.test(error.message || "")
                 ? tr(
                     "This order is no longer awaiting payment. Refresh the page and try again.",
@@ -51124,7 +51462,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           "Payment service is unavailable.",
           "សេវាបង់ប្រាក់មិនអាចប្រើបានទេ។",
         );
-      if (!(await requestPin(amount))) return pinCancelledMsg();
+      const pin = await requestPin(amount, true);
+      if (pin === "low") return lowFundsMsg();
+      if (!pin) return pinCancelledMsg();
       const { error } = await supabase.rpc("pay_air_order_seen", {
         p_air_id: airId,
         p_amount: amount,
@@ -51139,10 +51479,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       return /pin_required/i.test(error.message || "")
         ? pinMissingMsg()
         : /insufficient/i.test(error.message || "")
-          ? tr(
-              "Your wallet balance is not enough. Please contact staff to top up.",
-              "សមតុល្យកាបូបមិនគ្រប់គ្រាន់ទេ។ សូមទាក់ទងបុគ្គលិកដើម្បីបញ្ចូលប្រាក់។",
-            )
+          ? showLowFunds()
           : /not awaiting payment/i.test(error.message || "")
             ? tr(
                 "This order is no longer awaiting payment. Refresh the page and try again.",
@@ -51157,7 +51494,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           "Payment service is unavailable.",
           "សេវាបង់ប្រាក់មិនអាចប្រើបានទេ។",
         );
-      if (!(await requestPin(amount))) return pinCancelledMsg();
+      const pin = await requestPin(amount, true);
+      if (pin === "low") return lowFundsMsg();
+      if (!pin) return pinCancelledMsg();
       const { error } = await supabase.rpc("pay_air_shipping_fee", {
         p_air_id: airId,
         p_method: "wallet",
@@ -51167,10 +51506,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       return /pin_required/i.test(error.message || "")
         ? pinMissingMsg()
         : /insufficient/i.test(error.message || "")
-          ? tr(
-              "Your wallet balance is not enough. Please contact staff to top up.",
-              "សមតុល្យកាបូបមិនគ្រប់គ្រាន់ទេ។ សូមទាក់ទងបុគ្គលិកដើម្បីបញ្ចូលប្រាក់។",
-            )
+          ? showLowFunds()
           : error.message || tr("Payment failed.", "ការបង់ប្រាក់បរាជ័យ។");
     };
     const loadAddrs = async () => {
@@ -52001,6 +52337,12 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       payCnOrder,
       payAirOrder,
       payAirShipping,
+      payNow,
+      payErrText,
+      checkFunds,
+      failNote,
+      setFailNote,
+      showFail,
       pinStatus,
       setPinStatus,
       pinReq,
@@ -52028,11 +52370,42 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           <style>{CUST_CLEAN_CSS}</style>
           {children}
           <PinLayer />
+          <FailNotice />
           {doneCard && (
             <SuccessCard {...doneCard} onClose={() => setDoneCard(null)} />
           )}
         </div>
       </Ctx.Provider>
+    );
+  }
+
+  // Wrong PIN / "Insufficient balance" notice at the top of the screen (tap to close).
+  function FailNotice() {
+    const { failNote, setFailNote } = useApp();
+    const at = failNote?.at;
+    useEffect(() => {
+      if (!at) return undefined;
+      const t = setTimeout(() => setFailNote(null), 5000);
+      return () => clearTimeout(t);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [at]);
+    if (!failNote) return null;
+    return (
+      <button
+        key={at}
+        type="button"
+        role="alert"
+        onClick={() => setFailNote(null)}
+        className="jz-fail-note"
+      >
+        <Icons.AlertTriangle size={24} strokeWidth={2.2} className="shrink-0" />
+        <span className="min-w-0">
+          <b className="block text-[16px] leading-snug">{failNote.title}</b>
+          <span className="mt-0.5 block text-[14px] leading-snug">
+            {failNote.text}
+          </span>
+        </span>
+      </button>
     );
   }
 
@@ -54388,7 +54761,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         "In Transit",
         "កំពុងដឹក",
         cnt((n) => n >= 0 && n <= 1) +
-          airCnt((i) => i >= 0 && i <= 3) +
+          airCnt((i) => i >= 0 && i <= 4) +
           cnCnt([
             "Order Processing",
             "Purchased",
@@ -54411,7 +54784,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         "Ready for Pickup",
         "ត្រៀមយក",
         cntShip(shipReady) +
-          airCnt((i) => i === 4) +
+          airCnt((i) => i === 5) +
           cnCnt(["Inbound Warehouse"]),
         "bg-orange-50 text-orange-500",
         Warehouse,
@@ -54849,8 +55222,10 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     feeLabel,
     amount,
     onOpen,
+    onPay,
   }) {
-    const { tr } = useApp();
+    const { tr, payNow } = useApp();
+    const [busy, setBusy] = useState(false);
     const shown = lines.slice(0, PAY_CARD_LINES);
     const more = lines.length - shown.length;
     const at = createdAt ? new Date(createdAt) : null;
@@ -54964,12 +55339,19 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         <button
           type="button"
           data-haptic
-          onClick={(e) => {
+          aria-disabled={busy}
+          aria-busy={busy}
+          onClick={async (e) => {
             e.stopPropagation();
-            onOpen && onOpen();
+            if (!onPay) return onOpen && onOpen();
+            if (busy) return;
+            setBusy(true);
+            await payNow(onPay);
+            setBusy(false);
           }}
           className="jz-pay-btn"
         >
+          {busy && <Icons.Loader2 size={18} className="animate-spin" />}
           {tr("Pay Now", "បង់ប្រាក់ឥឡូវនេះ", "立即付款")}
         </button>
       </Card>
@@ -55183,7 +55565,8 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
 
   // ---------- Shipments list ----------
   function Shipments() {
-    const { ships, airShips, tr, shipsReady, refreshMoney } = useApp();
+    const { ships, airShips, tr, shipsReady, refreshMoney, payShipping } =
+      useApp();
     useQuietRefreshOnOpen(refreshMoney);
     const nav = useNavigate();
     const feat = useCustomerFeatures();
@@ -55365,6 +55748,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                           dateLabel: tr("Shipped", "ថ្ងៃផ្ញើ"),
                           feeLabel: tr("Shipping fee", "ថ្លៃដឹក", "运费"),
                           amount: money(s.fee?.due),
+                          onPay: () => payShipping(s.tk, s.fee.due),
                         }}
                       />
                     </div>
@@ -58082,8 +58466,16 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
 
   function CustomerAirShipments() {
     const feat = useCustomerFeatures();
-    const { airShips, loading, tr, lang, loadAirShips, refreshMoney } =
-      useApp();
+    const {
+      airShips,
+      loading,
+      tr,
+      lang,
+      loadAirShips,
+      refreshMoney,
+      payAirOrder,
+      payAirShipping,
+    } = useApp();
     useQuietRefreshOnOpen(refreshMoney);
     const nav = useNavigate();
     const [t, setT] = useState("All");
@@ -58096,6 +58488,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       ["Checking Stock", AIR_CHECKING_STOCK],
       ["Waiting Payment", AIR_WAITING_PAYMENT],
       ["Processing", "Order Processing"],
+      ["Purchased", "Purchased"],
       ["In Transit", "In Transit"],
       ["Received at Indonesia Warehouse", "Received at Indonesia Warehouse"],
       ["Departed Indonesia Warehouse", "Departed Indonesia Warehouse"],
@@ -58145,7 +58538,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       );
     const airWaitPay = (r) => airDisplayStatus(r) === AIR_WAITING_PAYMENT;
     const airNeeds = (r) => airWaitPay(r) || inTab(r, "__to_pay");
-    // Waiting payment + the 6 AIR stages = 7 steps.
+    // Waiting payment + the 7 AIR stages = 8 steps.
     const airStep = (r) => {
       const shown = airDisplayStatus(r);
       if (shown === AIR_WAITING_PAYMENT || shown === AIR_CHECKING_STOCK)
@@ -58324,7 +58717,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                               <AirCustomerBadge status={airDisplayStatus(r)} />
                             }
                             step={airStep(r)}
-                            total={7}
+                            total={8}
                             finished={
                               canonicalAirStatus(r.status) === "Complete Order"
                             }
@@ -58377,6 +58770,10 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                                 ? tr("Total to pay", "សរុបត្រូវបង់", "应付总额")
                                 : tr("Shipping fee", "ថ្លៃដឹក", "运费"),
                               amount: money(wait ? airOutstanding(r) : shipDue),
+                              onPay: () =>
+                                wait
+                                  ? payAirOrder(r.id, airOutstanding(r))
+                                  : payAirShipping(r.id, shipDue),
                             }}
                           />
                         </div>
@@ -58412,6 +58809,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
   const isWeakPin = (p) =>
     /^(\d)\1{3}$/.test(p) || ["1234", "4321", "0123", "3210"].includes(p);
 
+  // Returned by onSubmit when the reason is already shown in the top notice.
+  const PIN_FAIL_SHOWN = "pin-fail-shown";
+
   // Full-screen keypad. onSubmit(pin) returns an error string (shake + clear)
   // or null (success / go to next step).
   function PinPad({
@@ -58423,13 +58823,24 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
     cancelLabel,
     onBio = null,
     bioBusy = false,
+    failed = false,
   }) {
     const [val, setVal] = useState("");
     const [err, setErr] = useState("");
     const [busy, setBusy] = useState(false);
     const [shake, setShake] = useState(false);
+    // The screen shakes together with a failed payment notice.
+    useEffect(() => {
+      if (!failed) return undefined;
+      setShake(true);
+      try {
+        hapticPulse(45);
+      } catch {}
+      const t = setTimeout(() => setShake(false), 520);
+      return () => clearTimeout(t);
+    }, [failed]);
     const press = async (d) => {
-      if (busy || val.length >= PIN_LEN) return;
+      if (busy || failed || val.length >= PIN_LEN) return;
       const next = val + d;
       setVal(next);
       setErr("");
@@ -58439,9 +58850,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       setBusy(false);
       setVal("");
       if (e) {
-        setErr(e);
+        setErr(e === PIN_FAIL_SHOWN ? "" : e);
         setShake(true);
-        setTimeout(() => setShake(false), 420);
+        setTimeout(() => setShake(false), 520);
         try {
           hapticPulse(45);
         } catch {}
@@ -58455,8 +58866,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         className="fixed inset-0 z-[200] flex flex-col items-center bg-slate-900/95 text-white backdrop-blur-xl"
         style={{ fontFamily: "inherit" }}
       >
-        <style>{`@keyframes jzPinShake{0%,100%{transform:translateX(0)}20%{transform:translateX(-10px)}40%{transform:translateX(10px)}60%{transform:translateX(-7px)}80%{transform:translateX(7px)}}`}</style>
-        <div className="flex w-full max-w-md items-center justify-start px-5 pt-[max(1.25rem,env(safe-area-inset-top))]">
+        <div
+          className={`flex w-full max-w-md items-center justify-start px-5 pt-[max(1.25rem,env(safe-area-inset-top))] ${shake ? "jz-scr-shake" : ""}`}
+        >
           {onCancel && (
             <button
               type="button"
@@ -58468,7 +58880,9 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
             </button>
           )}
         </div>
-        <div className="flex w-full max-w-md flex-1 flex-col items-center justify-center px-6 pb-8">
+        <div
+          className={`flex w-full max-w-md flex-1 flex-col items-center justify-center px-6 pb-8 ${shake ? "jz-scr-shake" : ""}`}
+        >
           <div className="grid h-[88px] w-[88px] place-items-center rounded-full bg-white">
             <Icons.Lock
               size={38}
@@ -58485,10 +58899,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           {hint && (
             <p className="mt-1 text-center text-[13px] text-white/60">{hint}</p>
           )}
-          <div
-            className="mt-6 flex gap-4"
-            style={shake ? { animation: "jzPinShake .4s" } : undefined}
-          >
+          <div className="mt-6 flex gap-4">
             {Array.from({ length: PIN_LEN }).map((_, i) => (
               <span
                 key={i}
@@ -58553,7 +58964,17 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
   // Payment approval: Face ID / fingerprint first (when turned on for this
   // device), PIN pad as the fallback; the scan button on the pad retries.
   function PayPinPrompt() {
-    const { me, pinReq, setPinReq, setPinStatus, tr } = useApp();
+    const {
+      me,
+      pinReq,
+      setPinReq,
+      setPinStatus,
+      tr,
+      checkFunds,
+      showFail,
+      setFailNote,
+    } = useApp();
+    const [low, setLow] = useState(false);
     const uid = me?.id || "";
     const bioOn = !!uid && bioSupported() && !!bioLocalGet(uid);
     const [bioBusy, setBioBusy] = useState(false);
@@ -58565,6 +58986,18 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       doneRef.current = true;
       pinReq.resolve(ok);
       setPinReq(null);
+    };
+    // Right PIN / Face ID: now check the money. Not enough = notice + shake,
+    // then the PIN screen closes by itself.
+    const approve = async () => {
+      const err = pinReq.needFunds ? await checkFunds(pinReq.amount) : null;
+      if (!err) {
+        setFailNote(null);
+        return finish(true);
+      }
+      setLow(true);
+      await new Promise((r) => setTimeout(r, 1800));
+      finish("low");
     };
     const failText = tr(
       "Face ID / fingerprint did not work. Enter your PIN, or tap the scan button to try again.",
@@ -58592,7 +59025,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
           return;
         }
         const r = await bioAssert(o);
-        if (r?.ok) return finish(true);
+        if (r?.ok) return await approve();
         if (r?.error === "pin_locked")
           setBioHint(pinErrText({ error: "pin_locked" }, tr));
         else if (r?.error === "pin_not_set") {
@@ -58619,14 +59052,14 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         cancelLabel={tr("Cancel", "បោះបង់")}
         onBio={bioOn ? runBio : null}
         bioBusy={bioBusy}
+        failed={low}
         onCancel={() => finish(false)}
         onSubmit={async (pin) => {
           const { data, error } = await supabase.rpc("customer_pin_verify", {
             p_pin: pin,
           });
-          if (error) return pinErrText(null, tr);
-          if (data?.ok) {
-            finish(true);
+          if (data?.ok && !error) {
+            await approve();
             return null;
           }
           if (data?.error === "pin_not_set") {
@@ -58634,7 +59067,21 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
             finish(false);
             return null;
           }
-          return pinErrText(data, tr);
+          if (!error && data?.error === "wrong_pin")
+            showFail(
+              tr("Wrong PIN", "PIN មិនត្រឹមត្រូវ", "PIN 错误"),
+              tr(
+                `${data.attempts_left} attempt(s) left. Please try again.`,
+                `នៅសល់ ${data.attempts_left} ដង។ សូមព្យាយាមម្តងទៀត។`,
+                `还可尝试 ${data.attempts_left} 次，请重试。`,
+              ),
+            );
+          else
+            showFail(
+              tr("PIN not accepted", "PIN មិនអាចប្រើបាន", "PIN 验证失败"),
+              pinErrText(error ? null : data, tr),
+            );
+          return PIN_FAIL_SHOWN;
         }}
       />
     );
@@ -59447,7 +59894,8 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
 
   function Detail() {
     const { tk } = useParams();
-    const { me, ships, wallet, payShipping, say, tr, branches } = useApp();
+    const { me, ships, wallet, payShipping, payErrText, say, tr, branches } =
+      useApp();
     const feat = useCustomerFeatures();
     const nav = useNavigate();
     const s = ships.find((x) => x.tk === tk);
@@ -59790,13 +60238,13 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                 className="jz-pay-btn"
                 data-haptic
                 loading={paying}
-                disabled={paying || !canPayShip}
+                disabled={paying}
                 onClick={async () => {
                   setPaying(true);
                   setPayErr("");
                   const err = await payShipping(s.tk, s.fee.due);
                   setPaying(false);
-                  if (err) return setPayErr(err);
+                  if (err) return setPayErr(payErrText(err));
                   say(tr("Payment successful", "ការបង់ប្រាក់ជោគជ័យ"));
                 }}
               >
@@ -59822,6 +60270,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       wallet,
       payAirOrder,
       payAirShipping,
+      payErrText,
       me,
       branches,
     } = useApp();
@@ -60075,7 +60524,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                 <OrderStatusHero
                   label={airTx(lang, shown)}
                   step={st}
-                  total={7}
+                  total={8}
                   finished={canonicalAirStatus(row.status) === "Complete Order"}
                   note={
                     row.stock_check === "out"
@@ -60357,6 +60806,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                 refundReason={row.refund_reason}
                 cancelled={airIsCancelled(row)}
                 createdAt={row.created_at}
+                row={row}
                 tr={tr}
                 lab={(x) => airTx(lang, x)}
                 fmt={fmtDateTime}
@@ -60487,19 +60937,21 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               className="jz-pay-btn"
               data-haptic
               loading={payBusy}
-              disabled={payBusy || !shipCanPay}
+              disabled={payBusy}
               onClick={async () => {
                 setPayBusy(true);
                 setPayError("");
                 const err = await payAirShipping(row.id, shipDue);
                 setPayBusy(false);
                 if (err) {
-                  setPayError(err);
-                  emitCBToast(
-                    "err",
-                    tr("Payment failed", "ការបង់ប្រាក់បរាជ័យ"),
-                    err,
-                  );
+                  const msg = payErrText(err);
+                  setPayError(msg);
+                  if (msg)
+                    emitCBToast(
+                      "err",
+                      tr("Payment failed", "ការបង់ប្រាក់បរាជ័យ"),
+                      msg,
+                    );
                   return;
                 }
                 setPayNonce((n) => n + 1);
@@ -60520,14 +60972,14 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               className="jz-pay-btn"
               data-haptic
               loading={payBusy}
-              disabled={payBusy || !walletCanPay}
+              disabled={payBusy}
               onClick={async () => {
                 setPayBusy(true);
                 setPayError("");
                 const err = await payAirOrder(row.id, outstanding);
                 setPayBusy(false);
                 setPayNonce((n) => n + 1); // also after an error: the price may have changed
-                if (err) setPayError(err);
+                if (err) setPayError(payErrText(err));
               }}
             >
               <Icons.Wallet size={18} />
@@ -62827,7 +63279,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         tr("Collected", "បានទទួលរួច"),
         "bg-emerald-50 text-emerald-700",
       ],
-      Cancelled: [tr("Cancelled", "បានលុបចោល"), "bg-slate-100 text-slate-500"],
+      Cancelled: [tr("Cancelled", "បានលុបចោល"), CANCELLED_TONE],
     };
     const friendly = (m = "") =>
       /not enough points/i.test(m)
@@ -67031,6 +67483,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       cnReady,
       loadCnOrders,
       refreshMoney,
+      payCnOrder,
     } = useApp();
     useQuietRefreshOnOpen(refreshMoney);
     const nav = useNavigate();
@@ -67303,6 +67756,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                                 "应付总额",
                               ),
                               amount: money(due),
+                              onPay: () => payCnOrder(r.id, due),
                             }}
                           />
                         </div>
@@ -67331,6 +67785,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       wallet,
       payCnOrder,
       payShipping,
+      payErrText,
       payShippingMany,
       branches,
     } = useApp();
@@ -67582,21 +68037,13 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
 
     async function confirmCnWalletPayment() {
       if (!row?.id || !waitingPayment || walletPayBusy) return;
-      if (!walletCanPay) {
-        const message = tr(
-          "Your wallet balance is not enough. Please contact staff to top up.",
-          "សមតុល្យ Wallet មិនគ្រប់គ្រាន់ទេ។ សូមទាក់ទងបុគ្គលិកដើម្បីបញ្ចូលប្រាក់។",
-        );
-        setWalletPayError(message);
-        throw new Error(message);
-      }
       setWalletPayBusy(true);
       setWalletPayError("");
       try {
         const error = await payCnOrder(row.id, cnOutstanding);
         if (error) {
-          setWalletPayError(error);
-          throw new Error(error);
+          setWalletPayError(payErrText(error));
+          return;
         }
         setWalletPayConfirm(false);
         await load();
@@ -67614,7 +68061,6 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
       (n, r) => n + Number(r.fee.due || 0),
       0,
     );
-    const feesCanPay = Number(wallet?.balance || 0) + 0.005 >= payableFeesTotal;
     async function confirmAllShippingPayments() {
       if (shipPayBusy || !payableFees.length) return;
       setShipPayBusy(true);
@@ -67624,7 +68070,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
         payableFeesTotal,
       );
       setShipPayBusy(false);
-      if (error) return setShipPayError(error);
+      if (error) return setShipPayError(payErrText(error));
       await load();
     }
 
@@ -68163,7 +68609,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
               className="jz-pay-btn"
               data-haptic
               loading={walletPayBusy}
-              disabled={walletPayBusy || !walletCanPay}
+              disabled={walletPayBusy}
               onClick={async () => {
                 setWalletPayError("");
                 try {
@@ -68195,7 +68641,7 @@ html body .jz-customer:not(.cb-cust-dark){--jz-c-page:#f5f5f5;--jz-c-text:#18181
                 className="jz-pay-btn"
                 data-haptic
                 loading={shipPayBusy}
-                disabled={shipPayBusy || !feesCanPay}
+                disabled={shipPayBusy}
                 onClick={confirmAllShippingPayments}
               >
                 <Icons.Wallet size={18} />
@@ -71346,16 +71792,6 @@ function ChatBroadcastModal({ onClose, tr }) {
         </div>
       )}
     </ChatModal>
-  );
-}
-
-function ChatNavBadge() {
-  const n = useChatUnread(true);
-  if (!n) return null;
-  return (
-    <span className="ml-auto grid h-5 min-w-5 place-items-center rounded-full bg-red-500 px-1.5 text-[11px] font-bold text-white">
-      {n > 99 ? "99+" : n}
-    </span>
   );
 }
 
@@ -74779,6 +75215,7 @@ function GlobalToastHost() {
 // ============================================================
 const AIR_ORDER_STATUS_FLOW = [
   "Order Processing",
+  "Purchased",
   "In Transit",
   "Received at Indonesia Warehouse",
   "Departed Indonesia Warehouse",
@@ -74820,6 +75257,7 @@ function airStatusTone(status) {
     return cnStatusTone("Waiting Order Payment");
   if (status === AIR_CHECKING_STOCK) return cnStatusTone("Order Processing");
   if (status === "Order Processing") return cnStatusTone("Order Processing");
+  if (status === "Purchased") return cnStatusTone("Purchased");
   if (status === "In Transit") return cnStatusTone("Intransit");
   if (status === "Received at Indonesia Warehouse")
     return CUSTOMER_STAGE_TONE["Inbound Origin"];
@@ -74829,7 +75267,7 @@ function airStatusTone(status) {
     return CUSTOMER_STAGE_TONE["Arrive Destination"];
   if (status === "Complete Order") return CUSTOMER_STAGE_TONE.Completed;
   if (status === AIR_ORDER_TERMINAL) return "bg-red-600 text-white";
-  if (status === "Cancelled") return "bg-slate-600 text-white";
+  if (status === "Cancelled") return CANCELLED_TONE;
   return "bg-slate-100 text-slate-600";
 }
 function airStatusCanAdvance(status) {
@@ -74848,6 +75286,13 @@ function airNextStatus(status) {
 // Processing"; while money is still owed the order shows "Waiting Order
 // Payment" and cannot move to In Transit (the database enforces it too).
 const AIR_WAITING_PAYMENT = "Waiting Order Payment";
+// Label of the "advance" button / modal title for the next AIR stage.
+const airAdvanceLabel = (next) =>
+  next === "Purchased"
+    ? "Mark as Purchased"
+    : next === "Complete Order"
+      ? "Complete Order"
+      : `Update (${next || "—"})`;
 function airOutstanding(r) {
   return Math.max(
     0,
@@ -74991,6 +75436,7 @@ const AIR_PKG_GROUPS = [
     icon: Icons.Clock,
     stages: [
       "Order Processing",
+      "Purchased",
       "In Transit",
       "Received at Indonesia Warehouse",
     ],
@@ -75217,18 +75663,19 @@ function AirStatusTimeline({
   status,
   history = [],
   refundReason = "",
-  // The order row: orders with payment tracking get a first
-  // "Waiting Order Payment" step, like Parse Link orders.
+  // The order row. Until it is paid no step is reached: the tracking starts
+  // at Order Processing, when the customer pays.
   row = null,
   // Optional: the customer portal passes these to render one language.
   tr = (en) => en,
-  lab = adminStageName,
+  lab = historyStageName,
   fmt = formatDbTimestamp,
   // Admin only: show who made each step (" · staff email"), like Parse Link.
   showBy = false,
   cancelled,
   createdAt,
 }) {
+  const payerLabel = usePayerLabel(showBy ? row : null);
   const normalizedStatus = canonicalAirStatus(status);
   const isCancelled = cancelled ?? airIsCancelled(row);
   const refundEntry = [...history]
@@ -75240,11 +75687,7 @@ function AirStatusTimeline({
   const payTracked = !!row?.payment_status;
   const waiting = payTracked && (airNeedsPayment(row) || airStockChecking(row));
   // Cancelled before payment: only "Waiting Order Payment" -> Cancelled.
-  const flow = isCancelled
-    ? [AIR_WAITING_PAYMENT]
-    : payTracked
-      ? [AIR_WAITING_PAYMENT, ...AIR_ORDER_STATUS_FLOW]
-      : AIR_ORDER_STATUS_FLOW;
+  const flow = isCancelled ? [AIR_WAITING_PAYMENT] : AIR_ORDER_STATUS_FLOW;
   const sortedHistory = [...history].sort(
     (a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0),
   );
@@ -75256,8 +75699,8 @@ function AirStatusTimeline({
       : isComplete
         ? flow.length
         : waiting
-          ? 0
-          : airStatusIndex(normalizedStatus) + (payTracked ? 1 : 0);
+          ? -1
+          : airStatusIndex(normalizedStatus);
   return (
     <div
       className="space-y-1"
@@ -75267,7 +75710,7 @@ function AirStatusTimeline({
       {flow.map((label, i) => {
         const done = current > i;
         const active = current === i;
-        // Waiting step = when the order was created. Order Processing (for a
+        // Waiting step (cancelled orders) = when it was created. Order Processing (for a
         // paid order) = when it was paid. A step not reached yet shows no time.
         const h =
           label === AIR_WAITING_PAYMENT
@@ -75282,7 +75725,7 @@ function AirStatusTimeline({
                   ? {
                       created_at: row.paid_at,
                       created_by:
-                        row.payment_received_by ||
+                        payerLabel(orderPayer(row, history)) ||
                         [...sortedHistory]
                           .reverse()
                           .find((x) => canonicalAirStatus(x.status) === label)
@@ -75327,7 +75770,9 @@ function AirStatusTimeline({
                     ? tr("Completed", "បានបញ្ចប់")
                     : active
                       ? tr("Current status", "ស្ថានភាពបច្ចុប្បន្ន")
-                      : tr("Pending", "កំពុងរង់ចាំ")}
+                      : showBy
+                        ? ""
+                        : tr("Pending", "កំពុងរង់ចាំ")}
               </p>
             </div>
           </div>
@@ -78125,6 +78570,7 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
   const [note, setNote] = useState("");
   const [next, setNext] = useState("");
   const [kg, setKg] = useState("");
+  const [shopNo, setShopNo] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -78132,6 +78578,7 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
       setNext(airNextStatus(row.status) || "");
       setTk(row.tk || "");
       setKg(row.weight_kg != null ? String(Number(row.weight_kg)) : "");
+      setShopNo(row.shop_order_id || "");
       setNote("");
       setError("");
       setBusy(false);
@@ -78139,6 +78586,7 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
   }, [open, row]);
   if (!open || !row) return null;
   const needsTk = next === "In Transit";
+  const isBuy = next === "Purchased";
   // Weight form: both warehouse steps (optional, can be skipped).
   const needsKg = airWeighStep(next) && !(Number(row.ship_paid_usd) > 0);
   const kgFee = needsKg ? airShipFeePreview(kg, row.customer_id) : null;
@@ -78179,6 +78627,7 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
           tk: needsTk ? tk.trim() || row.tk || null : row.tk || null,
           updated_at: new Date().toISOString(),
           updated_by: by,
+          ...(isBuy ? { shop_order_id: shopNo.trim() || null } : {}),
         };
       if (supabase && !String(row.id).startsWith("air-local-")) {
         const { data, error } = await supabase
@@ -78218,9 +78667,7 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
   }
   return (
     <CnModalShell
-      title={
-        next === "Complete Order" ? "Complete Order" : `Update (${next || "—"})`
-      }
+      title={airAdvanceLabel(next)}
       maxW="max-w-2xl"
       onClose={onClose}
       onSubmit={submit}
@@ -78243,7 +78690,7 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
               ) : (
                 <Icons.Save size={15} />
               )}
-              {busy ? "Saving…" : "Update"}
+              {busy ? "Saving…" : isBuy ? "Mark as Purchased" : "Update"}
             </button>
             <button
               type="button"
@@ -78258,7 +78705,19 @@ function AirStatusUpdateModal({ open, row, onClose, onSaved }) {
       }
     >
       <div>
-        {needsTk ? (
+        {isBuy ? (
+          <>
+            <label className="block text-base text-slate-900 mb-2">
+              Shop Order ID (optional)
+            </label>
+            <input
+              autoFocus
+              className="w-full h-12 bg-white border border-slate-300 rounded-lg px-3.5 text-base outline-none transition-colors focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+              value={shopNo}
+              onChange={(e) => setShopNo(e.target.value)}
+            />
+          </>
+        ) : needsTk ? (
           <>
             <label className="block text-base text-slate-900 mb-2">
               Tracking Numbers<span className="text-red-500">*</span>
@@ -79496,6 +79955,12 @@ const AIR_QUICK_DEFS = [
       !airNeedsPayment(r),
   },
   {
+    key: "purchased",
+    label: "Purchased",
+    color: "text-pink-600",
+    test: (r) => canonicalAirStatus(r.status) === "Purchased",
+  },
+  {
     key: "transit",
     label: "In Transit",
     color: "text-sky-700",
@@ -79524,6 +79989,7 @@ const AIR_STAT_ICONS = {
   "Checking Stock": "PackageSearch",
   "Need Payment": "Wallet",
   "Order Processing": "Clock",
+  Purchased: "ShoppingCart",
   "In Transit": "Truck",
   "In Indonesia": "Globe",
   "In Cambodia": "Warehouse",
@@ -79539,8 +80005,7 @@ function AirShipmentsPage() {
   const { user } = useAuth();
   const canCreate = hasPermission(user, "air_order.create");
   const canBulk = hasPermission(user, "air_order.process");
-  const [bulkSel, setBulkSel] = useState(() => new Map());
-  const [bulkOpen, setBulkOpen] = useState(false);
+  const company = useSystemSettings()?.company;
   const [rows, setRows] = useState(() =>
     supabase ? [] : airOrderLocalRows().map(normalizeAirRow),
   );
@@ -79830,16 +80295,6 @@ function AirShipmentsPage() {
         ),
     },
     {
-      key: "payment",
-      label: "Payment",
-      render: (r) =>
-        r.payment_status ? (
-          <CnPaymentBadge status={r.payment_status} />
-        ) : (
-          <span className="text-ink-600/40">—</span>
-        ),
-    },
-    {
       key: "status",
       label: "Status",
       render: (r) => <AirStatusBadge status={airDisplayStatus(r)} />,
@@ -79856,6 +80311,21 @@ function AirShipmentsPage() {
       render: (r) => <CreatedAtCell iso={r.updated_at} />,
     },
   ];
+  const bulk = useBulkSelect({
+    rows: paged,
+    labelOf: (r) => `${r.order_id || "—"} · ${r.customer || ""}`,
+    print: (list) => orderBulkInvoiceHtml(list, { user, company, air: true }),
+    move: canBulk
+      ? {
+          label: "Complete Order",
+          title: "Complete AIR Orders",
+          check: airBulkCheck,
+          run: (r) => airBulkComplete(r, user?.email || cnBy(user)),
+        }
+      : null,
+    onDone: load,
+  });
+
   return (
     <div className="space-y-5">
       <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -79864,8 +80334,8 @@ function AirShipmentsPage() {
             AIR Indonesia Orders
           </h1>
           <p className="text-sm text-ink-600/55 mt-0.5">
-            Air orders from Indonesia: Order Processing → In Transit → Indonesia
-            Warehouse → Cambodia Warehouse.
+            Air orders from Indonesia: Order Processing → Purchased → In Transit
+            → Indonesia Warehouse → Cambodia Warehouse.
           </p>
         </div>
         {canCreate && (
@@ -79895,6 +80365,7 @@ function AirShipmentsPage() {
           const StatIcon = Icons[AIR_STAT_ICONS[label]];
           const accent =
             (/(red|rose)/.test(color) && "#dc2626") ||
+            (/pink/.test(color) && "#db2777") ||
             (/sky/.test(color) && "#0284c7") ||
             (/violet|purple/.test(color) && "#7c3aed") ||
             (/emerald|green|teal/.test(color) && "#059669") ||
@@ -80048,33 +80519,13 @@ function AirShipmentsPage() {
             </button>
           </div>
         </div>
-        {canBulk && bulkSel.size > 0 && (
-          <BulkSelectBar
-            count={bulkSel.size}
-            onClear={() => setBulkSel(new Map())}
-            onAction={() => setBulkOpen(true)}
-            actionLabel="Complete Order"
-          />
-        )}
+        {bulk.ui}
         <DataTable
           caption="AIR Indonesia orders"
-          columns={
-            canBulk
-              ? [
-                  bulkSelectCol(
-                    paged,
-                    bulkSel,
-                    setBulkSel,
-                    airBulkCanPick,
-                    "Only orders at Cambodia warehouse can be completed together",
-                  ),
-                  ...airOrderCols,
-                ]
-              : airOrderCols
-          }
+          columns={[bulk.col, ...airOrderCols]}
           rows={paged}
           rowKey={(r) => r.id}
-          rowClassName={bulkRowCls(bulkSel)}
+          rowClassName={bulk.rowClassName}
           loading={loading || softSpin}
           skeletonRows={Math.min(pageSize, 8)}
           onRowClick={(r, e) => openRow(e, detailHref(r))}
@@ -80110,21 +80561,6 @@ function AirShipmentsPage() {
           open={createOpen}
           onClose={() => setCreateOpen(false)}
           onSaved={() => load()}
-        />
-      )}
-      {bulkOpen && (
-        <BulkRunModal
-          title="Complete AIR Orders"
-          runLabel="Complete Order"
-          rows={[...bulkSel.values()]}
-          labelOf={(r) => `${r.order_id || "—"} · ${r.customer || ""}`}
-          check={airBulkCheck}
-          run={(r) => airBulkComplete(r, user?.email || cnBy(user))}
-          onClose={() => setBulkOpen(false)}
-          onDone={() => {
-            setBulkSel(new Map());
-            load();
-          }}
         />
       )}
     </div>
@@ -80614,7 +81050,6 @@ function AirShipmentDetailPage() {
   const [rollbackOpen, setRollbackOpen] = useState(false);
   const canRollback = hasPermission(user, "support.rollback");
   const [productOpen, setProductOpen] = useState(false);
-  const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const [whOpen, setWhOpen] = useState(false);
@@ -81097,12 +81532,12 @@ function AirShipmentDetailPage() {
                 >
                   {next === "Complete Order" ? (
                     <CircleCheck size={16} />
+                  ) : next === "Purchased" ? (
+                    <Icons.ShoppingCart size={16} />
                   ) : (
                     <Icons.Plane size={16} />
                   )}
-                  {next === "Complete Order"
-                    ? "Complete Order"
-                    : `Update (${next})`}
+                  {airAdvanceLabel(next)}
                 </button>
               )}
             <HistoryMenu
@@ -81133,16 +81568,8 @@ function AirShipmentDetailPage() {
                   />
                   <div
                     role="menu"
-                    className="absolute right-0 top-11 z-40 w-max min-w-[16rem] max-w-[92vw] overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
+                    className="cbx-act-menu absolute right-0 top-11 z-40 w-max min-w-[16rem] max-w-[92vw] overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-xl"
                   >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={pick(() => setInvoiceOpen(true))}
-                      className={menuItemCls}
-                    >
-                      <Icons.Printer size={18} /> Invoice
-                    </button>
                     {canEdit && !terminal && (
                       <button
                         type="button"
@@ -81237,7 +81664,9 @@ function AirShipmentDetailPage() {
                       </button>
                     )}
                     {(((canRefund || canEdit) &&
-                      ["Order Processing", "In Transit"].includes(status)) ||
+                      ["Order Processing", "Purchased", "In Transit"].includes(
+                        status,
+                      )) ||
                       canDelete) && (
                       <div className="border-t border-slate-100" />
                     )}
@@ -81257,6 +81686,7 @@ function AirShipmentDetailPage() {
                     {canRefund &&
                       ((status === "Order Processing" &&
                         Number(row.amount_paid_usd) > 0) ||
+                        status === "Purchased" ||
                         status === "In Transit") && (
                         <button
                           type="button"
@@ -81716,7 +82146,12 @@ function AirShipmentDetailPage() {
       {historyOpen && (
         <CnHistoryModal
           history={history}
-          status={adminStageName(shownStatus)}
+          row={row}
+          status={
+            airNeedsPayment(row) || airStockChecking(row)
+              ? null
+              : historyStageName(shownStatus)
+          }
           onClose={() => setHistoryOpen(false)}
           timeline={
             <AirStatusTimeline
@@ -81728,9 +82163,6 @@ function AirShipmentDetailPage() {
             />
           }
         />
-      )}
-      {invoiceOpen && (
-        <AirInvoiceModal row={row} onClose={() => setInvoiceOpen(false)} />
       )}
       {row.customer_id &&
         [
@@ -82326,6 +82758,7 @@ function cnStatusTone(status) {
   }
 }
 function cnPaymentTone(p) {
+  if (p === "Cancelled") return CANCELLED_TONE;
   return p === "Paid"
     ? "bg-emerald-50 text-emerald-700"
     : p === "Partial"
@@ -82468,7 +82901,7 @@ function CnStatusBadge({
   return (
     <span className="inline-flex items-center gap-1.5">
       <span
-        className={`inline-flex items-center rounded-md px-2.5 py-1 text-[13px] font-semibold leading-tight whitespace-nowrap ${cancelled ? "bg-slate-600 text-white" : cnStatusTone(status)}`}
+        className={`inline-flex items-center rounded-md px-2.5 py-1 text-[13px] font-semibold leading-tight whitespace-nowrap ${cancelled ? CANCELLED_TONE : cnStatusTone(status)}`}
       >
         {cancelled ? "Cancelled" : customer ? label : adminStageName(label)}
       </span>
@@ -86500,8 +86933,14 @@ function CnRefundModal({ open, row, onClose, onSaved }) {
 // ------------------------------------------------------------
 // History
 // ------------------------------------------------------------
-function CnHistoryModal({ history, onClose, timeline = null, status = null }) {
-  const emailOf = useStaffEmailOf();
+function CnHistoryModal({
+  history,
+  onClose,
+  timeline = null,
+  status = null,
+  row = null,
+}) {
+  const payerLabel = usePayerLabel(row);
   const [tab, setTab] = useState(timeline ? "timeline" : "history");
   const tabs = timeline ? (
     <div className="flex gap-6 border-b border-slate-200 px-6">
@@ -86560,7 +86999,9 @@ function CnHistoryModal({ history, onClose, timeline = null, status = null }) {
                       ? "Payment"
                       : h.event === "edit"
                         ? "Edited"
-                        : (h.status && cnStageLabel(h.status)) || "Note"}
+                        : (h.status &&
+                            historyStageName(cnStageLabel(h.status))) ||
+                          "Note"}
                   </span>
                   <span className="text-xs text-slate-500">
                     {formatDbTimestamp(h.created_at)}
@@ -86568,7 +87009,7 @@ function CnHistoryModal({ history, onClose, timeline = null, status = null }) {
                 </div>
                 {h.note && <p className="mt-0.5 text-slate-700">{h.note}</p>}
                 <p className="mt-0.5 text-xs text-slate-500">
-                  {emailOf(h.created_by)}
+                  {payerLabel(h.created_by)}
                 </p>
               </div>
             ))}
@@ -86624,6 +87065,10 @@ function fetchTkScanners(orderId) {
   _tkScannerInflight[orderId] = job;
   return job;
 }
+// A Parse Link order that still waits for the customer's payment.
+const cnNotStarted = (row) =>
+  cnOrderTableStatus(row) === "Waiting Order Payment" &&
+  cnNormalizeStatus(row?.status) === "Order Processing";
 function CnStatusTimeline({
   row: rowProp,
   status,
@@ -86637,6 +87082,7 @@ function CnStatusTimeline({
   // Admin/Staff keeps the original operational CN/TK workflow unchanged.
   const row = rowProp || { status };
   const emailOf = useStaffEmailOf();
+  const payerLabel = usePayerLabel(customerView ? null : row);
   // Staff view only: the real person who scanned each linked TK stage
   // (Inbound / Outbound / Arrived ...), so those steps no longer say "System".
   // null = still loading (so "System" is not flashed before the real scanner
@@ -86676,9 +87122,15 @@ function CnStatusTimeline({
       : customerCurrent
     : normalizedStatus;
   const flow = customerView ? customerFlow : CN_ORDER_STATUS_FLOW;
-  const flowIndex = customerView
-    ? Math.max(0, customerFlow.indexOf(timelineCurrent))
-    : cnStatusIndex(normalizedStatus);
+  // Not paid yet: the order has not started, no step is reached.
+  const notStarted = cnNotStarted(row);
+  // Paid by the customer = the moment "Order Processing" starts.
+  const paidStart = !isDirect && row.payment_status === "Paid" && row.paid_at;
+  const flowIndex = notStarted
+    ? -1
+    : customerView
+      ? Math.max(0, customerFlow.indexOf(timelineCurrent))
+      : cnStatusIndex(normalizedStatus);
   const isComplete = customerView
     ? timelineCurrent === "Completed"
     : normalizedStatus === "Complete Order";
@@ -86719,7 +87171,8 @@ function CnStatusTimeline({
     },
   );
   const historyEntryOf = (s) => stepRows[s];
-  const timeOf = (s) => historyEntryOf(s)?.created_at;
+  const timeOf = (s) =>
+    (s === "Order Processing" && paidStart) || historyEntryOf(s)?.created_at;
   const processorRaw = (s) => {
     const entry = historyEntryOf(s);
     // The scan that moved the order = the one closest to the order's own row
@@ -86750,6 +87203,10 @@ function CnStatusTimeline({
   };
   // Show the staff member's email instead of their display name.
   const processorOf = (s) => {
+    if (s === "Order Processing" && paidStart) {
+      const payer = payerLabel(orderPayer(row, history));
+      if (payer) return payer;
+    }
     // Drop any "— TK 123…" suffix; only the person is shown.
     const r = String(processorRaw(s) || "").replace(
       /\s+—\s+Tracking Number\s+\S+\s*$/i,
@@ -86909,7 +87366,9 @@ function CnStatusTimeline({
                   ? cv
                     ? s
                     : adminStageName(s)
-                  : cnStageLabel(s)}
+                  : !cv && s === "Order Processing"
+                    ? "Processing"
+                    : cnStageLabel(s)}
               </p>
               {t && !cv ? (
                 <p className="text-sm text-slate-600 mt-0.5">
@@ -87586,8 +88045,7 @@ function CnOrdersPage() {
   const { user } = useAuth();
   const canCreate = hasPermission(user, "cn_order.create");
   const canBulk = hasPermission(user, "complete.parse_link");
-  const [bulkSel, setBulkSel] = useState(() => new Map());
-  const [bulkOpen, setBulkOpen] = useState(false);
+  const company = useSystemSettings()?.company;
   const canRecordCost =
     hasPermission(user, "cn_order.purchase") ||
     hasPermission(user, "cn_order.edit");
@@ -89096,11 +89554,6 @@ function CnOrdersPage() {
       },
     },
     {
-      key: "payment",
-      label: "Payment",
-      render: (r) => <CnPaymentBadge status={r.payment_status} />,
-    },
-    {
       key: "status",
       label: "Status",
       render: (r) => (
@@ -89123,6 +89576,22 @@ function CnOrdersPage() {
       render: (r) => <CreatedAtCell iso={r.updated_at} />,
     },
   ];
+
+  const bulk = useBulkSelect({
+    rows: pagedOrders,
+    labelOf: (r) =>
+      `${r.order_id || "—"} · ${r.customer_name || r.customer || r.customer_code || ""}`,
+    print: (list) => orderBulkInvoiceHtml(list, { user, company, air: false }),
+    move: canBulk
+      ? {
+          label: "Complete Order",
+          title: "Complete Parse Link Orders",
+          check: cnBulkCheck,
+          run: (r) => cnBulkComplete(r, user?.email || cnBy(user)),
+        }
+      : null,
+    onDone: refreshAll,
+  });
 
   return (
     <div className="space-y-5">
@@ -89407,51 +89876,14 @@ function CnOrdersPage() {
           </div>
         </div>
 
-        {activeTab === "orders" && canBulk && bulkSel.size > 0 && (
-          <BulkSelectBar
-            count={bulkSel.size}
-            onClear={() => setBulkSel(new Map())}
-            onAction={() => setBulkOpen(true)}
-            actionLabel="Complete Order"
-          />
-        )}
-        {bulkOpen && (
-          <BulkRunModal
-            title="Complete Parse Link Orders"
-            runLabel="Complete Order"
-            rows={[...bulkSel.values()]}
-            labelOf={(r) =>
-              `${r.order_id || "—"} · ${r.customer_name || r.customer || r.customer_code || ""}`
-            }
-            check={cnBulkCheck}
-            run={(r) => cnBulkComplete(r, user?.email || cnBy(user))}
-            onClose={() => setBulkOpen(false)}
-            onDone={() => {
-              setBulkSel(new Map());
-              refreshAll();
-            }}
-          />
-        )}
+        {activeTab === "orders" && bulk.ui}
         {activeTab === "orders" && (
           <DataTable
             caption="Parse Link orders"
-            columns={
-              canBulk
-                ? [
-                    bulkSelectCol(
-                      pagedOrders,
-                      bulkSel,
-                      setBulkSel,
-                      cnBulkCanPick,
-                      "Only orders at Inbound Warehouse can be completed together",
-                    ),
-                    ...cnOrderCols,
-                  ]
-                : cnOrderCols
-            }
+            columns={[bulk.col, ...cnOrderCols]}
             rows={pagedOrders}
             rowKey={(r) => r.id}
-            rowClassName={bulkRowCls(bulkSel)}
+            rowClassName={bulk.rowClassName}
             loading={
               softSpin ||
               (serverMode ? pageLoading : liveOn ? liveLoading : loading)
@@ -90004,7 +90436,6 @@ function CnOrderDetailPage() {
     [rowRaw, loading, id],
   );
   const [payOpen, setPayOpen] = useState(false);
-  const [cnInvoiceOpen, setCnInvoiceOpen] = useState(false);
   const [cnDelAsk, setCnDelAsk] = useState(null);
   const [cnRollbackOpen, setCnRollbackOpen] = useState(false);
   const [cnTrackOpen, setCnTrackOpen] = useState(false);
@@ -91151,17 +91582,6 @@ function CnOrderDetailPage() {
                         {parcels.length}
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setCnMenuOpen(false);
-                        setCnInvoiceOpen(true);
-                      }}
-                      className="flex w-full items-center gap-3 whitespace-nowrap px-4 py-3 text-left text-sm font-semibold text-slate-900 hover:bg-slate-50"
-                    >
-                      <Icons.Printer size={18} /> Invoice
-                    </button>
                     {rollbackTks.length > 0 && (
                       <button
                         type="button"
@@ -91852,9 +92272,6 @@ function CnOrderDetailPage() {
           }}
         />
       )}
-      {cnInvoiceOpen && (
-        <CnInvoiceModal row={row} onClose={() => setCnInvoiceOpen(false)} />
-      )}
       {cnDelAsk && (
         <CnOrderDeleteConfirmModal
           orderNo={cnDelAsk.orderNo}
@@ -92075,7 +92492,14 @@ function CnOrderDetailPage() {
       {historyOpen && (
         <CnHistoryModal
           history={history}
-          status={cnStageLabel(cnNormalizeStatus(row.status))}
+          row={row}
+          status={
+            cnNotStarted(row)
+              ? null
+              : cnNormalizeStatus(row.status) === "Order Processing"
+                ? "Processing"
+                : cnStageLabel(cnNormalizeStatus(row.status))
+          }
           onClose={() => setHistoryOpen(false)}
           timeline={
             <CnStatusTimeline
@@ -94589,11 +95013,13 @@ function RollbackAirCard({ row, user, onDone }) {
   const cur = canonicalAirStatus(row.status);
   const i = AIR_ORDER_STATUS_FLOW.indexOf(cur);
   const earlier =
-    i > 1
-      ? AIR_ROLLBACK_TARGETS.filter(
-          (s) => AIR_ORDER_STATUS_FLOW.indexOf(s) < i,
-        ).reverse()
-      : [];
+    cur === "Purchased"
+      ? ["Order Processing"] // pressed by mistake
+      : i > 1
+        ? AIR_ROLLBACK_TARGETS.filter(
+            (s) => AIR_ORDER_STATUS_FLOW.indexOf(s) < i,
+          ).reverse()
+        : [];
   const [target, setTarget] = useState(earlier[0] || "");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -98705,7 +99131,9 @@ function airSlaBuildInput(row, history) {
   const status = canonicalAirStatus(row.status);
   const inTransitAt =
     at("In Transit") ||
-    (airStatusIndex(status) >= 1 ? row.updated_at || row.created_at : null);
+    (airStatusIndex(status) >= airStatusIndex("In Transit")
+      ? row.updated_at || row.created_at
+      : null);
   const cambodiaAt =
     at("Received at Cambodia Warehouse") ||
     (status === "Received at Cambodia Warehouse" ? row.updated_at : null);
@@ -108949,7 +109377,7 @@ function shipmentInvoiceHtml({ company, customer, rows, issuedBy, when }) {
   const body = rows
     .map(
       (r, i) =>
-        `<tr><td>${i + 1}</td><td>${e(r.orderId)}</td><td>${e(r.tk)}</td><td>${e(r.qty)}</td><td>${usd(r.fee)}</td><td>${usd(r.total)}</td></tr>`,
+        `<tr><td>${i + 1}</td><td>${e(r.orderId)}</td><td>${e(r.tk)}</td><td>${e(r.qty)}</td><td>${usd(r.fee)}${r.paid == null ? "" : `<div style="font-size:10px;color:${r.total > 0.004 ? "#b91c1c" : "#15803d"}">${r.total > 0.004 ? (r.paid > 0 ? `Paid ${usd(r.paid)}` : "Unpaid") : "Paid"}</div>`}</td><td>${usd(r.total)}</td></tr>`,
     )
     .join("");
   return `<!doctype html><html><head><meta charset="utf-8"><title>Shipment Invoice ${e(customer.code)}</title>
@@ -109198,13 +109626,6 @@ async function printAirInvoice(args) {
   printInvoiceHtml(await buildAirInvoiceHtml(args));
 }
 
-// Staff: choose which of ONE customer's AIR orders go on a single invoice.
-// AIR Indonesia invoice = the Parse Link invoice (same select → preview →
-// print flow and layout). Once the shipping fee exists it bills the fee.
-function AirInvoiceModal(props) {
-  return <CnInvoiceModal {...props} air />;
-}
-
 // Sidebar card on the TK detail page.
 // Parse Link Order invoice: same select -> preview -> print flow as AIR Indo,
 // but it reads only Parse Link orders and keeps the AIR invoice implementation untouched.
@@ -109406,313 +109827,84 @@ function airInvoiceOrder(o) {
   };
 }
 
-function CnInvoiceModal({ row, onClose, air = false }) {
-  const { user } = useAuth();
-  const company = useSystemSettings()?.company;
-  const [orders, setOrders] = useState(null);
-  const [picked, setPicked] = useState({});
-  const [busy, setBusy] = useState(false);
-  const [previewHtml, setPreviewHtml] = useState(null);
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      let list = [];
-      if (supabase && row.id) {
-        let query = air
-          ? supabase
-              .from("air_orders")
-              .select("*")
-              .order("created_at", { ascending: false })
-          : supabase
-              .from("cn_orders")
-              .select(
-                "id,order_id,customer,customer_id,product_name,product_url,shop_name,variant,quantity,total_due_usd,status,created_at,order_type,cn_order_items,pricing_mode,unit_price_cny,unit_price_usd,cny_per_usd,product_total_cny,domestic_shipping_cny,domestic_shipping_usd,service_fee_usd,service_fee_pct,service_fee_free,service_fee_fixed,additional_services,additional_services_total_usd",
-              )
-              .order("created_at", { ascending: false });
-        query = row.customer_id
-          ? query.eq("customer_id", row.customer_id)
-          : query.eq("customer", row.customer);
-        const { data, error } = await query;
-        if (error)
-          emitCBToast(
-            "err",
-            "Invoice orders failed to load",
-            error.message || "Please try again.",
-          );
-        list = data || [];
-      }
-      if (!list.some((x) => x.id === row.id)) list = [row, ...list];
-      if (air) list = list.map((x) => airInvoiceOrder(normalizeAirRow(x)));
-      if (!alive) return;
-      setOrders(list);
-      setPicked({ [row.id]: true });
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [row.id]);
-  const chosen = (orders || []).filter((o) => picked[o.id]);
-  const total = chosen.reduce(
-    (sum, o) => sum + (Number(o.total_due_usd) || 0),
-    0,
-  );
-  async function openPreview() {
-    if (!chosen.length) return;
-    setBusy(true);
-    try {
-      const first = chosen[0];
-      const [codeMaybe, ...nameParts] = String(first.customer || "").split(
-        " · ",
-      );
-      let record = null;
-      if (supabase) {
-        const columns = "name,customer_code,phone";
-        if (first.customer_id) {
-          const { data } = await supabase
-            .from("customers")
-            .select(columns)
-            .eq("id", first.customer_id)
-            .maybeSingle();
-          record = data || null;
-        }
-        if (!record && codeMaybe) {
-          const { data } = await supabase
-            .from("customers")
-            .select(columns)
-            .eq("customer_code", codeMaybe.trim())
-            .maybeSingle();
-          record = data || null;
-        }
-      }
-      const customer = {
-        code: record?.customer_code || codeMaybe || "—",
-        name: record?.name || nameParts.join(" · ") || first.customer || "—",
-        phone: record?.phone || "—",
-      };
-      // TKs linked to the chosen orders (shown next to each product line).
-      const tksByOrder = {};
-      const feesByOrder = {};
-      if (air) {
-        chosen.forEach((o) => {
-          const key = String(o.id);
-          if (o.tk) tksByOrder[key] = [o.tk];
-          if (o.ship_fee_usd != null && !airIsCancelled(o))
-            feesByOrder[key] = [
-              {
-                tk: o.tk,
-                fee: {
-                  total: Number(o.ship_fee_usd) || 0,
-                  due: airShipDue(o),
-                },
-              },
-            ];
-        });
-      } else if (supabase) {
-        const { data: pk } = await supabase
-          .from("packages")
-          .select("tk,cn_order_id,status,freight_fee,paid_amount")
-          .in("cn_order_id", chosen.map((o) => o.id).filter(Boolean))
-          .order("created_at", { ascending: true });
-        (pk || []).forEach((x) => {
-          const key = String(x.cn_order_id);
-          (tksByOrder[key] = tksByOrder[key] || []).push(x.tk);
-          // Cambodia shipping fee, once the TK is confirmed at Arrived.
-          cnShippingFeeRows([{ ...x, tk_status: x.status }]).forEach((r) => {
-            (feesByOrder[key] = feesByOrder[key] || []).push(r);
-          });
-        });
-      }
-      setPreviewHtml(
-        cnInvoiceHtml({
-          company,
-          customer,
-          tksByOrder,
-          feesByOrder,
-          orders: chosen,
-          issuedBy: user?.name || user?.email || "—",
-          when: invoiceStamp(),
-          ...(air
-            ? { title: "AIR Indonesia Order Invoice", idLabel: "AIR Order ID" }
-            : {}),
-        }),
-      );
-    } catch (err) {
-      emitCBToast(
-        "err",
-        "Preview failed",
-        err.message || "Unable to prepare CN invoice.",
-      );
-    } finally {
-      setBusy(false);
+const CN_INVOICE_FIELDS =
+  "id,order_id,customer,customer_id,product_name,product_url,shop_name,variant,quantity,total_due_usd,status,created_at,order_type,cn_order_items,pricing_mode,unit_price_cny,unit_price_usd,cny_per_usd,product_total_cny,domestic_shipping_cny,domestic_shipping_usd,service_fee_usd,service_fee_pct,service_fee_free,service_fee_fixed,additional_services,additional_services_total_usd";
+
+// Invoice for orders of ONE customer (customer info, TKs and shipping fees
+// are read here).
+async function cnInvoiceDoc({ chosen, air = false, user, company }) {
+  const first = chosen[0];
+  const [codeMaybe, ...nameParts] = String(first.customer || "").split(" · ");
+  let record = null;
+  if (supabase) {
+    const columns = "name,customer_code,phone";
+    if (first.customer_id) {
+      const { data } = await supabase
+        .from("customers")
+        .select(columns)
+        .eq("id", first.customer_id)
+        .maybeSingle();
+      record = data || null;
+    }
+    if (!record && codeMaybe) {
+      const { data } = await supabase
+        .from("customers")
+        .select(columns)
+        .eq("customer_code", codeMaybe.trim())
+        .maybeSingle();
+      record = data || null;
     }
   }
-  function confirmPrint() {
-    try {
-      printInvoiceHtml(previewHtml);
-      onClose();
-    } catch (err) {
-      emitCBToast(
-        "err",
-        "Print failed",
-        err.message || "Unable to print CN invoice.",
-      );
-    }
+  const customer = {
+    code: record?.customer_code || codeMaybe || "—",
+    name: record?.name || nameParts.join(" · ") || first.customer || "—",
+    phone: record?.phone || "—",
+  };
+  // TKs linked to the chosen orders (shown next to each product line).
+  const tksByOrder = {};
+  const feesByOrder = {};
+  if (air) {
+    chosen.forEach((o) => {
+      const key = String(o.id);
+      if (o.tk) tksByOrder[key] = [o.tk];
+      if (o.ship_fee_usd != null && !airIsCancelled(o))
+        feesByOrder[key] = [
+          {
+            tk: o.tk,
+            fee: {
+              total: Number(o.ship_fee_usd) || 0,
+              due: airShipDue(o),
+            },
+          },
+        ];
+    });
+  } else if (supabase) {
+    const { data: pk } = await supabase
+      .from("packages")
+      .select("tk,cn_order_id,status,freight_fee,paid_amount")
+      .in("cn_order_id", chosen.map((o) => o.id).filter(Boolean))
+      .order("created_at", { ascending: true });
+    (pk || []).forEach((x) => {
+      const key = String(x.cn_order_id);
+      (tksByOrder[key] = tksByOrder[key] || []).push(x.tk);
+      // Cambodia shipping fee, once the TK is confirmed at Arrived.
+      cnShippingFeeRows([{ ...x, tk_status: x.status }]).forEach((r) => {
+        (feesByOrder[key] = feesByOrder[key] || []).push(r);
+      });
+    });
   }
-  if (previewHtml) {
-    const framed = previewHtml.replace(
-      "</style>",
-      "@media screen{body{padding:28px 32px;background:#fff}}</style>",
-    );
-    return createPortal(
-      <div
-        className="fixed inset-0 z-[80] bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4"
-        onClick={onClose}
-      >
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-5xl rounded-2xl bg-white shadow-2xl overflow-hidden"
-        >
-          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-            <h3 className="font-bold text-lg">
-              {air ? "AIR Invoice Preview" : "CN Invoice Preview"}
-            </h3>
-            <button type="button" onClick={onClose}>
-              <Icons.X size={18} />
-            </button>
-          </div>
-          <div className="p-5 bg-slate-50 max-h-[75vh] overflow-y-auto">
-            <iframe
-              title="CN Invoice preview"
-              srcDoc={framed}
-              onLoad={(e) => {
-                const el = e.currentTarget;
-                const h = el.contentDocument?.documentElement?.scrollHeight;
-                if (h) el.style.height = h + "px";
-              }}
-              className="w-full h-[60vh] rounded-lg border border-slate-200 bg-white"
-            />
-          </div>
-          <div className="px-5 py-4 border-t border-slate-200 flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={confirmPrint}
-              className="h-10 px-5 rounded-xl bg-blue-600 text-white text-sm font-bold inline-flex items-center gap-2"
-            >
-              <Icons.Printer size={15} /> Print / Save PDF
-            </button>
-            <button
-              type="button"
-              onClick={() => setPreviewHtml(null)}
-              className="h-10 px-5 rounded-xl border border-slate-300 bg-white text-sm font-semibold inline-flex items-center gap-2"
-            >
-              <Icons.X size={15} /> Back
-            </button>
-          </div>
-        </div>
-      </div>,
-      document.body,
-    );
-  }
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[80] bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl rounded-2xl bg-white shadow-2xl overflow-hidden"
-      >
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-          <div>
-            <h3 className="font-bold text-lg">
-              {air ? "Create AIR Invoice" : "Create CN Invoice"}
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Select orders for {row.customer || "this customer"}
-            </p>
-          </div>
-          <button type="button" onClick={onClose}>
-            <Icons.X size={18} />
-          </button>
-        </div>
-        <div className="p-5 max-h-[68vh] overflow-y-auto">
-          {orders === null ? (
-            <p className="text-sm text-slate-400 py-6 text-center">
-              Loading customer orders…
-            </p>
-          ) : (
-            <div className="space-y-2">
-              <label className="flex items-center gap-2 text-sm font-semibold text-slate-600 px-1 pb-1">
-                <input
-                  type="checkbox"
-                  className="h-[18px] w-[18px] cursor-pointer accent-blue-600"
-                  checked={orders.length > 0 && chosen.length === orders.length}
-                  onChange={(e) =>
-                    setPicked(
-                      Object.fromEntries(
-                        orders.map((o) => [o.id, e.target.checked]),
-                      ),
-                    )
-                  }
-                />{" "}
-                Select all ({orders.length})
-              </label>
-              {orders.map((o) => (
-                <label
-                  key={o.id}
-                  className={`flex items-center gap-3 rounded-xl border px-4 py-3.5 cursor-pointer transition-colors ${picked[o.id] ? "border-blue-200 bg-blue-50/80 shadow-[inset_3px_0_0_#2563eb]" : "border-slate-200 hover:bg-slate-50"}`}
-                >
-                  <input
-                    type="checkbox"
-                    className="h-[18px] w-[18px] cursor-pointer accent-blue-600"
-                    checked={!!picked[o.id]}
-                    onChange={(e) =>
-                      setPicked({ ...picked, [o.id]: e.target.checked })
-                    }
-                  />
-                  <div className="flex-1 min-w-0">
-                    <b className="text-sm block truncate">{o.order_id}</b>
-                    <span className="text-xs text-slate-500">
-                      {air
-                        ? `${o.product_name || o.shop_name || "AIR Order"} · ${adminStageName(airDisplayStatus(o)) || "—"}`
-                        : `${o.product_name || o.shop_name || "Parse Link Order"} · ${o.status ? cnStageLabel(o.status) : "—"}`}
-                    </span>
-                    {air && o.ship_fee_usd != null && !airIsCancelled(o) && (
-                      <span
-                        className={`block text-xs font-semibold ${airShipDue(o) > 0.005 ? "text-red-600" : "text-emerald-700"}`}
-                      >
-                        Shipping fee {money(o.ship_fee_usd)} ·{" "}
-                        {airShipDue(o) > 0.005 ? "Unpaid" : "Paid"}
-                      </span>
-                    )}
-                  </div>
-                  <b className="text-sm">{money(o.total_due_usd)}</b>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center justify-between gap-3">
-          <div className="text-sm">
-            <span className="text-slate-500">Selected:</span>{" "}
-            <b>{chosen.length}</b>
-            <span className="text-slate-500 ml-3">Total:</span>{" "}
-            <b>{money(total)}</b>
-          </div>
-          <button
-            type="button"
-            disabled={busy || !chosen.length || orders === null}
-            onClick={openPreview}
-            className="h-10 px-5 rounded-xl bg-blue-600 text-white text-sm font-bold disabled:opacity-50 inline-flex items-center gap-2"
-          >
-            <Icons.Printer size={15} />
-            {busy ? "Preparing…" : "Preview Invoice"}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
+  return cnInvoiceHtml({
+    company,
+    customer,
+    tksByOrder,
+    feesByOrder,
+    orders: chosen,
+    issuedBy: user?.name || user?.email || "—",
+    when: invoiceStamp(),
+    ...(air
+      ? { title: "AIR Indonesia Order Invoice", idLabel: "AIR Order ID" }
+      : {}),
+  });
 }
 
 // "Request Shipping Payment" for a Shipment / Parse Link TK. Lives in the TK
@@ -110117,195 +110309,6 @@ function RollbackShippingFeeModal({ tks, onClose, onDone }) {
         />
       </div>
     </CnModalShell>
-  );
-}
-
-function ShipmentInvoiceModal({ pkg, onClose }) {
-  const { user } = useAuth();
-  const company = useSystemSettings()?.company;
-  const [list, setList] = useState(null);
-  const [picked, setPicked] = useState({ [pkg.tk]: true });
-  const [busy, setBusy] = useState(false);
-  const [previewHtml, setPreviewHtml] = useState(null);
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      let rows = [];
-      if (supabase && pkg.customer_id) {
-        const { data, error } = await supabase
-          .from("packages")
-          .select(
-            "tk,order_no,customer_id,customer,package_count,freight_fee,paid_amount,status,cn_order_id,created_at",
-          )
-          .eq("customer_id", pkg.customer_id)
-          .order("created_at", { ascending: false });
-        if (error)
-          emitCBToast(
-            "err",
-            "Shipments failed to load",
-            error.message || "Please try again.",
-          );
-        rows = (data || []).filter(
-          (x) =>
-            x.tk === pkg.tk ||
-            (!x.cn_order_id && shippingFeeOf(x).state !== "none"),
-        );
-      }
-      if (!rows.some((x) => x.tk === pkg.tk)) rows = [pkg, ...rows];
-      if (alive) setList(rows);
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [pkg.tk]);
-  const chosen = (list || []).filter((p) => picked[p.tk]);
-  const total = chosen.reduce(
-    (s, p) => s + (Number(shippingFeeOf(p).total) || 0),
-    0,
-  );
-  async function openPreview() {
-    if (!chosen.length) return;
-    setBusy(true);
-    try {
-      let cust = null;
-      if (supabase && pkg.customer_id) {
-        const { data } = await supabase
-          .from("customers")
-          .select("name, customer_code, phone")
-          .eq("id", pkg.customer_id)
-          .maybeSingle();
-        cust = data;
-      }
-      const customer = {
-        code: cust?.customer_code || pkg.customer_code || "—",
-        name: cust?.name || pkg.customer_name || "—",
-        phone: cust?.phone || "—",
-      };
-      setPreviewHtml(
-        shipmentInvoiceHtml({
-          company,
-          customer,
-          rows: chosen.map((p) => {
-            const f = Number(shippingFeeOf(p).total) || 0;
-            return {
-              orderId: p.order_no || p.order || "—",
-              tk: p.tk,
-              qty: Math.max(1, Math.floor(Number(p.package_count)) || 1),
-              fee: f,
-              total: f,
-            };
-          }),
-          issuedBy: user?.name || user?.email || "—",
-          when: invoiceStamp(),
-        }),
-      );
-    } catch (err) {
-      emitCBToast(
-        "err",
-        "Preview failed",
-        err.message || "Unable to prepare invoice.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-  if (previewHtml)
-    return (
-      <InvoicePreviewModal
-        title="Shipment Invoice Preview"
-        html={previewHtml}
-        onClose={onClose}
-      />
-    );
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[80] bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl rounded-2xl bg-white shadow-2xl overflow-hidden"
-      >
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-          <div>
-            <h3 className="font-bold text-lg">Create Shipment Invoice</h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Select shipments for {pkg.customer || "this customer"}
-            </p>
-          </div>
-          <button type="button" onClick={onClose}>
-            <Icons.X size={18} />
-          </button>
-        </div>
-        <div className="p-5 max-h-[68vh] overflow-y-auto">
-          {list === null ? (
-            <p className="text-sm text-slate-400 py-6 text-center">
-              Loading customer shipments…
-            </p>
-          ) : (
-            <div className="space-y-2">
-              <label className="flex items-center gap-2 text-sm font-semibold text-slate-600 px-1 pb-1">
-                <input
-                  type="checkbox"
-                  className="h-[18px] w-[18px] cursor-pointer accent-blue-600"
-                  checked={list.length > 0 && chosen.length === list.length}
-                  onChange={(e) =>
-                    setPicked(
-                      Object.fromEntries(
-                        list.map((p) => [p.tk, e.target.checked]),
-                      ),
-                    )
-                  }
-                />{" "}
-                Select all ({list.length})
-              </label>
-              {list.map((p) => (
-                <label
-                  key={p.tk}
-                  className={`flex items-center gap-3 rounded-xl border px-4 py-3.5 cursor-pointer transition-colors ${picked[p.tk] ? "border-blue-200 bg-blue-50/80 shadow-[inset_3px_0_0_#2563eb]" : "border-slate-200 hover:bg-slate-50"}`}
-                >
-                  <input
-                    type="checkbox"
-                    className="h-[18px] w-[18px] cursor-pointer accent-blue-600"
-                    checked={!!picked[p.tk]}
-                    onChange={(e) =>
-                      setPicked({ ...picked, [p.tk]: e.target.checked })
-                    }
-                  />
-                  <div className="flex-1 min-w-0">
-                    <b className="text-sm block truncate">{p.tk}</b>
-                    <span className="text-xs text-slate-500">
-                      {p.order_no || "—"} · {p.status || "—"}
-                    </span>
-                  </div>
-                  <b className="text-sm">
-                    {money(shippingFeeOf(p).total || 0)}
-                  </b>
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="px-5 py-4 border-t border-slate-200 flex items-center justify-between gap-3">
-          <div className="text-sm">
-            <span className="text-slate-500">Selected:</span>{" "}
-            <b>{chosen.length}</b>
-            <span className="text-slate-500 ml-3">Total:</span>{" "}
-            <b>{money(total)}</b>
-          </div>
-          <button
-            type="button"
-            disabled={busy || !chosen.length || list === null}
-            onClick={openPreview}
-            className="h-10 px-5 rounded-xl bg-blue-600 text-white text-sm font-bold disabled:opacity-50 inline-flex items-center gap-2"
-          >
-            <Icons.Printer size={15} />
-            {busy ? "Preparing…" : "Preview Invoice"}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
   );
 }
 
@@ -113234,7 +113237,12 @@ function CustomerDetailPage() {
   const airStatusGroups = [
     {
       name: "Order & Payment",
-      items: [AIR_CHECKING_STOCK, AIR_WAITING_PAYMENT, "Order Processing"],
+      items: [
+        AIR_CHECKING_STOCK,
+        AIR_WAITING_PAYMENT,
+        "Order Processing",
+        "Purchased",
+      ],
     },
     {
       name: "Indonesia & Transit",
@@ -115166,7 +115174,7 @@ const loyaltyErr = (e) => {
 const LOYALTY_STATUS_TONE = {
   "Ready for Pickup": "bg-amber-50 text-amber-700",
   Collected: "bg-emerald-50 text-emerald-700",
-  Cancelled: "bg-slate-100 text-slate-500",
+  Cancelled: CANCELLED_TONE,
 };
 const LOYALTY_TYPE_LABEL = {
   earn: "Earned",
@@ -118012,7 +118020,7 @@ const PG_PAY_STATUS = {
   verified: ["Verified", "bg-emerald-50 text-emerald-700"],
   failed: ["Failed", "bg-red-50 text-red-600"],
   expired: ["Expired", "bg-slate-100 text-slate-600"],
-  cancelled: ["Cancelled", "bg-slate-100 text-slate-600"],
+  cancelled: ["Cancelled", CANCELLED_TONE],
 };
 const PG_WALLET_STATUS = {
   waiting: ["Waiting", "bg-slate-100 text-slate-600"],
@@ -118030,7 +118038,7 @@ const PG_OVERALL_STATUS = {
   recovering: ["Recovering", "bg-violet-50 text-violet-700"],
   failed: ["Failed", "bg-red-50 text-red-600"],
   expired: ["Expired", "bg-slate-100 text-slate-600"],
-  cancelled: ["Cancelled", "bg-slate-100 text-slate-600"],
+  cancelled: ["Cancelled", CANCELLED_TONE],
 };
 
 function PgSelect({
@@ -120918,7 +120926,9 @@ function walletTxSelectCol(rows, sel, setSel) {
 
 // Highlight for selected rows (pass to DataTable rowClassName).
 const walletTxRowCls = (sel) => (r) =>
-  sel.has(r.id) ? "bg-blue-50/80 shadow-[inset_3px_0_0_#2563eb]" : "";
+  sel.has(r.id)
+    ? "cbx-row-sel bg-blue-50/80 shadow-[inset_3px_0_0_#2563eb]"
+    : "";
 
 // Floating action bar: always visible at the bottom, no need to scroll up.
 function WalletTxSelectBar({ count, onDelete, onClear }) {
@@ -121084,9 +121094,19 @@ function bulkSelectCol(rows, selMap, setSelMap, canPick, blockedTitle) {
   };
 }
 const bulkRowCls = (selMap) => (r) =>
-  selMap.has(r.id) ? "bg-blue-50/80 shadow-[inset_3px_0_0_#2563eb]" : "";
+  selMap.has(r.id)
+    ? "cbx-row-sel bg-blue-50/80 shadow-[inset_3px_0_0_#2563eb]"
+    : "";
 
-function BulkSelectBar({ count, onClear, onAction, actionLabel, ActionIcon }) {
+function BulkSelectBar({
+  count,
+  onClear,
+  onPrint,
+  printing = false,
+  onAction,
+  actionLabel,
+  ActionIcon,
+}) {
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === "Escape" && !document.querySelector('[role="dialog"]'))
@@ -121100,7 +121120,7 @@ function BulkSelectBar({ count, onClear, onAction, actionLabel, ActionIcon }) {
     <div
       role="region"
       aria-live="polite"
-      className="cb-fade-in fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-2xl bg-slate-900 px-4 py-3 text-sm text-white shadow-2xl"
+      className="cb-fade-in fixed inset-x-3 bottom-6 z-40 mx-auto flex w-fit flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-2xl bg-slate-900 px-4 py-3 text-sm text-white shadow-2xl"
     >
       <span className="font-semibold">
         {count} <span>selected</span>
@@ -121113,13 +121133,30 @@ function BulkSelectBar({ count, onClear, onAction, actionLabel, ActionIcon }) {
       >
         Clear
       </button>
-      <button
-        type="button"
-        onClick={onAction}
-        className="flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700"
-      >
-        <AIcon size={14} /> <span>{actionLabel}</span>
-      </button>
+      {onPrint && (
+        <button
+          type="button"
+          onClick={onPrint}
+          disabled={printing}
+          className="flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-4 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-60"
+        >
+          {printing ? (
+            <Icons.Loader2 size={14} className="animate-spin" />
+          ) : (
+            <Icons.Printer size={14} />
+          )}{" "}
+          <span>Print invoice</span>
+        </button>
+      )}
+      {onAction && (
+        <button
+          type="button"
+          onClick={onAction}
+          className="flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700"
+        >
+          <AIcon size={14} /> <span>{actionLabel}</span>
+        </button>
+      )}
     </div>
   );
 }
@@ -121146,12 +121183,12 @@ function BulkRunModal({
       const out = [];
       for (const r of rows) {
         try {
-          const { row, blocker } = await check(r);
+          const { row, blocker, info } = await check(r);
           out.push({
             id: r.id,
             row: row || r,
             state: blocker ? "blocked" : "ready",
-            msg: blocker || "",
+            msg: blocker || info || "",
           });
         } catch (e) {
           out.push({
@@ -121185,7 +121222,7 @@ function BulkRunModal({
       try {
         await run(it.row);
         setItems((p) =>
-          p.map((x) => (x.id === it.id ? { ...x, state: "ok", msg: "" } : x)),
+          p.map((x) => (x.id === it.id ? { ...x, state: "ok" } : x)),
         );
       } catch (err) {
         setItems((p) =>
@@ -121292,7 +121329,7 @@ function BulkRunModal({
               </div>
               {i.msg && (
                 <div
-                  className={`mt-0.5 text-xs ${i.state === "fail" ? "text-red-600" : "text-amber-700"}`}
+                  className={`mt-0.5 text-xs ${i.state === "fail" ? "text-red-600" : i.state === "blocked" ? "text-amber-700" : "text-slate-500"}`}
                 >
                   {i.msg}
                 </div>
@@ -121303,6 +121340,448 @@ function BulkRunModal({
       </ul>
     </CnModalShell>
   );
+}
+
+// ------------------------------------------------------------
+// Bulk select for the warehouse lists (Inbound / Outbound Origin, Packages,
+// W.H Arrived, Shipping To Branch, W.H Received): print the shipping fee
+// invoice and move the picked goods one step, with the same rules and role
+// permissions as the scan pages. Rows are decorated packages or AIR orders
+// shown as packages (row._air).
+// ------------------------------------------------------------
+const tkBulkPick = (r) => !!r.id;
+const TK_BULK_MOVES = {
+  "/inbound-origin": {
+    label: "Move to Outbound Origin",
+    perms: ["tk.scan"],
+  },
+  "/outbound-origin": {
+    label: "Receive in Cambodia",
+    perms: ["wh_arrived.auto", "wh_received.process"],
+  },
+  "/wh-arrived": {
+    label: "Move to Shipping To Branch",
+    perms: ["wh_arrived.advance"],
+  },
+  "/shipping-to-branch": {
+    label: "Move to Inbound Warehouse",
+    perms: ["wh_received.process"],
+  },
+  "/wh-received": {
+    label: "Complete Order",
+    perms: ["complete.shipment", "air_order.process"],
+  },
+};
+
+// Step after each status: { to, need: [permission keys], why }.
+function tkBulkStep(r) {
+  const st = String(r.status || "").trim();
+  if (r._air) {
+    const air = canonicalAirStatus(st);
+    return {
+      "Received at Indonesia Warehouse": {
+        to: "Departed Indonesia Warehouse",
+        need: ["tk.scan"],
+      },
+      "Departed Indonesia Warehouse": {
+        to: "Received at Cambodia Warehouse",
+        need: ["wh_received.assign", "wh_received.process"],
+      },
+      "Received at Cambodia Warehouse": {
+        to: "Complete Order",
+        need: ["air_order.process"],
+      },
+    }[air];
+  }
+  if (!st || st === "Inbound Origin")
+    return { to: "Outbound Origin", need: ["tk.scan"] };
+  if (
+    st === "Shipping To Branch" ||
+    (isIndoPkg(r) && (st === "Outbound Origin" || st === "Arrived Destination"))
+  )
+    return {
+      to: "Inbound Warehouse",
+      need: ["wh_received.assign", "wh_received.process"],
+    };
+  if (st === "Outbound Origin")
+    return {
+      to: "Arrived Destination",
+      need: ["wh_arrived.scan", "wh_arrived.auto"],
+    };
+  if (st === "Arrived Destination")
+    return { to: "Shipping To Branch", need: ["wh_arrived.advance"] };
+  if (st === "Inbound Warehouse")
+    return { to: "Completed", need: ["complete.shipment"] };
+  return undefined;
+}
+
+// Fresh row from the database + the reason it cannot move (if any).
+async function tkBulkCheck(r, user) {
+  const { data, error } = await supabase
+    .from(r._air ? "air_orders" : "packages")
+    .select("*")
+    .eq("id", r._air ? r._airId : r.id)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return { row: r, blocker: "Order not found." };
+  const row = r._air
+    ? { ...r, status: canonicalAirStatus(data.status), _raw: data }
+    : { ...r, ...data, _raw: data };
+  const was = r._air
+    ? canonicalAirStatus(r.status)
+    : String(r.status || "").trim();
+  const now = String(row.status || "").trim();
+  if (now !== was) return { row, blocker: `Status is now ${now || "—"}.` };
+  const step = tkBulkStep(row);
+  if (!step) return { row, blocker: `No next step from ${now || "—"}.` };
+  row._to = step.to;
+  const lacks = step.need.find((k) => !hasPermission(user, k));
+  if (lacks)
+    return { row, blocker: "You do not have permission for this step." };
+  if (r._air) {
+    if (step.to === "Complete Order") {
+      const c = await airBulkCheck({ id: r._airId });
+      return { row: { ...row, _airRow: c.row }, blocker: c.blocker };
+    }
+    return { row, blocker: "", info: `→ ${step.to}` };
+  }
+  let blocker = "";
+  if (step.to === "Outbound Origin") {
+    if (tkCustomerParts(row).id === "—") blocker = "No valid Customer ID.";
+    else if (!String(data.order_no || "").trim()) blocker = "No Order ID.";
+    else if (
+      data.inbound_status &&
+      data.inbound_status !== "Ready for Shipment"
+    )
+      blocker = `Not Ready for Shipment yet (${data.inbound_status}).`;
+    else if (data.exception) blocker = "Resolve the exception first.";
+  } else if (step.to === "Arrived Destination") {
+    const sizeKnown =
+      pkgShippingMethod(row) === "Air"
+        ? !(data.freight_fee == null || data.freight_fee === "")
+        : !!data.size_class;
+    if (!sizeKnown)
+      blocker = "No size yet. Scan it at W.H Arrived to enter the size.";
+  } else if (step.to === "Inbound Warehouse") {
+    if (!String(data.dest_branch_code || "").trim())
+      blocker = "No receiving branch. Scan it at W.H Received to choose one.";
+  } else if (step.to === "Completed") {
+    if (data.cn_order_id || isParseLinkPkg(row))
+      blocker = "Complete its Parse Link Order instead.";
+    else if (shippingFeeOf(data).state !== "paid")
+      blocker = "Collect the shipping fee before completing this order.";
+  }
+  return { row, blocker, info: `→ ${step.to}` };
+}
+
+async function tkBulkMove(picked, user, { logStatus, branchName }) {
+  const by = user?.email || cnBy(user);
+  // Checked again right before saving: someone may have scanned it meanwhile.
+  const { row, blocker } = await tkBulkCheck(picked, user);
+  if (blocker) throw new Error(blocker);
+  const to = row._to;
+  const now = new Date().toISOString();
+  if (row._air) {
+    if (to === "Complete Order") return airBulkComplete(row._airRow, by);
+    const { data, error } = await supabase
+      .from("air_orders")
+      .update({ status: to, updated_by: by, updated_at: now })
+      .eq("id", row._airId)
+      .eq("status", row._raw.status)
+      .select("id")
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error("This order was just updated by someone else.");
+    const { error: hErr } = await supabase.from("air_order_history").insert({
+      air_order_id: row._airId,
+      status: to,
+      tk: row._raw.tk,
+      created_by: by,
+      note: "Moved together with other orders (bulk).",
+    });
+    if (hErr) console.error("[air_order_history] insert failed", hErr);
+    return undefined;
+  }
+  if (to === "Inbound Warehouse") {
+    const branch = String(row.dest_branch_code).trim();
+    const { error } = await supabase.rpc("wh_receive_tk", {
+      p_tk: row.tk,
+      p_branch: branch,
+      p_branch_name: branchName(branch),
+      p_shelf: null,
+      p_operator: by,
+    });
+    if (error) throw error;
+    return undefined;
+  }
+  const patch = { status: to, updated_by: by, updated_at: now };
+  if (to === "Outbound Origin") patch.outboundAt = now;
+  let q = supabase.from("packages").update(patch).eq("id", row.id);
+  q = row._raw.status ? q.eq("status", row._raw.status) : q.is("status", null);
+  const { data, error } = await q.select("id").maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error("This order was just updated by someone else.");
+  if (to === "Outbound Origin") {
+    const { error: sErr } = await supabase
+      .from(pathToTable("/outbound-origin"))
+      .insert({
+        tk: row.tk,
+        method: isIndoPkg(row) ? "Air" : "Sea",
+        package_id: row.id,
+        created_by: by,
+      });
+    if (sErr) console.error("[outbound_origin] insert failed", sErr);
+  }
+  logStatus(
+    row.tk,
+    to,
+    by,
+    to === "Completed"
+      ? "Order marked complete by staff (bulk)."
+      : "Moved together with other orders (bulk).",
+  );
+  return undefined;
+}
+
+// Several invoices in one print job: one customer = one page (or more).
+function joinInvoiceHtml(docs) {
+  if (docs.length < 2) return docs[0] || "";
+  const head = docs[0].slice(0, docs[0].indexOf("<body>"));
+  const bodies = docs.map((d) =>
+    d.slice(d.indexOf("<body>") + 6, d.lastIndexOf("</body>")),
+  );
+  return `${head.replace("</style>", ".inv-next{break-before:page}@media screen{.inv-next{margin-top:36px;padding-top:36px;border-top:2px dashed #cbd5e1}}</style>")}<body>${bodies
+    .map((b, i) => `<div class="${i ? "inv-next" : ""}">${b}</div>`)
+    .join("")}</body></html>`;
+}
+const inChunks = async (ids, load) => {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data, error } = await load(ids.slice(i, i + 100));
+    if (error) throw error;
+    out.push(...(data || []));
+  }
+  return out;
+};
+const skippedInvoiceToast = (n, why) =>
+  n > 0 && emitCBToast("warn", "Print invoice", `${n} ${why}`);
+
+// Shipping fee invoices for picked warehouse rows, grouped by customer.
+async function tkBulkInvoiceHtml(rows, { user, company }) {
+  const [pk, air] = await Promise.all([
+    inChunks(
+      rows.filter((r) => !r._air).map((r) => r.id),
+      (ids) =>
+        supabase
+          .from("packages")
+          .select("id,freight_fee,paid_amount,package_count")
+          .in("id", ids),
+    ),
+    inChunks(
+      rows.filter((r) => r._air).map((r) => r._airId),
+      (ids) =>
+        supabase
+          .from("air_orders")
+          .select("id,ship_fee_usd,ship_paid_usd")
+          .in("id", ids),
+    ),
+  ]);
+  const byId = new Map(pk.map((x) => [String(x.id), x]));
+  air.forEach((x) =>
+    byId.set(`air-${x.id}`, {
+      freight_fee: x.ship_fee_usd,
+      paid_amount: x.ship_paid_usd,
+    }),
+  );
+  const groups = new Map();
+  let noFee = 0;
+  rows.forEach((r) => {
+    const fresh = byId.get(String(r.id));
+    const fee = shippingFeeOf(fresh);
+    if (!fresh || fee.state === "none" || !(fee.total > 0)) {
+      noFee += 1;
+      return;
+    }
+    const c = tkCustomerParts(r);
+    const key = fmtCustomerId(c.id) || c.name;
+    if (!groups.has(key)) groups.set(key, { c, rows: [] });
+    groups.get(key).rows.push({
+      orderId: r.cn_order_no || r.order_no || "—",
+      tk: r.tk,
+      qty: Math.max(1, Math.floor(Number(fresh.package_count)) || 1),
+      fee: fee.total,
+      total: fee.due,
+      paid: fee.paid,
+    });
+  });
+  if (!groups.size)
+    throw new Error("The selected goods have no shipping fee yet.");
+  const people = await inChunks(
+    [...groups.values()].map((g) => String(g.c.id)).filter((x) => x !== "—"),
+    (ids) =>
+      supabase
+        .from("customers")
+        .select("name,customer_code,phone")
+        .in("customer_code", ids),
+  );
+  const who = new Map(people.map((p) => [fmtCustomerId(p.customer_code), p]));
+  skippedInvoiceToast(noFee, "without a shipping fee were left out.");
+  const when = invoiceStamp();
+  return joinInvoiceHtml(
+    [...groups.entries()].map(([key, g]) => {
+      const p = who.get(key);
+      return shipmentInvoiceHtml({
+        company,
+        customer: {
+          code: p?.customer_code || g.c.id,
+          name: p?.name || g.c.name,
+          phone: p?.phone || "—",
+        },
+        rows: g.rows,
+        issuedBy: user?.name || user?.email || "—",
+        when,
+      });
+    }),
+  );
+}
+
+// Parse Link / AIR orders: the order invoice (bills the shipping fee once it
+// exists), one per customer.
+async function orderBulkInvoiceHtml(rows, { user, company, air }) {
+  const fresh = await inChunks(
+    rows.map((r) => r.id),
+    (ids) =>
+      air
+        ? supabase.from("air_orders").select("*").in("id", ids)
+        : supabase.from("cn_orders").select(CN_INVOICE_FIELDS).in("id", ids),
+  );
+  const list = air
+    ? fresh.map((x) => airInvoiceOrder(normalizeAirRow(x)))
+    : fresh;
+  const live = list.filter(
+    (o) =>
+      !/cancel|refund/i.test(`${o.status || ""} ${o.payment_status || ""}`),
+  );
+  if (!live.length) throw new Error("There is nothing to invoice here.");
+  skippedInvoiceToast(
+    list.length - live.length,
+    "cancelled or refunded were left out.",
+  );
+  const groups = new Map();
+  live.forEach((o) => {
+    const key = String(o.customer_id || o.customer || "—");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(o);
+  });
+  const docs = [];
+  for (const chosen of groups.values())
+    docs.push(await cnInvoiceDoc({ chosen, air, user, company }));
+  return joinInvoiceHtml(docs);
+}
+
+// Selection state + floating bar + dialogs for one list.
+// print(rows) -> html; move: { label, title, check, run } or null.
+function useBulkSelect({
+  rows,
+  resetKey,
+  canPick,
+  print,
+  move,
+  labelOf,
+  onDone,
+}) {
+  const [sel, setSel] = useState(() => new Map());
+  const [running, setRunning] = useState(null);
+  const [printing, setPrinting] = useState(false);
+  const [html, setHtml] = useState("");
+  useEffect(() => setSel(new Map()), [resetKey]);
+  const clear = React.useCallback(() => setSel(new Map()), []);
+  async function onPrint() {
+    setPrinting(true);
+    try {
+      setHtml(await print([...sel.values()]));
+    } catch (e) {
+      emitCBToast(
+        "err",
+        "Print invoice",
+        e.message || "Unable to prepare invoice.",
+      );
+    } finally {
+      setPrinting(false);
+    }
+  }
+  return {
+    col: bulkSelectCol(rows, sel, setSel, canPick),
+    rowClassName: bulkRowCls(sel),
+    ui: (
+      <>
+        {sel.size > 0 && (
+          <BulkSelectBar
+            count={sel.size}
+            onClear={clear}
+            onPrint={onPrint}
+            printing={printing}
+            onAction={move ? () => setRunning([...sel.values()]) : undefined}
+            actionLabel={move?.label}
+            ActionIcon={
+              move?.label === "Complete Order" ? undefined : Icons.ArrowRight
+            }
+          />
+        )}
+        {html && (
+          <InvoicePreviewModal html={html} onClose={() => setHtml("")} />
+        )}
+        {running && (
+          <BulkRunModal
+            title={move.title || move.label}
+            runLabel={move.label}
+            rows={running}
+            labelOf={labelOf}
+            check={move.check}
+            run={move.run}
+            onClose={() => setRunning(null)}
+            onDone={() => {
+              clear();
+              onDone?.();
+            }}
+          />
+        )}
+      </>
+    ),
+  };
+}
+
+// Warehouse lists. `path` decides which move button is offered.
+function useTkBulk({ path, rows, resetKey, onDone }) {
+  const { user } = useAuth();
+  const company = useSystemSettings()?.company;
+  const { logStatus } = usePackageTracking();
+  const { rows: whRows } = useWarehouses();
+  const conf = TK_BULK_MOVES[path];
+  const allowed = !!conf && conf.perms.some((k) => hasPermission(user, k));
+  return useBulkSelect({
+    rows,
+    resetKey: `${path}|${resetKey || ""}`,
+    canPick: tkBulkPick,
+    labelOf: (r) => `${r.tk || "—"} · ${r.customer || ""}`,
+    print: (list) => tkBulkInvoiceHtml(list, { user, company }),
+    move: allowed
+      ? {
+          label: conf.label,
+          check: (r) => tkBulkCheck(r, user),
+          run: (r) =>
+            tkBulkMove(r, user, {
+              logStatus,
+              branchName: (code) =>
+                (whRows || []).find((w) => w.code === code)?.name || code,
+            }),
+        }
+      : null,
+    onDone: () => {
+      window.dispatchEvent(new Event("cb-air-scanned"));
+      onDone?.();
+    },
+  });
 }
 
 // Parse Link parcels merged with their physical TKs (same shape the order
@@ -121363,8 +121842,6 @@ async function cnLoadMergedParcels(cnId) {
       : x;
   });
 }
-const cnBulkCanPick = (r) =>
-  cnNormalizeStatus(r.status) === "Inbound Warehouse";
 async function cnBulkCheck(r) {
   const { data: row, error } = await supabase
     .from("cn_orders")
@@ -121374,7 +121851,10 @@ async function cnBulkCheck(r) {
   if (error) throw error;
   if (!row) return { row: r, blocker: "Order not found." };
   if (cnNormalizeStatus(row.status) !== "Inbound Warehouse")
-    return { row, blocker: `Status is now ${cnStageLabel(row.status)}.` };
+    return {
+      row,
+      blocker: `Not at Inbound Warehouse yet (${cnStageLabel(row.status)}).`,
+    };
   const parcels = await cnLoadMergedParcels(row.id);
   return { row, blocker: cnAdvanceBlocker(row, parcels) };
 }
@@ -121390,8 +121870,6 @@ async function cnBulkComplete(row, by) {
   });
 }
 
-const airBulkCanPick = (r) =>
-  canonicalAirStatus(r.status) === "Received at Cambodia Warehouse";
 async function airBulkCheck(r) {
   const { data, error } = await supabase
     .from("air_orders")
@@ -121402,7 +121880,10 @@ async function airBulkCheck(r) {
   if (!data) return { row: r, blocker: "Order not found." };
   const row = { ...normalizeAirRow(data), _rawStatus: data.status };
   if (canonicalAirStatus(row.status) !== "Received at Cambodia Warehouse")
-    return { row, blocker: `Status is now ${row.status}.` };
+    return {
+      row,
+      blocker: `Not at Cambodia warehouse yet (${adminStageName(row.status)}).`,
+    };
   if (airShipDue(row) > 0.005 || airShipNeedsCheck(row))
     return {
       row,
@@ -125761,7 +126242,7 @@ const DELIVERY_TONE = {
   Pending: "bg-signal-amber/15 text-[#8A5A12]",
   "In Delivery": "bg-signal-blue/10 text-signal-blue",
   Delivered: "bg-signal-teal/10 text-signal-teal",
-  Cancelled: "bg-signal-red/10 text-signal-red",
+  Cancelled: CANCELLED_TONE,
 };
 
 function DeliveryStatusBadge({ status }) {
@@ -131106,7 +131587,9 @@ function DeliveryPage() {
             skeletonRows={6}
             rowKey={(r) => r.id}
             rowClassName={(r) =>
-              selMap[r.id] ? "bg-blue-50/80 shadow-[inset_3px_0_0_#2563eb]" : ""
+              selMap[r.id]
+                ? "cbx-row-sel bg-blue-50/80 shadow-[inset_3px_0_0_#2563eb]"
+                : ""
             }
             onRowClick={(r) =>
               navigate(`/delivery/${encodeURIComponent(r.id)}`)
@@ -132411,7 +132894,7 @@ const UI_STATUS_TONE = {
   Delivery: "bg-violet-50 text-violet-700 ring-violet-200",
   "Complete Order": "bg-emerald-50 text-emerald-700 ring-emerald-200",
   "Rejected & Refunded": "bg-red-50 text-red-700 ring-red-200",
-  Canceled: "bg-slate-100 text-slate-600 ring-slate-200",
+  Canceled: "bg-red-100 text-red-700 ring-red-200",
   Unpaid: "bg-amber-50 text-amber-700 ring-amber-200",
   Paid: "bg-emerald-50 text-emerald-700 ring-emerald-200",
   Refunded: "bg-red-50 text-red-700 ring-red-200",
@@ -134724,7 +135207,60 @@ html body .jz-customer.cb-cust-dark .jz-pf-sec{color:#FFD43B;}
  .cb-app .cbx-sidebar.is-collapsed .cbx-nav-link>.ml-auto{position:absolute;top:1px;right:1px;}
  .cb-app .cbx-sidebar.is-collapsed .cbx-nav-link .cbx-nav-flag svg{width:15px;height:10px;border-radius:2px;}
 }
-.cb-app .cbx-sidebar .cbx-side-group{font-size:13px;font-weight:500;}
+/* Sidebar groups: a title with an icon opens its pages, listed under a guide line. */
+.cb-app .cbx-sidebar nav{padding:12px 10px 20px;}
+.cb-app .cbx-sidebar nav>*{margin-top:2px!important;}
+.cb-app .cbx-sidebar .is-folded .has-page>svg:first-child{color:var(--cbx-blue);}
+.cb-app .cbx-sidebar .cbx-nav-all{display:flex;align-items:center;justify-content:space-between;margin:10px 4px 4px;padding:10px 2px 0 8px;border-top:1px solid var(--cbx-side-border);font-size:12px;font-weight:500;}
+.cb-app .cbx-sidebar .cbx-nav-all button{display:grid;place-items:center;width:28px;height:28px;border-radius:7px;color:var(--cbx-side-sub);}
+.cb-app .cbx-sidebar .cbx-nav-all button:hover{background:var(--cbx-side-hover-bg);color:var(--cbx-side-hover-text);}
+.cb-app .cbx-sidebar .cbx-nav-head{display:flex;align-items:center;gap:12px;width:100%;min-height:40px;padding:6px 10px;border-radius:9px;font-size:14.5px;font-weight:600;line-height:1.4;text-align:left;color:var(--cbx-side-text);transition:background-color .15s;}
+.cb-app .cbx-sidebar .cbx-nav-head:hover{background:var(--cbx-side-hover-bg);}
+.cb-app .cbx-sidebar :is(.cbx-nav-head,.cbx-nav-all button):focus-visible{outline:2px solid #93b8f5;outline-offset:-2px;}
+.cb-app .cbx-sidebar .cbx-side-chev{flex:none;margin-left:auto;opacity:.55;transform:rotate(90deg);transition:transform .18s ease;}
+.cb-app .cbx-sidebar .cbx-nav-head>.ml-auto+.cbx-side-chev{margin-left:0;}
+.cb-app .cbx-sidebar .is-folded .cbx-side-chev{transform:none;}
+.cb-app .cbx-sidebar .is-folded .cbx-nav-items{display:none;}
+.cb-app .cbx-sidebar .cbx-nav-link{min-height:40px;padding:6px 10px;font-size:14.5px;gap:12px;border-radius:9px;}
+.cb-app .cbx-sidebar:not(.is-collapsed) .cbx-nav-link{padding-left:10px;padding-right:10px;}
+.cb-app .cbx-sidebar .cbx-nav-link>svg{width:20px;height:20px;}
+.cb-app .cbx-sidebar .cbx-nav-link .cbx-label{font-size:14.5px;font-weight:600;color:inherit;}
+.cb-app .cbx-sidebar .is-group .cbx-nav-link .cbx-label{font-size:14px;font-weight:500;}
+.cb-app .cbx-sidebar .is-group .cbx-nav-link.is-active .cbx-label{font-weight:600;}
+html:not(.cb-admin-dark) .cb-app .cbx-sidebar :is(.cbx-nav-head,.cbx-nav-link){color:#1e293b;}
+html:not(.cb-admin-dark) .cb-app .cbx-sidebar .is-group .cbx-nav-link{color:#475569;}
+html:not(.cb-admin-dark) .cb-app .cbx-sidebar .cbx-nav-link.is-active,html:not(.cb-admin-dark) .cb-app .cbx-sidebar .cbx-nav-link.is-active:hover{background:#f1f3f7;color:#0f172a;}
+html:not(.cb-admin-dark) .cb-app .cbx-sidebar .cbx-nav-link:hover:not(.is-active){background:#f7f8fb;color:#0f172a;}
+@media(max-width:1023px){
+ .cb-app .cbx-sidebar .is-group .cbx-nav-items{margin:2px 0 6px 20px;padding-left:10px;border-left:1px solid var(--cbx-side-border);}
+ .cb-app .cbx-sidebar .is-group .cbx-nav-link>svg{display:none;}
+ .cb-app .cbx-sidebar .is-group .cbx-nav-link{min-height:40px;}
+ .cb-app .cbx-sidebar .is-group .cbx-nav-link.is-active::before{content:"";display:block;position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:3px;background:var(--cbx-blue);}
+}
+@media(min-width:1024px){
+ .cb-app .cbx-sidebar:not(.is-collapsed) .cbx-side-rule{display:none;}
+ .cb-app .cbx-sidebar:not(.is-collapsed) .is-group .cbx-nav-items{margin:2px 0 6px 20px;padding-left:10px;border-left:1px solid var(--cbx-side-border);}
+ .cb-app .cbx-sidebar:not(.is-collapsed) .is-group .cbx-nav-link>svg{display:none;}
+ .cb-app .cbx-sidebar:not(.is-collapsed) .is-group .cbx-nav-link{min-height:36px;padding-top:5px;padding-bottom:5px;}
+ .cb-app .cbx-sidebar:not(.is-collapsed) .is-group .cbx-nav-link.is-active::before{content:"";display:block;position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:3px;background:var(--cbx-blue);}
+ .cb-app .cbx-sidebar.is-collapsed :is(.cbx-nav-head,.cbx-nav-all){display:none;}
+ .cb-app .cbx-sidebar.is-collapsed .is-folded .cbx-nav-items{display:block;}
+}
+.cb-app .cbx-sidebar:not(.is-collapsed) .cbx-nav-flag{margin:0 -4px;}
+/* Pin button: on hover with a mouse, always there on a touch screen. */
+.cb-app .cbx-sidebar .cbx-nav-row{position:relative;}
+.cb-app .cbx-sidebar .cbx-nav-pinned .cbx-side-group{margin:0;padding:10px 12px 4px;font-size:12px;font-weight:500;}
+.cb-app .cbx-sidebar .cbx-nav-pin{position:absolute;right:6px;top:50%;display:grid;place-items:center;width:28px;height:28px;margin-top:-14px;border-radius:7px;color:var(--cbx-side-sub);opacity:0;transition:opacity .12s;}
+.cb-app .cbx-sidebar .cbx-nav-pin:hover{background:rgba(100,116,139,.16);color:var(--cbx-side-hover-text);}
+.cb-app .cbx-sidebar :is(.cbx-nav-row:hover,.cbx-nav-row:focus-within) .cbx-nav-pin{opacity:1;}
+.cb-app .cbx-sidebar .cbx-nav-pin:focus-visible{outline:2px solid #93b8f5;}
+.cb-app .cbx-sidebar:not(.is-collapsed) .can-pin:is(:hover,:focus-within) .cbx-nav-link{padding-right:38px;}
+@media(hover:none){.cb-app .cbx-sidebar .cbx-nav-pin{opacity:.55;}.cb-app .cbx-sidebar .can-pin .cbx-nav-link{padding-right:38px!important;}}
+@media(min-width:1024px){.cb-app .cbx-sidebar.is-collapsed .cbx-nav-pin{display:none;}.cb-app .cbx-sidebar.is-collapsed .can-pin .cbx-nav-link{padding-inline:0!important;}}
+.cb-app .cbx-act-menu:not(:has(button,a))::after{content:"No actions available";display:block;padding:12px 16px;font-size:14px;color:#64748b;}
+html.cb-admin-dark .cb-app tr.cbx-row-sel,html.cb-admin-dark .cb-app tr.cbx-row-sel>td{background:#1c2a44!important;}
+html.cb-admin-dark .cb-app .cbx-sidebar .is-group .cbx-nav-link.is-active::before{background:#ff8f3a;}
+@media(prefers-reduced-motion:reduce){.cb-app .cbx-sidebar .cbx-side-chev{transition:none;}}
 /* Big KPI numbers: medium weight like the Finance dashboard, not bold */
 .cb-app .cbx-kpi-cell .tabular-nums:is(.font-bold,.font-extrabold,.font-semibold),
 .cb-app .cb-stat .tabular-nums:is(.font-bold,.font-extrabold,.font-semibold){font-weight:500;letter-spacing:-.01em;}
@@ -137261,6 +137797,8 @@ function StaffOrderDetail() {
     800,
   );
 
+  const payerLabel = usePayerLabel(row);
+
   // ----- which manual step (if any) this role can do from the phone -----
   let next = null;
   let canUpdate = false;
@@ -137512,7 +138050,9 @@ function StaffOrderDetail() {
                             : h.event || "—"}
                         </div>
                         <div className="stf-t2 break-words">
-                          {[h.created_by, h.note].filter(Boolean).join(" · ")}
+                          {[payerLabel(h.created_by), h.note]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </div>
                       </div>
                       <div className="text-[11px] text-gray-400 shrink-0 text-right">
